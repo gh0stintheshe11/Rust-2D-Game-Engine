@@ -91,6 +91,12 @@ versions may contain breaking changes).
   turns it around its middle (by 15° steps with Shift), one at its
   corner scales it around its middle (keeping its proportions with
   Shift). Its outline turns with it.
+- Assets are dragged from the file browser: an image dropped on the
+  viewport becomes a sprite there, a sound or a script dropped on an
+  entity (in the viewport or the hierarchy) is attached to it, and an
+  image dropped on a scene becomes a sprite in its camera frame. Files
+  dragged from the system onto the editor are imported into the project
+  first.
 
 ### Changed
 

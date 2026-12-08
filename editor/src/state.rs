@@ -412,6 +412,72 @@ impl GuiState {
         Some(id)
     }
 
+    /// Attach an asset file to an entity: an image (its sprite, unless it
+    /// has one already), a sound, or a script it then runs, by the file's
+    /// extension. One undo step; what can't be (a file the entity has
+    /// already, a file that isn't an asset) is reported in the console.
+    /// Returns whether it was attached.
+    pub fn attach_asset(
+        &mut self,
+        scene_id: Uuid,
+        entity_id: Uuid,
+        path: &std::path::Path,
+    ) -> bool {
+        let Some(entity) = self
+            .scene_manager
+            .as_mut()
+            .and_then(|manager| manager.get_scene_mut(scene_id))
+            .and_then(|scene| scene.get_entity_mut(entity_id).ok())
+        else {
+            return false;
+        };
+        let file = path
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let attached = match crate::project::AssetType::of(path) {
+            Some(crate::project::AssetType::Image) => entity.add_image(path.to_path_buf()),
+            Some(crate::project::AssetType::Sound) => entity.add_sound(path.to_path_buf()),
+            Some(crate::project::AssetType::Script) => entity.add_script(path.to_path_buf()),
+            None => Err("it isn't an image, a sound or a script".to_string()),
+        };
+        let name = entity.name.clone();
+        match attached {
+            Ok(()) => {
+                LOGGER.info(format!("Attached {} to '{}'", file, name));
+                self.commit_change();
+                true
+            }
+            Err(e) => {
+                LOGGER.warning(format!("Can't attach {} to '{}': {}", file, name, e));
+                false
+            }
+        }
+    }
+
+    /// A new entity showing an image, named after the file, its top-left
+    /// corner at `position`, selected. One undo step.
+    pub fn add_sprite(
+        &mut self,
+        scene_id: Uuid,
+        path: &std::path::Path,
+        position: (f32, f32),
+    ) -> Option<Uuid> {
+        let scene = self.scene_manager.as_mut()?.get_scene_mut(scene_id)?;
+        let name = path.file_stem().map_or_else(
+            || "sprite".to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
+        let id = scene.create_entity(&name).ok()?;
+        let entity = scene.get_entity_mut(id).ok()?;
+        let _ = entity.set_x(position.0);
+        let _ = entity.set_y(position.1);
+        entity.add_image(path.to_path_buf()).ok()?;
+        LOGGER.info(format!("Added '{}'", name));
+        self.select_entity(scene_id, id);
+        self.commit_change();
+        Some(id)
+    }
+
     /// Put an entity under another (`None`: make it top-level), where it is
     /// in the world, and record an undo step. What can't be (under itself,
     /// say) is reported in the console. Returns whether it moved.

@@ -2,6 +2,8 @@
 
 use super::EditorApp;
 use super::gizmos::{self, Gizmo, Handle, ViewportDrag};
+use crate::panels::files::DraggedAsset;
+use crate::project::AssetType;
 use eframe::egui;
 use rust_2d_game_engine::logger::LOGGER;
 use rust_2d_game_engine::runtime::{CameraMode, RuntimeState};
@@ -386,6 +388,8 @@ impl EditorApp {
             self.gui_state.commit_change();
         }
 
+        self.handle_asset_drops(ui, &response, content_rect, active_scene_id, render_queue);
+
         // Painting a tilemap takes the place of selecting and dragging. A
         // drag that began before, like the one that selected the tilemap,
         // stays a move until it ends.
@@ -400,19 +404,8 @@ impl EditorApp {
         let alt_held = ui.ctx().input(|i| i.modifiers.alt);
         let zoom = self.render_engine.camera.zoom.max(0.0001);
 
-        // Topmost entity under a screen position (queue is z-sorted low->high)
-        let hit_test = |pointer: egui::Pos2| -> Option<uuid::Uuid> {
-            render_queue.iter().rev().find_map(|entry| {
-                let rect = egui::Rect::from_min_size(
-                    egui::pos2(
-                        content_rect.min.x + entry.screen_pos.0,
-                        content_rect.min.y + entry.screen_pos.1,
-                    ),
-                    egui::vec2(entry.screen_size.0, entry.screen_size.1),
-                );
-                rect.contains(pointer).then_some(entry.entity_id)
-            })
-        };
+        // Topmost entity under a screen position
+        let hit_test = |pointer: egui::Pos2| entity_at(render_queue, content_rect, pointer);
 
         // Click: select (or clear the selection when clicking empty space)
         if response.clicked()
@@ -532,6 +525,78 @@ impl EditorApp {
             && self.viewport_drag.take().is_some()
         {
             self.gui_state.commit_change();
+        }
+    }
+
+    /// Assets dropped on the viewport, dragged from the files panel or from
+    /// the system (imported first: see `import_dropped_files`): an image
+    /// becomes a sprite centered where it's dropped (on the grid when
+    /// snapping), a sound or a script goes to the entity under it, which is
+    /// outlined while one is held over it.
+    fn handle_asset_drops(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        content_rect: egui::Rect,
+        scene_id: uuid::Uuid,
+        render_queue: &[rust_2d_game_engine::render::RenderQueueEntry],
+    ) {
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        if let Some(held) = response.dnd_hover_payload::<DraggedAsset>()
+            && AssetType::of(&held.0) != Some(AssetType::Image)
+            && let Some(entry) = pointer.and_then(|pointer| {
+                let id = entity_at(render_queue, content_rect, pointer)?;
+                render_queue.iter().find(|entry| entry.entity_id == id)
+            })
+        {
+            ui.painter().rect_stroke(
+                entry.screen_rect(content_rect.min),
+                0.0,
+                egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
+                egui::StrokeKind::Outside,
+            );
+        }
+        let mut drops: Vec<(std::path::PathBuf, egui::Pos2)> = Vec::new();
+        if let (Some(asset), Some(pointer)) =
+            (crate::panels::dropped::<DraggedAsset>(response), pointer)
+        {
+            drops.push((asset.0.clone(), pointer));
+        }
+        drops.extend(
+            self.system_drops
+                .iter()
+                .filter_map(|(path, at)| Some((path.clone(), (*at)?)))
+                .filter(|(_, at)| content_rect.contains(*at)),
+        );
+        for (path, pointer) in drops {
+            match AssetType::of(&path) {
+                Some(AssetType::Image) => {
+                    let camera = self.render_engine.camera;
+                    let zoom = camera.zoom.max(0.0001);
+                    let local = pointer - content_rect.min;
+                    let world = (
+                        local.x / zoom + camera.position.0,
+                        local.y / zoom + camera.position.1,
+                    );
+                    let size = rust_2d_game_engine::scene::image_size(&path)
+                        .map_or((0.0, 0.0), |(w, h)| (w as f32, h as f32));
+                    let grid = self
+                        .gui_state
+                        .snap_to_grid
+                        .then_some(self.gui_state.grid_size);
+                    let position = dragged_position(world, (size.0 / 2.0, size.1 / 2.0), grid);
+                    self.gui_state.add_sprite(scene_id, &path, position);
+                }
+                Some(_) => match entity_at(render_queue, content_rect, pointer) {
+                    Some(entity_id) => {
+                        self.gui_state.attach_asset(scene_id, entity_id, &path);
+                    }
+                    None => {
+                        LOGGER.warning("Drop a sound or a script on an entity to attach it to it")
+                    }
+                },
+                None => {}
+            }
         }
     }
 
@@ -929,6 +994,21 @@ fn dragged_position(pointer: (f32, f32), offset: (f32, f32), grid: Option<f32>) 
         ),
         _ => position,
     }
+}
+
+/// The topmost entity drawn at a screen position (the queue is z-sorted,
+/// lowest first).
+fn entity_at(
+    render_queue: &[rust_2d_game_engine::render::RenderQueueEntry],
+    content_rect: egui::Rect,
+    pointer: egui::Pos2,
+) -> Option<uuid::Uuid> {
+    render_queue.iter().rev().find_map(|entry| {
+        entry
+            .screen_rect(content_rect.min)
+            .contains(pointer)
+            .then_some(entry.entity_id)
+    })
 }
 
 /// The selected entity's outline and handles, where it's drawn.

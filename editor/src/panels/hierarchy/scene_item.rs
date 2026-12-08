@@ -1,3 +1,4 @@
+use crate::panels::files::DraggedAsset;
 use crate::panels::hierarchy::popup::RenameTarget;
 use crate::panels::hierarchy::{
     SceneHierarchy,
@@ -131,10 +132,15 @@ impl SceneItem {
             }
             // An entity of the scene dropped here becomes top-level
             highlight_drop_target(ui, &response);
-            if let Some(dragged) = response.dnd_release_payload::<DraggedEntity>()
+            if let Some(dragged) = crate::panels::dropped::<DraggedEntity>(&response)
                 && dragged.scene_id == *scene_id
             {
                 gui_state.reparent_entity(*scene_id, dragged.entity_id, None);
+            }
+            // An image from the files panel becomes a sprite in the middle
+            // of the scene's camera frame
+            if let Some(asset) = crate::panels::dropped::<DraggedAsset>(&response) {
+                add_sprite_in_view(gui_state, *scene_id, &asset.0);
             }
 
             response.context_menu(|ui| {
@@ -184,4 +190,33 @@ impl SceneItem {
             });
         });
     }
+}
+
+/// A new sprite showing an image dropped on a scene, in the middle of the
+/// scene's camera frame; anything else dropped there is reported.
+fn add_sprite_in_view(gui_state: &mut GuiState, scene_id: Uuid, path: &std::path::Path) {
+    if crate::project::AssetType::of(path) != Some(crate::project::AssetType::Image) {
+        rust_2d_game_engine::logger::LOGGER.warning(
+            "Only images become entities when dropped on a scene: drop sounds and scripts on an entity",
+        );
+        return;
+    }
+    let center = gui_state
+        .scene_manager
+        .as_ref()
+        .and_then(|manager| manager.get_scene(scene_id))
+        .and_then(rust_2d_game_engine::render::camera_frame)
+        .map_or((0.0, 0.0), |frame| {
+            (
+                frame.world_min.0 + frame.world_size.0 / 2.0,
+                frame.world_min.1 + frame.world_size.1 / 2.0,
+            )
+        });
+    let size = rust_2d_game_engine::scene::image_size(path)
+        .map_or((0.0, 0.0), |(w, h)| (w as f32, h as f32));
+    gui_state.add_sprite(
+        scene_id,
+        path,
+        (center.0 - size.0 / 2.0, center.1 - size.1 / 2.0),
+    );
 }

@@ -15,7 +15,7 @@ tab) or the **script editor** (Editor tab).
 | Console | `app/console.rs` | Log view with level filter, Debug tab (build output), Clear |
 | Exit | `app/exit.rs` | Close interception and the unsaved-changes prompt |
 | Scene hierarchy | `panels/hierarchy/` | Scene/entity tree (an entity's images, sounds and scripts beneath it, then the entities under it; a script opens on click), dragging entities under others, create/rename/delete popups, asset attach/detach (an entity runs each of its scripts, in order) |
-| File browser | `panels/files.rs` | Project tree (rescanned every 2 s, ⟳ to refresh), file selection/deletion |
+| File browser | `panels/files.rs` | Project tree (rescanned every 2 s, ⟳ to refresh), file selection/deletion, assets dragged from it (`DraggedAsset`) |
 | Inspector | `panels/inspector.rs` | An entity's Visible and Active switches and tags, attributes (edit/add/delete), file previews, snippet insertion |
 | Input actions | `panels/input_actions.rs` | The project's input actions and their bindings (Project → Input Actions) |
 | Display settings | `panels/display_settings.rs` | The game's window size, resizable, fullscreen, icon and pixel art (Project → Display Settings) |
@@ -66,6 +66,13 @@ console.
 - Deleting a scene, entity or file asks for confirmation; deleting a file that
   entities still use lists them, and deleting an entity says how many
   entities under it go too.
+- **Assets** dragged from the file browser onto an entity of the hierarchy
+  are attached to it (`GuiState::attach_asset`: an image, its sprite if it
+  had none; a sound; a script it then runs), and an image dropped on a
+  scene becomes a sprite in the middle of its camera frame
+  (`GuiState::add_sprite`); one undo step each. Drop targets take only the
+  payload they want (`panels::dropped`), so an entity and an asset can
+  share them.
 - **Parents and children**: in the hierarchy, an entity dragged onto another
   of its scene goes under it, and dropped on its scene becomes top-level,
   where it is in the world either way (`Scene::set_parent`; one undo step;
@@ -163,6 +170,14 @@ unsmoothed, in the viewport and while playing.
   in the world, its own `x` / `y` set to match); one undo step. Its
   position snaps to the grid (View → Grid → Snap to Grid); holding Shift
   inverts snapping.
+- **Dropping assets**: an image dragged from the file browser and dropped
+  on the viewport becomes a sprite entity named after the file, centered
+  where it's dropped (its corner on the grid when snapping); a sound or a
+  script dropped on an entity is attached to it, which is outlined while
+  one is held over it. Files dragged from the system onto the window are
+  imported into the project's assets folder of their kind first (files of
+  the project are used where they are; a name the project has already is
+  refused), then handled the same when dropped on the viewport.
 - **Handles** of a selected sprite (`app/gizmos.rs`): the round one above it
   turns it around its middle (its `rotation`; a child's relative to its
   parent), by steps of 15° with Shift; the square one at its bottom-right

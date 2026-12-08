@@ -10,6 +10,11 @@ use std::time::{Duration, Instant};
 /// the refresh button).
 const TREE_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 
+/// An asset file dragged from the files panel: dropped on an entity, it's
+/// attached to it; on the viewport, an image becomes a sprite there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraggedAsset(pub PathBuf);
+
 struct FileNode {
     path: PathBuf,
     name: String,
@@ -246,7 +251,12 @@ impl FileSystem {
             ui.add_space(depth as f32 * 4.0);
 
             let selected = self.selected_file.as_ref() == Some(&file.path);
-            let response = ui.selectable_label(selected, file.name.clone());
+            let mut response = ui.selectable_label(selected, file.name.clone());
+            // Assets can be dragged onto entities and the viewport
+            if crate::project::AssetType::of(&file.path).is_some() {
+                response = response.interact(egui::Sense::drag());
+                response.dnd_set_drag_payload(DraggedAsset(file.path.clone()));
+            }
 
             if response.clicked() {
                 self.selected_file = Some(file.path.clone());

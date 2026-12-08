@@ -65,7 +65,7 @@ pub fn import_asset(
 }
 
 /// Kinds of files the editor imports, each into its own `assets/` folder.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssetType {
     Image,  // Image files (textures, sprites)
     Sound,  // Audio files
@@ -73,6 +73,14 @@ pub enum AssetType {
 }
 
 impl AssetType {
+    /// What kind of asset a file is, by its extension (any case).
+    pub fn of(path: &Path) -> Option<AssetType> {
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        [AssetType::Image, AssetType::Sound, AssetType::Script]
+            .into_iter()
+            .find(|kind| kind.valid_extensions().contains(&extension.as_str()))
+    }
+
     /// Accepted file extensions (lowercase).
     pub fn valid_extensions(&self) -> &[&str] {
         match self {
@@ -86,6 +94,16 @@ impl AssetType {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_assets_are_known_by_their_extension() {
+        let kind = |name: &str| AssetType::of(Path::new(name));
+        assert_eq!(kind("hero.PNG"), Some(AssetType::Image));
+        assert_eq!(kind("assets/sounds/jump.ogg"), Some(AssetType::Sound));
+        assert_eq!(kind("mover.lua"), Some(AssetType::Script));
+        assert_eq!(kind("notes.txt"), None);
+        assert_eq!(kind("Makefile"), None);
+    }
 
     #[test]
     fn test_sounds_import_in_every_playable_format() {

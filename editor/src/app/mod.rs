@@ -65,6 +65,10 @@ pub struct EditorApp {
     allow_close: bool,
     // Entity being moved in the viewport: (entity id, world-space grab offset)
     viewport_drag: Option<gizmos::ViewportDrag>,
+    /// Files dropped on the window from the system this frame, imported
+    /// into the project, and where the pointer was (see
+    /// `import_dropped_files`)
+    system_drops: Vec<(PathBuf, Option<egui::Pos2>)>,
     // The tilemap stroke being painted in the viewport
     tile_stroke: Option<viewport::TileStroke>,
 }
@@ -119,6 +123,7 @@ impl EditorApp {
             reset_editor_cursor: false,
             allow_close: false,
             viewport_drag: None,
+            system_drops: Vec::new(),
             tile_stroke: None,
         }
     }
@@ -131,7 +136,10 @@ impl EditorApp {
         ui.painter()
             .rect_filled(ui.max_rect(), 0.0, self.get_background_color());
 
+        self.import_dropped_files(&ctx);
         self.show_windows(&ctx);
+        // Dropped files the viewport didn't take stay imported
+        self.system_drops.clear();
         self.handle_requests();
         self.handle_exit_flow(&ctx);
 
@@ -140,6 +148,52 @@ impl EditorApp {
             self.console_messages = LOGGER.get_console_messages();
             self.console_revision = Some(revision);
         }
+    }
+
+    /// Files dropped on the window from the system: copied into the
+    /// project's assets folder of their kind (a file of the project is used
+    /// where it is), and remembered for the viewport, which handles those
+    /// dropped over it like assets dragged from the files panel.
+    fn import_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|file| file.path().to_path_buf())
+                .collect()
+        });
+        if dropped.is_empty() || !self.gui_state.project_open {
+            return;
+        }
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        let project = self.gui_state.project_path.clone();
+        for path in dropped {
+            let Some(kind) = crate::project::AssetType::of(&path) else {
+                LOGGER.warning(format!(
+                    "{} isn't an image, a sound or a script",
+                    path.display()
+                ));
+                continue;
+            };
+            let asset = if path.starts_with(&project) {
+                path
+            } else {
+                match crate::project::import_asset(&project, &path, kind) {
+                    Ok(relative) => {
+                        LOGGER.info(format!("Imported {}", relative));
+                        relative
+                            .split('/')
+                            .fold(project.clone(), |folder, part| folder.join(part))
+                    }
+                    Err(e) => {
+                        LOGGER.error(format!("Import failed: {}", e));
+                        continue;
+                    }
+                }
+            };
+            self.system_drops.push((asset, pointer));
+        }
+        self.file_system.refresh();
     }
 
     /// Requests the panels made this frame that need the shell's state.
@@ -1068,6 +1122,110 @@ mod tests {
             scaled.get_x(),
             scaled.get_y()
         );
+    }
+
+    /// A file dropped on the window from the system, as a test makes one.
+    #[derive(Debug)]
+    struct SystemFile(PathBuf);
+
+    impl egui::DroppedFile for SystemFile {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+
+    #[test]
+    fn test_assets_are_dropped_on_the_viewport_and_on_entities() {
+        let (_guard, ctx, mut app, project) = app_with_project();
+        let images = project.join("assets").join("images");
+        image::RgbaImage::new(40, 20)
+            .save(images.join("crate.png"))
+            .unwrap();
+        let script = project.join("assets").join("scripts").join("mover.lua");
+        std::fs::write(&script, "function update(scene_id, entity_id) end").unwrap();
+        let scene_id = app
+            .gui_state
+            .scene_manager
+            .as_ref()
+            .unwrap()
+            .active_scene
+            .unwrap();
+        let named = |app: &EditorApp, name: &str| {
+            let manager = app.gui_state.scene_manager.as_ref().unwrap();
+            let scene = manager.get_scene(scene_id).unwrap();
+            scene.entities.values().find(|e| e.name == name).cloned()
+        };
+        app.gui_state.snap_to_grid = false;
+        // Listed at once, not at the next scan
+        app.file_system.refresh();
+
+        // An image dragged from the files panel to the viewport: a sprite
+        // centered where it's dropped
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let row = label_rect(&output, "crate.png").expect("listed").center();
+        let drop = egui::pos2(700.0, 400.0);
+        drag(&mut app, &ctx, row, drop - row, egui::Modifiers::NONE);
+        let sprite = named(&app, "crate").expect("made");
+        assert_eq!(sprite.images, vec![images.join("crate.png")]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let drawn = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                    Some(mesh.calc_bounds())
+                }
+                _ => None,
+            })
+            .expect("the sprite is drawn");
+        assert!(
+            (drawn.center() - drop).length() < 1.0,
+            "centered where dropped: {:?}, {:?}",
+            drawn,
+            drop
+        );
+
+        // A script dragged onto the entity in the hierarchy runs on it
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let from = label_rect(&output, "mover.lua").expect("listed").center();
+        let onto = label_rect(&output, "🖼 crate")
+            .expect("in the tree")
+            .center();
+        drag(&mut app, &ctx, from, onto - from, egui::Modifiers::NONE);
+        assert_eq!(named(&app, "crate").unwrap().scripts, vec![script.clone()]);
+        app.gui_state.undo();
+        assert!(
+            named(&app, "crate").unwrap().scripts.is_empty(),
+            "one undo step"
+        );
+
+        // A file of the system dropped on the viewport: imported, then a
+        // sprite there
+        let outside = tempfile::Builder::new()
+            .prefix("rust2d_editor_")
+            .tempdir()
+            .unwrap();
+        let barrel = outside.path().join("barrel.png");
+        image::RgbaImage::new(10, 10).save(&barrel).unwrap();
+        let at = egui::pos2(600.0, 300.0);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            events: vec![egui::Event::PointerMoved(at)],
+            dropped_files: vec![std::sync::Arc::new(SystemFile(barrel.clone()))],
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.frame(ui));
+        output.textures_delta.clear();
+        let imported = images.join("barrel.png");
+        assert!(imported.is_file(), "copied into the project");
+        assert_eq!(named(&app, "barrel").expect("made").images, vec![imported]);
     }
 
     /// Where a label with exactly this text was painted.

@@ -1,3 +1,4 @@
+use crate::panels::files::DraggedAsset;
 use crate::panels::hierarchy::SceneHierarchy;
 use crate::panels::hierarchy::popup::RenameTarget;
 use crate::state::{GuiState, ScenePanelSelectedItem};
@@ -28,9 +29,11 @@ pub struct DraggedEntity {
     pub entity_id: Uuid,
 }
 
-/// Outline a drop target while an entity is held over it.
+/// Outline a drop target while an entity or an asset is held over it.
 pub fn highlight_drop_target(ui: &Ui, response: &egui::Response) {
-    if response.dnd_hover_payload::<DraggedEntity>().is_some() {
+    if response.dnd_hover_payload::<DraggedEntity>().is_some()
+        || response.dnd_hover_payload::<DraggedAsset>().is_some()
+    {
         ui.painter().rect_stroke(
             response.rect,
             2.0,
@@ -188,11 +191,15 @@ impl EntityItem {
             entity_id: *entity_id,
         });
         highlight_drop_target(ui, &response);
-        if let Some(dragged) = response.dnd_release_payload::<DraggedEntity>()
+        if let Some(dragged) = crate::panels::dropped::<DraggedEntity>(&response)
             && dragged.scene_id == *scene_id
             && dragged.entity_id != *entity_id
         {
             gui_state.reparent_entity(*scene_id, dragged.entity_id, Some(*entity_id));
+        }
+        // An asset from the files panel is attached to it
+        if let Some(asset) = crate::panels::dropped::<DraggedAsset>(&response) {
+            gui_state.attach_asset(*scene_id, *entity_id, &asset.0);
         }
         if !entity.shown {
             response = response.on_hover_text("Hidden or inactive: not drawn in the game");
