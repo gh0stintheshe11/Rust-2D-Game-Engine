@@ -42,6 +42,7 @@ struct Assets {
     busy_script: PathBuf,
     bullet_script: PathBuf,
     spawner_script: PathBuf,
+    widgets_script: PathBuf,
 }
 
 impl Assets {
@@ -112,6 +113,46 @@ end
 "#,
         )
         .unwrap();
+        // Draws `widgets` widgets (an attribute) every frame in ten columns
+        // of a row: labels, buttons, sliders, checkboxes and lists by turns
+        let widgets_script = dir.join("widgets.lua");
+        std::fs::write(
+            &widgets_script,
+            r#"
+local items = {}
+for i = 1, 50 do items[i] = "Item " .. i end
+local values = {}
+function update(scene_id, entity_id)
+    local count = get_attribute(scene_id, entity_id, "widgets")
+    local per_column = math.ceil(count / 10)
+    local drawn = 0
+    ui_layout(10, 10, 1260, {direction = "row", columns = 10})
+    for column = 1, 10 do
+        ui_layout({spacing = 1})
+        for row = 1, per_column do
+            if drawn == count then break end
+            drawn = drawn + 1
+            local id = "w" .. drawn
+            local kind = drawn % 5
+            if kind == 0 then
+                label("Label " .. drawn, {height = 2, size = 2})
+            elseif kind == 1 then
+                button("Button " .. drawn, {height = 2, size = 2})
+            elseif kind == 2 then
+                values[id] = slider(id, values[id] or 0.5, {height = 2})
+            elseif kind == 3 then
+                values[id] = checkbox(id, "Check", values[id] or false, {height = 2, size = 2})
+            else
+                values[id] = list(id, items, values[id], {height = 2, size = 2, row_height = 1})
+            end
+        end
+        ui_end()
+    end
+    ui_end()
+end
+"#,
+        )
+        .unwrap();
         Self {
             image,
             tileset,
@@ -119,6 +160,7 @@ end
             busy_script,
             bullet_script,
             spawner_script,
+            widgets_script,
         }
     }
 }
@@ -311,6 +353,18 @@ const SCENARIOS: &[Scenario] = &[
             entity.set_script(assets.spawner_script.clone()).unwrap();
             entity
                 .set_or_create_attribute("rate", AttributeValue::Integer(rate))
+                .unwrap();
+        },
+    },
+    Scenario {
+        name: "ui_widgets",
+        description: "this many widgets drawn by a script every frame, in layouts",
+        build: |scene, assets, count| {
+            let id = scene.create_entity("menu").unwrap();
+            let entity = scene.get_entity_mut(id).unwrap();
+            entity.set_script(assets.widgets_script.clone()).unwrap();
+            entity
+                .set_or_create_attribute("widgets", AttributeValue::Integer(count as i32))
                 .unwrap();
         },
     },

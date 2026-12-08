@@ -266,8 +266,8 @@ end
 
 Game UI, drawn over the game for the current frame like `draw_text` (call
 these every frame, from `update`; positions and sizes in the camera frame's
-pixels; later drawings cover earlier ones). All but `button` take `world =
-true` to draw in the world instead, in world units:
+pixels; later drawings cover earlier ones). The shapes take `world = true`
+to draw in the world instead, in world units:
 
 | Function | Notes |
 |---|---|
@@ -275,22 +275,56 @@ true` to draw in the world instead, in world units:
 | `draw_line(x1, y1, x2, y2 [, options])` | A line: aim lines, paths. Options: `color` (default white), `width` (default 2), `world` |
 | `draw_circle(x, y, radius [, options])` | A filled circle centered on (x, y): ranges, targets (a transparent `color` leaves its outline). Options: `color` (default white), `outline`, `outline_width` (default 2 with an outline), `world` |
 | `draw_image(path, x, y [, options])` | An image file (project-relative path): icons, lives. Without `width` and `height` it has its own size; with one of them, its proportions. Options: `width`, `height`, `color` (tint), `opacity` (0 to 1), `world` |
-| `button(label, x, y, width, height [, options])` | Draws a button and returns whether it was clicked this frame (pressed and released with the left mouse button on it, or pressed with Enter or gamepad A while it has the focus) and whether it has the keyboard and gamepad focus. It's lighter while hovered or focused, darker while pressed, and outlined while focused. Options: `size` (label height, default 22), `color` (label), `background`, `hover`, `pressed`, `radius` (default 8), `outline`, `outline_width`, `focus` (the focus outline's color), `default` (true: it takes the focus when the buttons appear, so Enter or A press it right away), `focusable` (false: keyboard and gamepad never focus it, e.g. a button over the game while playing), `id` (who the button is for the focus, when its label changes), `font` (the label's font file) |
-| `text_field(id, x, y, width, height [, options])` | A box the player types into; returns its `text`, whether it was submitted this frame (Enter or gamepad A while it has the focus) and whether it has the focus. The text is the script's: pass it in with the `text` option every frame and keep what comes back (`name = text_field("name", 440, 300, 400, 50, {text = name})`). With the focus, typing (and pasting, and an input method's Chinese or Japanese) adds at the end, Backspace erases, and the game's key checks and actions don't see the keyboard. Options: `text`, `placeholder` (shown dimmed while it's empty), `max_length` (characters, default 32, at most 1000), `size` (text height, default 22), `color`, `placeholder_color`, `background`, `radius` (default 6), `outline`, `outline_width`, `focus` (the focus outline's color), `default` (true: focused when it appears), `font` (a font file: one with Chinese characters to show them) |
 
 Colors are `"#rrggbb"` or `"#rrggbbaa"`; unknown options, values of the
 wrong type and negative sizes raise an error.
 
-**Focus.** One button or text field at a time has the keyboard and
-gamepad focus. The up and left arrows, Shift+Tab, the d-pad's up and left
-and the left stick pushed up or left move it to the previous one, in the
-order they're drawn; the down and right arrows, Tab and the other
-directions to the next one, wrapping around at the ends (in a text field,
-the left and right arrows don't move it). The stick moves it once per push.
-The mouse moving over a button focuses it; a text field takes it when
-clicked, and leaves it with Esc or a click beside it. Without a `default` button, no
-button has the focus until one of those moves it. Buttons are known by their
-label (or `id`), so the focus stays on a button that moves.
+**Widgets.** Buttons, text fields, labels, sliders, checkboxes, dropdowns
+and lists are drawn over the game (not in the world). Each takes its place
+after its own arguments, `x, y, width, height`, or none between `ui_layout`
+and `ui_end`, where the layout places it. Their options include those every
+widget takes: `width` and `height` (its size in a layout), `size` (text
+height), `color` (its text), `background`, `hover` (the background under
+the pointer or with the focus), `pressed`, `accent` (what's chosen: a
+slider's filled part, a checked box, a selected row), `radius`, `outline`,
+`outline_width`, `focus` (the focus outline's color) and `font` (a font
+file: one with Chinese characters to show them); what they don't give comes
+from the style (`ui_style`). The widgets that take the focus also take
+`default` (true: it takes the focus when the widgets appear, so Enter or
+gamepad A use it right away).
+
+| Function | Notes |
+|---|---|
+| `button(label [, x, y, width, height] [, options])` | Returns whether it was clicked this frame (pressed and released with the left mouse button on it, or pressed with Enter or gamepad A while it has the focus) and whether it has the keyboard and gamepad focus. It's lighter while hovered or focused, darker while pressed, and outlined while focused. Options: `focusable` (false: keyboard and gamepad never focus it, e.g. a button over the game while playing), `id` (who the button is, when its label changes), `default` |
+| `text_field(id [, x, y, width, height] [, options])` | A box the player types into; returns its `text`, whether it was submitted this frame (Enter or gamepad A while it has the focus) and whether it has the focus. The text is the script's: pass it in with the `text` option every frame and keep what comes back (`name = text_field("name", 440, 300, 400, 50, {text = name})`). With the focus, typing (and pasting, and an input method's Chinese or Japanese) adds at the end, Backspace erases, and the game's key checks and actions don't see the keyboard. Options: `text`, `placeholder` (shown dimmed while it's empty), `placeholder_color`, `max_length` (characters, default 32, at most 1000), `default` |
+| `label(text [, x, y, width, height] [, options])` | Text in a widget's place, centered vertically and cut at its edges: titles, captions in a layout. Option: `align` (`"left"`, the default, `"center"` or `"right"`) |
+| `slider(id, value [, x, y, width, height] [, options])` | Returns the value and whether the player changed it this frame: dragged with the mouse (from a press on it, wherever the pointer goes), or moved with the left and right arrows (or the d-pad) while it has the focus, a step at a time and again while held. The value passed in stands as it is (kept between `min` and `max`) unless the player moves it. Options: `min` (default 0), `max` (default 1), `step` (default 0: any value; the keys move it a twentieth of the range), `default` |
+| `checkbox(id, label, checked [, x, y, width, height] [, options])` | A box and its label; returns whether it's checked and whether that changed this frame: a click on the box or the label, or Enter or gamepad A while it has the focus. Option: `default` |
+| `dropdown(id, choices, index [, x, y, width, height] [, options])` | One of `choices` (a list of strings): returns the chosen one's index (from 1; nil for none) and whether it changed this frame. A click, or Enter or gamepad A while it has the focus, open its list below it, over everything drawn that frame; there the up and down arrows (or the d-pad) move, a click or Enter choose, the wheel scrolls, and Esc or a click elsewhere close it. The pointer on the open list is the dropdown's: widgets under it don't see it. Options: `placeholder` (shown without a choice), `rows` (most rows the list shows at once, default 8), `default` |
+| `list(id, items, index [, x, y, width, height] [, options])` | Rows of `items` (strings), the one at `index` selected: returns that index (from 1; nil for none) and whether it changed this frame, by a click on a row or the up and down arrows (or the d-pad) while it has the focus, again while held. The wheel scrolls it, and the row the keys select comes into view. Only the rows in view are read: a list of thousands costs what it shows. Options: `row_height` (default 1.6 text heights), `default` |
+| `ui_layout(x, y, width [, options])` | Start a layout: widgets drawn without a place until `ui_end` go in it one after another, in a column (each its full width and the style's `height` high) or, with `direction = "row"`, side by side (each the style's `width` wide, or sharing the row's width with `columns`, as high as the row). `ui_layout([options])` inside a layout starts one in its next place (`width` for its width there). Options: `direction` (`"column"`, the default, or `"row"`), `spacing` (between widgets, default 8), `padding` (around them, default 0), `height` (a row's), `columns`, `width`, and `background`, `radius`, `outline`, `outline_width` for a panel behind it, sized to what it holds |
+| `ui_end()` | End the innermost layout; returns its width and height, and a layout it's in goes on after it. Layouts left open when the frame's scripts end are closed, and reported once |
+| `ui_space([amount])` | Room in the innermost layout before its next widget: `amount`, or the layout's spacing |
+| `ui_style([options])` | What widgets drawn after it look like unless their options say otherwise, until it's called again; a new scene keeps it, a new game starts with the engine's look, and `ui_style()` goes back to it. Options: those every widget takes (`width` and `height` its sizes in layouts), `field` (the background of text fields, lists, check boxes and slider tracks) and `focus_width` |
+
+A widget is known by its id (a button by its label, or `id`) for the focus
+and for what it remembers between frames: a slider being dragged, a
+dropdown's open list, a list's scroll. That's forgotten when it isn't drawn
+for a frame; give the widgets drawn in a frame different ids.
+
+**Focus.** One widget at a time has the keyboard and gamepad focus. The up
+and left arrows, Shift+Tab, the d-pad's up and left and the left stick
+pushed up or left move it to the previous widget, in the order they're
+drawn; the down and right arrows, Tab and the other directions to the next
+one, wrapping around at the ends. The stick moves it once per push. A
+focused widget keeps the arrows it uses: a slider the left and right ones
+(and the d-pad's), a list and an open dropdown the up and down ones, and a
+text field the left and right ones and the keyboard; the others still move
+the focus, and the key that brings the focus to a widget doesn't also move
+its value. The mouse moving over a widget focuses it (over an open
+dropdown's list, the dropdown); a text field takes the focus when clicked,
+and leaves it with Esc or a click beside it. Without a `default` widget,
+none has the focus until one of those moves it.
 
 ```lua
 -- A title screen: Play has the focus first, so Enter or gamepad A start
@@ -303,6 +337,31 @@ function update(scene_id, entity_id)
     if button("Quit", 540, 390, 200, 60) then
         end_game()
     end
+end
+```
+
+```lua
+-- An options menu: the layout places the widgets in a panel
+local volume = load_data("volume") or 0.8
+local difficulty = load_data("difficulty") or 2
+local subtitles = load_data("subtitles") or false
+function update(scene_id, entity_id)
+    ui_layout(440, 120, 400, {padding = 20, spacing = 12, background = "#101420e0", radius = 12})
+    label("Options", {size = 36, height = 50, align = "center"})
+    volume = slider("volume", volume, {step = 0.05})
+    subtitles = checkbox("subtitles", "Subtitles", subtitles)
+    difficulty = dropdown("difficulty", {"Easy", "Normal", "Hard"}, difficulty)
+    ui_space()
+    ui_layout({direction = "row", columns = 2})
+    if button("Save", {default = true}) then
+        save_data("volume", volume)
+        save_data("difficulty", difficulty)
+        save_data("subtitles", subtitles)
+    end
+    if button("Back") then change_scene("title") end
+    ui_end()
+    ui_end()
+    set_group_volume("music", volume)
 end
 ```
 
@@ -608,14 +667,25 @@ for live error reporting.
 
 ## Known limitations
 
-- The focus moves among buttons and text fields in drawing order, not by
-  direction on screen, and the keys and gamepad buttons that move and press
-  it are also seen by the game's scripts (`is_key_just_pressed` and
-  friends), like a click on a button, except the keys while a text field has
-  the focus (and the frame it leaves it). Gamepad buttons stay the game's.
+- The focus moves among widgets in drawing order, not by direction on
+  screen, and the keys and gamepad buttons that move and press it (and
+  move sliders and lists) are also seen by the game's scripts
+  (`is_key_just_pressed` and friends), like a click on a widget, except the
+  keys while a text field has the focus (and the frame it leaves it).
+  Gamepad buttons stay the game's, and so does the wheel scrolling a list.
 - Text fields edit at the end only (no caret to move, no selection), show
   an input method's text once it's committed, and draw what the default
   font has: Chinese characters need a `font` with them.
+- Widgets are drawn by scripts only (there's no placing them in the
+  editor), over the game only, and in English-only layouts: labels don't
+  wrap, and text longer than its widget is cut. Layouts place widgets in
+  columns and rows of fixed sizes; nothing grows to fit its text.
+- `ui_style` changes widgets drawn after it, in the order scripts run: a
+  style set partway through a frame also applies to the widgets drawn
+  before it from the next frame on, unless set back.
+- A list selects one row and scrolls with the wheel and keys only (no
+  dragging its scrollbar); a slider is horizontal. An open dropdown's list
+  goes below it, even past the bottom of the frame.
 - Tweening `x` or `y` of a physics body moves it to each new place (like
   `set_attribute`), without a velocity: bodies resting on a tweened platform
   aren't carried along. Two tweens of one attribute both write it, and the

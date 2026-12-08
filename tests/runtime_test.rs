@@ -1160,6 +1160,482 @@ fn test_buttons_take_keyboard_and_gamepad_focus() {
     assert_eq!(focused(&runtime), "Two");
 }
 
+/// Press and release a key, a frame each.
+fn tap_key(window: &mut Window, runtime: &mut GameRuntime, name: egui::Key) {
+    window.frame(runtime, vec![key(name, true)], no_widgets);
+    window.frame(runtime, vec![key(name, false)], no_widgets);
+}
+
+/// A key pressed and held for `presses` presses (its repeats) in a frame.
+fn held_key(name: egui::Key, presses: usize) -> Vec<egui::Event> {
+    let mut events = vec![key(name, true)];
+    events.extend((1..presses).map(|_| egui::Event::Key {
+        key: name,
+        physical_key: None,
+        pressed: true,
+        repeat: true,
+        modifiers: egui::Modifiers::NONE,
+    }));
+    events
+}
+
+/// Move the pointer to a window point, then press and release the left
+/// button there, a frame each.
+fn click_window(window: &mut Window, runtime: &mut GameRuntime, x: f32, y: f32) {
+    window.frame(runtime, vec![pointer_at(x, y)], no_widgets);
+    window.frame(runtime, vec![left_button(x, y, true)], no_widgets);
+    window.frame(runtime, vec![left_button(x, y, false)], no_widgets);
+}
+
+/// The rectangle of the widget text scripts drew this frame (the last
+/// drawn, on top of others the same).
+fn label_area(runtime: &GameRuntime, text: &str) -> Option<((f32, f32), (f32, f32))> {
+    use rust_2d_game_engine::render::HudItem;
+
+    runtime
+        .scripting()
+        .hud()
+        .iter()
+        .rev()
+        .find_map(|item| match item {
+            HudItem::Label(label) if label.text == text => Some((label.position, label.size)),
+            _ => None,
+        })
+}
+
+#[test]
+fn test_layouts_place_widgets_one_after_another() {
+    use rust_2d_game_engine::render::{HudItem, TextAlign};
+
+    // A panel at frame pixels (20, 30), 200 wide with 10 of padding: a
+    // title, a row of two buttons sharing its width, room, then a field
+    let (mut runtime, _script) = ui_scene(
+        r##"
+        function update(scene_id, entity_id)
+            local state = script_state.state
+            ui_layout(20, 30, 200, {padding = 10, spacing = 5, background = "#00000080"})
+            label("Options", {height = 30, align = "center"})
+            ui_layout({direction = "row", columns = 2})
+            button("Yes")
+            button("No")
+            state.row = {ui_end()}
+            ui_space(15)
+            text_field("name", {height = 36})
+            state.panel = {ui_end()}
+            if state.leave_open then ui_layout(0, 0, 50) end
+        end
+        "##,
+    );
+    let mut window = Window::new();
+    window.frame(&mut runtime, vec![], no_widgets);
+    let hud = runtime.scripting().hud().clone();
+    let [
+        HudItem::Rect(panel),
+        HudItem::Label(title),
+        HudItem::Button(yes),
+        HudItem::Button(no),
+        HudItem::TextField(field),
+    ] = &hud[..]
+    else {
+        panic!("drawn in order: {:?}", hud);
+    };
+    // The panel fits what it holds: 10 + 30 + 5 + 40 + 5 + 15 + 36 + 10
+    assert_eq!((panel.position, panel.size), ((20.0, 30.0), (200.0, 151.0)));
+    assert_eq!((title.position, title.size), ((30.0, 40.0), (180.0, 30.0)));
+    assert_eq!(title.align, TextAlign::Center);
+    // The row's columns: (180 - 8) / 2 wide, the style's 40 high
+    assert_eq!((yes.position, yes.size), ((30.0, 75.0), (86.0, 40.0)));
+    assert_eq!((no.position, no.size), ((124.0, 75.0), (86.0, 40.0)));
+    assert_eq!((field.position, field.size), ((30.0, 135.0), (180.0, 36.0)));
+    let size = |runtime: &GameRuntime, name: &str| {
+        (
+            lua_number(runtime, &format!("script_state.state.{}[1]", name)),
+            lua_number(runtime, &format!("script_state.state.{}[2]", name)),
+        )
+    };
+    assert_eq!(size(&runtime, "row"), (180.0, 40.0));
+    assert_eq!(size(&runtime, "panel"), (200.0, 151.0));
+
+    // A layout left open is reported, and the next frame starts afresh
+    lua_exec(&runtime, "script_state.state.leave_open = true");
+    window.frame(&mut runtime, vec![], no_widgets);
+    window.frame(&mut runtime, vec![], no_widgets);
+    assert!(
+        rust_2d_game_engine::logger::LOGGER
+            .get_console_messages()
+            .iter()
+            .any(|message| message.text.contains("1 layout(s) not closed with ui_end"))
+    );
+    assert_eq!(size(&runtime, "panel"), (200.0, 151.0));
+
+    for (code, expected) in [
+        ("button('Lost')", "no place to put it"),
+        ("ui_end()", "no layout to end"),
+        ("ui_layout({})", "no layout to put this one in"),
+        ("ui_space(10)", "no layout"),
+        (
+            "ui_layout(0, 0, 100, {direction = 'diagonal'})",
+            "\"column\" or \"row\"",
+        ),
+        ("label('x', 0, 0, 10)", "expected x, y, width and height"),
+        (
+            "label('x', 0, 0, 10, 10, {default = true})",
+            "unknown option 'default'",
+        ),
+        (
+            "checkbox('c', 'C', true, 0, 0, 10, 10, {default = 'yes'})",
+            "wrong type",
+        ),
+        (
+            "slider('s', 0, 0, 0, 10, 10, {min = 1, max = 0})",
+            "min below max",
+        ),
+        (
+            "dropdown('d', {'a', {}}, 2, 0, 0, 10, 10)",
+            "items must be strings",
+        ),
+        ("ui_style({colour = '#ffffff'})", "unknown option 'colour'"),
+    ] {
+        let message = lua_error(&runtime, code);
+        assert!(message.contains(expected), "{}: {}", code, message);
+    }
+}
+
+#[test]
+fn test_ui_style_changes_the_widgets_drawn_after_it() {
+    use rust_2d_game_engine::render::HudItem;
+
+    let (mut runtime, _script) = ui_scene(
+        r##"
+        function update(scene_id, entity_id)
+            button("Plain", 10, 10, 100, 40)
+            ui_style({background = "#ff0000", size = 30, radius = 2})
+            button("Red", 10, 60, 100, 40)
+            button("Blue", 10, 110, 100, 40, {background = "#0000ff"})
+            ui_style()
+        end
+        "##,
+    );
+    let mut window = Window::new();
+    let buttons = |runtime: &GameRuntime| -> Vec<(egui::Color32, f32, f32)> {
+        runtime
+            .scripting()
+            .hud()
+            .iter()
+            .filter_map(|item| match item {
+                HudItem::Button(button) => {
+                    Some((button.background, button.text_size, button.radius))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    window.frame(&mut runtime, vec![], no_widgets);
+    let drawn = buttons(&runtime);
+    let red = egui::Color32::from_rgb(255, 0, 0);
+    let blue = egui::Color32::from_rgb(0, 0, 255);
+    assert_eq!(drawn[1], (red, 30.0, 2.0));
+    assert_eq!(drawn[2], (blue, 30.0, 2.0), "its own options first");
+    assert!(drawn[0].0 != red && drawn[0].1 == 22.0);
+    // ui_style() went back to the engine's look for the next frame
+    window.frame(&mut runtime, vec![], no_widgets);
+    assert_eq!(buttons(&runtime)[0], drawn[0]);
+}
+
+#[test]
+fn test_sliders_follow_drags_and_arrows() {
+    // A slider at frame pixels (100, 100) to (300, 140): window points
+    // (200, 200) to (600, 280). Its knob's center goes from frame x 112
+    // to 288
+    let (mut runtime, _script) = ui_scene(
+        r##"
+        function update(scene_id, entity_id)
+            local state = script_state.state
+            local changed
+            state.volume, changed = slider("volume", state.volume or 0.3, 100, 100, 200, 40,
+                {step = 0.1})
+            if changed then state.changes = (state.changes or 0) + 1 end
+        end
+        "##,
+    );
+    let mut window = Window::new();
+    let volume = |runtime: &GameRuntime| lua_number(runtime, "script_state.state.volume");
+    let changes = |runtime: &GameRuntime| lua_number(runtime, "script_state.state.changes or 0");
+    window.frame(&mut runtime, vec![], no_widgets);
+    window.frame(&mut runtime, vec![], no_widgets);
+    assert_eq!(
+        (volume(&runtime), changes(&runtime)),
+        (0.3, 0.0),
+        "the script's value stands, exactly"
+    );
+
+    // Pressed halfway along, then dragged past its end
+    window.frame(&mut runtime, vec![pointer_at(400.0, 240.0)], no_widgets);
+    window.frame(
+        &mut runtime,
+        vec![left_button(400.0, 240.0, true)],
+        no_widgets,
+    );
+    assert!(
+        (volume(&runtime) - 0.5).abs() < 1e-9,
+        "{}",
+        volume(&runtime)
+    );
+    window.frame(&mut runtime, vec![pointer_at(700.0, 100.0)], no_widgets);
+    assert_eq!(volume(&runtime), 1.0);
+    window.frame(
+        &mut runtime,
+        vec![left_button(700.0, 100.0, false)],
+        no_widgets,
+    );
+    window.frame(&mut runtime, vec![pointer_at(400.0, 240.0)], no_widgets);
+    assert_eq!(
+        (volume(&runtime), changes(&runtime)),
+        (1.0, 2.0),
+        "released, it stays"
+    );
+
+    // With the focus (the pointer passed over it), the arrows move it a
+    // step, and again while held
+    tap_key(&mut window, &mut runtime, egui::Key::ArrowLeft);
+    assert!(
+        (volume(&runtime) - 0.9).abs() < 1e-9,
+        "{}",
+        volume(&runtime)
+    );
+    window.frame(&mut runtime, held_key(egui::Key::ArrowLeft, 3), no_widgets);
+    window.frame(
+        &mut runtime,
+        vec![key(egui::Key::ArrowLeft, false)],
+        no_widgets,
+    );
+    assert!(
+        (volume(&runtime) - 0.6).abs() < 1e-9,
+        "{}",
+        volume(&runtime)
+    );
+}
+
+#[test]
+fn test_checkboxes_toggle_on_clicks_and_enter() {
+    let (mut runtime, _script) = ui_scene(
+        r##"
+        function update(scene_id, entity_id)
+            local state = script_state.state
+            if state.sound == nil then state.sound = true end
+            local changed
+            state.sound, changed = checkbox("sound", "Sound", state.sound, 100, 100, 200, 40)
+            if changed then state.changes = (state.changes or 0) + 1 end
+        end
+        "##,
+    );
+    let mut window = Window::new();
+    let sound = |runtime: &GameRuntime| lua_string(runtime, "tostring(script_state.state.sound)");
+    window.frame(&mut runtime, vec![], no_widgets);
+    assert_eq!(sound(&runtime), "true");
+    // A click on its label
+    click_window(&mut window, &mut runtime, 500.0, 240.0);
+    assert_eq!(sound(&runtime), "false");
+    // Enter, with the focus the pointer gave it
+    tap_key(&mut window, &mut runtime, egui::Key::Enter);
+    assert_eq!(sound(&runtime), "true");
+    assert_eq!(lua_number(&runtime, "script_state.state.changes"), 2.0);
+}
+
+#[test]
+fn test_dropdowns_choose_from_a_list_over_the_others() {
+    use rust_2d_game_engine::render::HudItem;
+
+    // A dropdown at frame pixels (100, 50) to (300, 90): the rows of its
+    // list go on below it, 40 high, the second over a button
+    let (mut runtime, _script) = ui_scene(
+        r##"
+        function update(scene_id, entity_id)
+            local state = script_state.state
+            local changed, clicked, focused
+            state.size, changed = dropdown("size", {"Small", "Medium", "Large"}, state.size,
+                100, 50, 200, 40, {placeholder = "Size"})
+            if changed then state.changes = (state.changes or 0) + 1 end
+            clicked, focused = button("Under", 100, 130, 200, 40)
+            if clicked then state.under = (state.under or 0) + 1 end
+            if focused then state.under_focused = true end
+        end
+        "##,
+    );
+    let mut window = Window::new();
+    let size = |runtime: &GameRuntime| lua_string(runtime, "tostring(script_state.state.size)");
+    let under = |runtime: &GameRuntime| lua_number(runtime, "script_state.state.under or 0");
+    let under_focused =
+        |runtime: &GameRuntime| lua_string(runtime, "tostring(script_state.state.under_focused)");
+    let shown = |runtime: &GameRuntime, text: &str| label_area(runtime, text).is_some();
+
+    window.frame(&mut runtime, vec![], no_widgets);
+    assert_eq!(size(&runtime), "nil");
+    assert!(shown(&runtime, "Size") && !shown(&runtime, "Medium"));
+
+    // A click opens it: its list goes over what's drawn after it
+    click_window(&mut window, &mut runtime, 400.0, 140.0);
+    let hud = runtime.scripting().hud().clone();
+    let button = hud
+        .iter()
+        .position(|item| matches!(item, HudItem::Button(_)));
+    let medium = hud
+        .iter()
+        .position(|item| matches!(item, HudItem::Label(label) if label.text == "Medium"));
+    assert!(medium > button && button.is_some(), "{:?}", hud);
+
+    // The pointer on the list is the dropdown's: the button under its
+    // second row isn't focused or clicked
+    click_window(&mut window, &mut runtime, 400.0, 300.0);
+    window.frame(&mut runtime, vec![], no_widgets);
+    assert_eq!(size(&runtime), "2");
+    assert!(!shown(&runtime, "Small"), "closed once chosen");
+    assert_eq!(
+        (under(&runtime), under_focused(&runtime)),
+        (0.0, "nil".into())
+    );
+
+    // Enter opens it, the arrows go through its list (the focus stays),
+    // and Enter chooses
+    tap_key(&mut window, &mut runtime, egui::Key::Enter);
+    assert!(shown(&runtime, "Large"));
+    tap_key(&mut window, &mut runtime, egui::Key::ArrowDown);
+    tap_key(&mut window, &mut runtime, egui::Key::Enter);
+    assert_eq!(size(&runtime), "3");
+    assert_eq!(under_focused(&runtime), "nil");
+    // Esc closes it without choosing
+    tap_key(&mut window, &mut runtime, egui::Key::Enter);
+    tap_key(&mut window, &mut runtime, egui::Key::ArrowUp);
+    tap_key(&mut window, &mut runtime, egui::Key::Escape);
+    assert!(!shown(&runtime, "Small"));
+    assert_eq!(size(&runtime), "3");
+    assert_eq!(lua_number(&runtime, "script_state.state.changes"), 2.0);
+    // Closed, the arrows move the focus on
+    tap_key(&mut window, &mut runtime, egui::Key::ArrowDown);
+    assert_eq!(under_focused(&runtime), "true");
+}
+
+#[test]
+fn test_long_dropdowns_scroll_their_list() {
+    // A dropdown at frame pixels (100, 50) to (300, 90) whose list shows 3
+    // of its 20 choices at a time, 40 high: from y 90 to 210
+    let (mut runtime, _script) = ui_scene(
+        r##"
+        local choices = {}
+        for i = 1, 20 do choices[i] = "Choice " .. i end
+        function update(scene_id, entity_id)
+            local state = script_state.state
+            state.pick = dropdown("pick", choices, state.pick or 10, 100, 50, 200, 40, {rows = 3})
+        end
+        "##,
+    );
+    let mut window = Window::new();
+    let row_top =
+        |runtime: &GameRuntime, text: &str| label_area(runtime, text).map(|area| area.0.1);
+    let wheel = |dy: f32| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, dy),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    };
+
+    // Opened, its choice is in the middle of the list
+    click_window(&mut window, &mut runtime, 400.0, 140.0);
+    assert_eq!(row_top(&runtime, "Choice 9"), Some(90.0));
+    assert_eq!(row_top(&runtime, "Choice 10"), Some(130.0));
+    assert_eq!(row_top(&runtime, "Choice 1"), None, "out of view");
+    // Held, the arrows go on, the list following
+    window.frame(&mut runtime, held_key(egui::Key::ArrowDown, 3), no_widgets);
+    window.frame(
+        &mut runtime,
+        vec![key(egui::Key::ArrowDown, false)],
+        no_widgets,
+    );
+    assert_eq!(row_top(&runtime, "Choice 13"), Some(170.0), "the last row");
+    // The wheel scrolls it back to its top, and a click picks
+    window.frame(&mut runtime, vec![pointer_at(400.0, 300.0)], no_widgets);
+    window.frame(&mut runtime, vec![wheel(6.0); 200], no_widgets);
+    assert_eq!(row_top(&runtime, "Choice 1"), Some(90.0));
+    window.frame(
+        &mut runtime,
+        vec![left_button(400.0, 300.0, true)],
+        no_widgets,
+    );
+    window.frame(
+        &mut runtime,
+        vec![left_button(400.0, 300.0, false)],
+        no_widgets,
+    );
+    assert_eq!(lua_number(&runtime, "script_state.state.pick"), 2.0);
+    assert_eq!(row_top(&runtime, "Choice 1"), None, "closed");
+}
+
+#[test]
+fn test_lists_select_rows_and_scroll() {
+    // A list at frame pixels (100, 50) to (300, 150): 5 of its 20 rows,
+    // 20 high, show at a time. A button comes before it in the focus order
+    let (mut runtime, _script) = ui_scene(
+        r##"
+        local items = {}
+        for i = 1, 20 do items[i] = "Item " .. i end
+        function update(scene_id, entity_id)
+            local state = script_state.state
+            button("Back", 100, 10, 100, 30, {default = true})
+            local changed
+            state.level, changed = list("levels", items, state.level, 100, 50, 200, 100,
+                {row_height = 20})
+            if changed then state.changes = (state.changes or 0) + 1 end
+        end
+        "##,
+    );
+    let mut window = Window::new();
+    let level = |runtime: &GameRuntime| lua_string(runtime, "tostring(script_state.state.level)");
+    let row_top =
+        |runtime: &GameRuntime, text: &str| label_area(runtime, text).map(|area| area.0.1);
+    window.frame(&mut runtime, vec![], no_widgets);
+    window.frame(&mut runtime, vec![], no_widgets);
+    assert_eq!(row_top(&runtime, "Item 5"), Some(130.0));
+    assert_eq!(row_top(&runtime, "Item 7"), None, "out of view");
+
+    // The arrow that brings the focus to it doesn't move its selection
+    tap_key(&mut window, &mut runtime, egui::Key::ArrowDown);
+    assert_eq!(level(&runtime), "nil");
+    tap_key(&mut window, &mut runtime, egui::Key::ArrowDown);
+    assert_eq!(level(&runtime), "1");
+    // Held, it goes on, and the selected row comes into view
+    window.frame(&mut runtime, held_key(egui::Key::ArrowDown, 6), no_widgets);
+    window.frame(
+        &mut runtime,
+        vec![key(egui::Key::ArrowDown, false)],
+        no_widgets,
+    );
+    assert_eq!(level(&runtime), "7");
+    assert_eq!(
+        row_top(&runtime, "Item 7"),
+        Some(130.0),
+        "the last row shown"
+    );
+
+    // A click selects the row under it: frame y 60 is 50 into the rows
+    click_window(&mut window, &mut runtime, 400.0, 120.0);
+    assert_eq!(level(&runtime), "3");
+
+    // The wheel scrolls it, as far as its ends
+    let wheel = |dy: f32| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, dy),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    };
+    window.frame(&mut runtime, vec![wheel(-6.0); 100], no_widgets);
+    assert_eq!(row_top(&runtime, "Item 20"), Some(130.0));
+    window.frame(&mut runtime, vec![wheel(6.0); 100], no_widgets);
+    assert_eq!(row_top(&runtime, "Item 1"), Some(50.0));
+    assert_eq!(lua_number(&runtime, "script_state.state.changes"), 3.0);
+}
+
 #[test]
 fn test_scripts_read_input_actions() {
     use rust_2d_game_engine::input::{GamepadAxis, GamepadEvent, InputActions, InputBinding};

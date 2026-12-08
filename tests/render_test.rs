@@ -581,6 +581,86 @@ fn test_hud_items_paint_in_order_scaled_with_the_frame() {
 }
 
 #[test]
+fn test_hud_labels_align_in_their_box_and_clips_cut_what_follows() {
+    use rust_2d_game_engine::render::{HudClip, HudItem, HudLabel, HudRect, TextAlign, paint_hud};
+
+    let white = egui::Color32::WHITE;
+    // Boxes at frame pixels (10, 20) to (210, 60), 10 of padding
+    let label = |text: &str, align| {
+        HudItem::Label(HudLabel {
+            text: text.to_string(),
+            position: (10.0, 20.0),
+            size: (200.0, 40.0),
+            text_size: 16.0,
+            color: white,
+            align,
+            padding: 10.0,
+            font: None,
+        })
+    };
+    let square = HudItem::Rect(HudRect {
+        position: (0.0, 0.0),
+        size: (300.0, 300.0),
+        color: white,
+        radius: 0.0,
+        outline: (egui::Color32::TRANSPARENT, 0.0),
+    });
+    let items = vec![
+        label("Left", TextAlign::Left),
+        label("Right", TextAlign::Right),
+        HudItem::Clip(Some(HudClip {
+            position: (50.0, 50.0),
+            size: (100.0, 60.0),
+        })),
+        square.clone(),
+        HudItem::Clip(None),
+        square,
+    ];
+    // The frame's top-left corner at (100, 50), 2 screen pixels per frame pixel
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        paint_hud(
+            ui.painter(),
+            &items,
+            egui::pos2(100.0, 50.0),
+            2.0,
+            |_| None,
+            |_| egui::FontFamily::Proportional,
+        );
+    });
+    output.textures_delta.clear();
+    let rect = |min: (f32, f32), size: (f32, f32)| {
+        egui::Rect::from_min_size(egui::pos2(min.0, min.1), egui::vec2(size.0, size.1))
+    };
+    let [left, right, clipped, whole] = &output.shapes[..] else {
+        panic!("painted in order: {:?}", output.shapes);
+    };
+    let bounds = |shape: &egui::Shape| match shape {
+        egui::Shape::Text(text) => text.visual_bounding_rect(),
+        other => panic!("a text: {:?}", other),
+    };
+    // Screen x 140 is 10 into the box, x 500 10 from its end; y 130 its middle
+    let (left_text, right_text) = (bounds(&left.shape), bounds(&right.shape));
+    assert!((left_text.left() - 140.0).abs() < 3.0, "{:?}", left_text);
+    assert!((right_text.right() - 500.0).abs() < 3.0, "{:?}", right_text);
+    assert!(
+        (left_text.center().y - 130.0).abs() < 4.0,
+        "{:?}",
+        left_text
+    );
+    // Texts are cut at their boxes, shapes after a clip at its rectangle
+    assert_eq!(left.clip_rect, rect((120.0, 90.0), (400.0, 80.0)));
+    assert_eq!(clipped.clip_rect, rect((200.0, 150.0), (200.0, 120.0)));
+    assert!(
+        whole
+            .clip_rect
+            .contains_rect(rect((100.0, 50.0), (600.0, 600.0))),
+        "a clip ends with Clip(None): {:?}",
+        whole.clip_rect
+    );
+}
+
+#[test]
 fn test_animated_tiles_change_with_the_clock() {
     use rust_2d_game_engine::scene::{TileAnimation, Tilemap};
 

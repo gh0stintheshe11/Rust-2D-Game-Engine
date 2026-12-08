@@ -18,6 +18,36 @@ pub enum HudItem {
     Image(HudImage),
     Button(HudButton),
     TextField(HudTextField),
+    /// A widget's text, placed in its rectangle
+    Label(HudLabel),
+    /// What's drawn after it is cut to this rectangle; `None` ends that
+    Clip(Option<HudClip>),
+}
+
+/// Text a widget places in a rectangle: aligned to its left (with
+/// `padding` room), centered or aligned to its right, centered
+/// vertically, and cut at the rectangle's edges.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HudLabel {
+    pub text: String,
+    /// The rectangle's top-left corner, and its size.
+    pub position: (f32, f32),
+    pub size: (f32, f32),
+    /// Font height.
+    pub text_size: f32,
+    pub color: egui::Color32,
+    pub align: super::TextAlign,
+    /// Room between the text and the edge it's aligned to.
+    pub padding: f32,
+    /// A font file of the game; the default font when `None`.
+    pub font: Option<PathBuf>,
+}
+
+/// A rectangle drawings are cut to (see [`HudItem::Clip`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HudClip {
+    pub position: (f32, f32),
+    pub size: (f32, f32),
 }
 
 /// A filled rectangle, optionally rounded and outlined.
@@ -145,6 +175,10 @@ pub fn paint_hud(
         )
     };
     let point = |position: (f32, f32)| origin + egui::vec2(position.0 * scale, position.1 * scale);
+    // What's drawn is cut to the latest clip rectangle, within the painter's
+    let base = painter.clone();
+    let mut clipped = base.clone();
+    let painter = &mut clipped;
     for item in items {
         match item {
             HudItem::Text(text) => paint_text(painter, text, origin, scale, &mut font),
@@ -208,6 +242,47 @@ pub fn paint_hud(
                         button.text_color,
                     );
                 }
+            }
+            HudItem::Clip(clip) => {
+                *painter = match clip {
+                    Some(clip) => {
+                        let area = rect(clip.position, clip.size).intersect(base.clip_rect());
+                        base.with_clip_rect(area)
+                    }
+                    None => base.clone(),
+                };
+            }
+            HudItem::Label(label) => {
+                let size = label.text_size * scale;
+                if size < 1.0 {
+                    continue;
+                }
+                let area = rect(label.position, label.size);
+                let family = label
+                    .font
+                    .as_deref()
+                    .map_or(egui::FontFamily::Proportional, &mut font);
+                let padding = label.padding * scale;
+                let (anchor, align) = match label.align {
+                    super::TextAlign::Left => (
+                        egui::pos2(area.left() + padding, area.center().y),
+                        egui::Align2::LEFT_CENTER,
+                    ),
+                    super::TextAlign::Center => (area.center(), egui::Align2::CENTER_CENTER),
+                    super::TextAlign::Right => (
+                        egui::pos2(area.right() - padding, area.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                    ),
+                };
+                painter
+                    .with_clip_rect(area.intersect(painter.clip_rect()))
+                    .text(
+                        anchor,
+                        align,
+                        &label.text,
+                        egui::FontId::new(size, family),
+                        label.color,
+                    );
             }
             HudItem::TextField(field) => {
                 let area = rect(field.position, field.size);

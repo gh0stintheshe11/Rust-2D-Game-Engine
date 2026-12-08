@@ -13,7 +13,9 @@ A per-frame snapshot of [egui](https://crates.io/crates/egui)'s input state. Eac
 button events, and also from comparing what is held with the previous frame.
 So a key or button pressed and released between two frames is still seen:
 just pressed and just released in the same frame, without ever being held.
-Key repeats aren't new presses.
+Key repeats aren't new presses; `key_presses(key)` counts a frame's presses
+of a key with its repeats, for what moves while a key is held (a slider, a
+list's selection).
 
 `handle_input_with(&input, access)` takes in only what `access` allows;
 withheld keys and buttons count as released (a key held when the keyboard is
@@ -26,7 +28,9 @@ window position through its camera every frame and records it with
 `set_game_pointer(world, screen)` (see [runtime.md](runtime.md)). When the
 left button has just gone down, that screen position is also kept as where
 it was pressed (`get_mouse_press_screen_pos`): scripts' buttons are clicked
-when the press and the release are both on them.
+when the press and the release are both on them. The runtime measures the
+wheel's scroll the same way, in camera frame pixels, with
+`set_game_scroll` (`get_scroll_screen_delta`): what scrolls scripts' lists.
 
 **Typing** for scripts' text fields: `text_edits()` lists, in order, what
 the frame's events typed, a `TextEdit::Typed` for text typed (`Event::Text`
@@ -135,7 +139,7 @@ spaces around them.
 - **Keyboard**: `is_key_pressed`, `is_key_just_pressed`, `is_key_just_released`
 - **Typing**: `text_edits` (`TextEdit`), `withhold_keyboard`
 - **Mouse**: `is_mouse_button_pressed`, `is_mouse_button_just_pressed`, `is_mouse_button_just_released`, `get_mouse_pos` (window coordinates), `get_mouse_delta`, `get_scroll_delta`
-- **Game pointer**: `set_game_pointer(world, screen)`, `get_mouse_world_pos`, `get_mouse_screen_pos`, `get_mouse_press_screen_pos`
+- **Game pointer**: `set_game_pointer(world, screen)`, `get_mouse_world_pos`, `get_mouse_screen_pos`, `get_mouse_press_screen_pos`, `set_game_scroll(scroll)`, `get_scroll_screen_delta`
 - **Gamepads**: `handle_gamepad_events`, `gamepad_count`, `is_gamepad_pressed`, `is_gamepad_just_pressed`, `is_gamepad_just_released`, `gamepad_axis`; `GamepadBackend::open`, `poll`
 - **Actions**: `set_actions`, `actions`, `set_action_bindings`, `update_actions`, `action`, `action_axis`, `just_pressed_binding`; `InputActions` (`defaults`, `iter`, `bindings`, `threshold`, `set`, `set_threshold`, `rename`, `remove`), `InputBinding` (`parse`, `label`, `Display`), `ActionState`
 - **Introspection**: `get_all_active_inputs` — sorted names of held modifiers (`"Ctrl"`, `"Shift"`, `"Alt"`, `"Cmd"` for the macOS Command key), keys (egui names such as `"Space"`, `"A"`, `"ShiftLeft"`) and mouse buttons (`"MouseLeft"`, `"MouseRight"`, `"MouseMiddle"`)

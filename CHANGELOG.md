@@ -165,6 +165,22 @@ versions may contain breaking changes).
   remove and drive them (`add_joint`, `remove_joint`, `set_joint_motor`,
   `get_joint`). The editor draws where each goes, and the collider debug
   view the joints of the running game.
+- Game UI widgets for menus and settings screens: `slider`, `checkbox`,
+  `dropdown` (its list opens over everything, scrolls when long, and keeps
+  the pointer from the widgets under it), `list` (scrolled by the wheel;
+  only the rows in view are read, so long lists are cheap) and `label`,
+  beside `button` and `text_field`. Each returns its value and whether the
+  player changed it, and works with the mouse, the keyboard and gamepads:
+  the focus reaches them all, and a focused slider keeps the left and right
+  arrows, a list or open dropdown the up and down ones. Layouts place
+  widgets given no position: `ui_layout(x, y, width, options)` ...
+  `ui_end()` in a column, or a row (`direction = "row"`, `columns` to share
+  its width), nested, with `spacing`, `padding`, `ui_space()` and a panel
+  behind (`background`). `ui_style(options)` sets what widgets look like
+  (text size and color, backgrounds, accent, corners, outlines, focus
+  outline, font, sizes in layouts) unless their own options say otherwise.
+  The frame bench has a `ui_widgets` scenario: 100 widgets cost about
+  0.13 ms of scripts and 0.08 ms of painting a frame.
 
 ### Changed
 
@@ -206,6 +222,13 @@ versions may contain breaking changes).
   `font` field; `paint_hud` and `paint_texts` take a function giving the
   font family of a font file (breaking for Rust code making or painting
   them).
+- `button` and `text_field` take their place in a layout when given no
+  position, and their look from `ui_style`; a text field's corners follow
+  the style's radius (8, instead of 6). `HudItem` has `Label` and `Clip`
+  variants (breaking for Rust code matching it exhaustively).
+  `InputHandler::key_presses` counts a key's presses with its repeats, and
+  `set_game_scroll` / `get_scroll_screen_delta` carry the wheel's scroll in
+  camera frame pixels.
 - `Scene::delete_entity` deletes everything under the entity too, and
   refuses an entity the default camera is under.
 - `Scene::is_active` and `Scene::is_visible` also ask the entity's parents.

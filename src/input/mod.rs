@@ -113,6 +113,8 @@ pub struct InputHandler {
     // Where the left button last went down, in the camera frame's pixels
     press_screen_pos: Option<(f32, f32)>,
     scroll_delta: egui::Vec2,
+    // The scroll in the camera frame's pixels (see set_game_scroll)
+    scroll_screen_delta: (f32, f32),
     modifiers: egui::Modifiers,
     // Connected gamepads, in the order they connected
     gamepads: Vec<Gamepad>,
@@ -121,6 +123,8 @@ pub struct InputHandler {
     action_states: HashMap<String, ActionState>,
     // What was typed this frame, for text fields
     text_edits: Vec<TextEdit>,
+    // Each key's presses this frame, held keys' repeats included
+    presses: HashMap<Key, u32>,
 }
 
 impl Default for InputHandler {
@@ -144,11 +148,13 @@ impl InputHandler {
             mouse_screen_pos: (0.0, 0.0),
             press_screen_pos: None,
             scroll_delta: egui::vec2(0.0, 0.0),
+            scroll_screen_delta: (0.0, 0.0),
             modifiers: egui::Modifiers::default(),
             gamepads: Vec::new(),
             actions: InputActions::new(),
             action_states: HashMap::new(),
             text_edits: Vec::new(),
+            presses: HashMap::new(),
         }
     }
 
@@ -175,6 +181,7 @@ impl InputHandler {
         self.keys_just_pressed.clear();
         self.keys_just_released.clear();
         self.text_edits.clear();
+        self.presses.clear();
         if access.keyboard {
             self.keys_pressed.extend(input.keys_down.iter().copied());
             for event in &input.events {
@@ -189,6 +196,9 @@ impl InputHandler {
                             self.keys_just_released.insert(*key);
                         } else if !repeat {
                             self.keys_just_pressed.insert(*key);
+                        }
+                        if *pressed {
+                            *self.presses.entry(*key).or_default() += 1;
                         }
                         if *pressed && *key == Key::Backspace {
                             self.text_edits.push(TextEdit::Erased);
@@ -270,6 +280,14 @@ impl InputHandler {
         self.keys_just_pressed.clear();
         self.keys_just_released.clear();
         self.modifiers = egui::Modifiers::NONE;
+        self.presses.clear();
+    }
+
+    /// How many times a key was pressed this frame, a held key's repeats
+    /// included: what moves a slider or a list's selection while the key is
+    /// held.
+    pub fn key_presses(&self, key: Key) -> u32 {
+        self.presses.get(&key).copied().unwrap_or(0)
     }
 
     pub fn is_key_pressed(&self, key: Key) -> bool {
@@ -323,6 +341,20 @@ impl InputHandler {
         if self.mouse_just_pressed.contains(PointerButton::Primary) {
             self.press_screen_pos = Some(screen);
         }
+    }
+
+    /// Record how far the wheel scrolled this frame in the camera frame's
+    /// pixels (the runtime calls this with
+    /// [`set_game_pointer`](Self::set_game_pointer)): what scrolls a list
+    /// scripts draw.
+    pub fn set_game_scroll(&mut self, scroll: (f32, f32)) {
+        self.scroll_screen_delta = scroll;
+    }
+
+    /// How far the wheel scrolled this frame in the camera frame's pixels,
+    /// as last recorded with [`set_game_scroll`](Self::set_game_scroll).
+    pub fn get_scroll_screen_delta(&self) -> (f32, f32) {
+        self.scroll_screen_delta
     }
 
     /// Where the left button last went down, in the camera frame's pixels:

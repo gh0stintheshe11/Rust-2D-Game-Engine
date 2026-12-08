@@ -537,12 +537,57 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
             (
                 "button with options",
                 "button(\"Quit\", 540, 380, 200, 60, {size = 26, background = \"#5a2a2acc\"})",
-                "size, color (label), background, hover, pressed, radius, outline, outline_width, focus, default (focused first), focusable, id, font",
+                "size, color (label), background, hover, pressed, radius, outline, outline_width, focus, default (focused first), focusable, id, font; width, height in a layout",
             ),
             (
                 "text_field",
                 "name, submitted = text_field(\"name\", 440, 300, 400, 50, {text = name, placeholder = \"Your name\"})",
                 "A box the player types into (click, Tab or default focuses it); keep the text it returns and pass it back next frame; submitted on Enter / gamepad A",
+            ),
+            (
+                "ui_layout",
+                "ui_layout(490, 200, 300, {padding = 16, spacing = 10, background = \"#000000a0\"})",
+                "Widgets drawn without x, y, width, height until ui_end go in it, one under another (direction = \"row\": side by side); options direction, spacing, padding, height, columns, width, background, radius, outline, outline_width",
+            ),
+            (
+                "ui_end",
+                "ui_end()",
+                "Close the innermost layout; returns its width and height",
+            ),
+            (
+                "ui_space",
+                "ui_space(20)",
+                "Leave room in the layout before its next widget (its spacing without an amount)",
+            ),
+            (
+                "ui_style",
+                "ui_style({accent = \"#ffb040\", radius = 4, size = 20})",
+                "How widgets look from now on unless their options say otherwise: size, color, background, field, hover, pressed, accent, radius, outline, outline_width, focus, focus_width, font, height, width; ui_style() goes back to the engine's look",
+            ),
+            (
+                "label",
+                "label(\"Options\", {align = \"center\", size = 30})",
+                "Text in a widget's place (in a layout, or at x, y, width, height), centered vertically; align left, center or right",
+            ),
+            (
+                "slider",
+                "volume = slider(\"volume\", volume, {min = 0, max = 1})",
+                "Drag it, or left / right while focused; returns the value and whether it changed; options min, max, step",
+            ),
+            (
+                "checkbox",
+                "fullscreen = checkbox(\"fullscreen\", \"Fullscreen\", fullscreen)",
+                "A box and its label; a click, Enter or gamepad A checks or unchecks it; returns checked and whether it changed",
+            ),
+            (
+                "dropdown",
+                "size = dropdown(\"size\", {\"Small\", \"Medium\", \"Large\"}, size)",
+                "One of several choices (an index from 1, nil for none) in a list that opens over everything; returns the index and whether it changed; option placeholder",
+            ),
+            (
+                "list",
+                "level = list(\"levels\", {\"Forest\", \"Cave\", \"Castle\"}, level, 40, 80, 300, 200)",
+                "Rows of items, scrolled by the wheel, one selected by a click or up / down while focused; returns the index and whether it changed; option row_height",
             ),
             (
                 "draw_rect",

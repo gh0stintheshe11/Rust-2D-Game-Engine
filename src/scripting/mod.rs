@@ -34,6 +34,7 @@ mod script_bindings;
 mod tilemap_bindings;
 mod timers;
 mod ui_bindings;
+mod widgets;
 
 pub use timers::{EASES, Ease, MAX_TIMERS};
 
@@ -141,8 +142,11 @@ pub struct LuaScripting {
     egui_context: Rc<RefCell<Option<egui::Context>>>,
     // Bursts scripts asked for with emit_particles, for the runtime to take
     particle_bursts: Rc<RefCell<Vec<ParticleBurst>>>,
-    // Which button drawn with `button` has the keyboard and gamepad focus
+    // Which widget (`button`, `slider`, ...) has the keyboard and gamepad
+    // focus
     button_focus: Rc<RefCell<button_focus::ButtonFocus>>,
+    // What widgets share: layouts, style, popups, their state by id
+    ui: Rc<RefCell<widgets::Ui>>,
     // What save_data / load_data read and write (see set_save_data)
     save_data: Rc<RefCell<SaveData>>,
     // Entity and scene ids as Lua strings, for hook arguments: creating
@@ -258,6 +262,7 @@ impl LuaScripting {
             egui_context: Rc::default(),
             particle_bursts: Rc::new(RefCell::new(Vec::new())),
             button_focus: Rc::new(RefCell::new(button_focus::ButtonFocus::default())),
+            ui: Rc::new(RefCell::new(widgets::Ui::default())),
             save_data: Rc::new(RefCell::new(SaveData::in_memory())),
             id_strings: HashMap::new(),
             deadline,
@@ -284,6 +289,16 @@ impl LuaScripting {
     fn clear_drawings(&self) {
         self.hud.borrow_mut().clear();
         self.world_hud.borrow_mut().clear();
+        self.ui.borrow_mut().begin_frame();
+    }
+
+    /// End a frame's drawing: open popups go over everything scripts drew,
+    /// and layouts left open are reported.
+    fn finish_drawings(&self) {
+        let problem = self.ui.borrow_mut().end_frame(&mut self.hud.borrow_mut());
+        if let Some(problem) = problem {
+            LOGGER.error(problem);
+        }
     }
 
     /// The game's font files (see [`GameFonts`]), for painting what
@@ -351,6 +366,7 @@ impl LuaScripting {
         self.fonts.borrow_mut().clear();
         self.particle_bursts.borrow_mut().clear();
         *self.button_focus.borrow_mut() = button_focus::ButtonFocus::default();
+        self.ui.borrow_mut().reset();
         *self.scheduler.borrow_mut() = timers::Scheduler::default();
         self.camera_rig.borrow_mut().reset();
         self.time_scale.set(1.0);
@@ -407,7 +423,8 @@ impl LuaScripting {
         self.register_tilemap_bindings(&scene_manager, &physics_engine)?;
         self.register_audio_bindings(&audio_engine)?;
         self.register_render_bindings(&scene_manager)?;
-        self.register_ui_bindings(&input_handler)?;
+        self.register_ui_bindings()?;
+        self.register_widget_bindings(&input_handler)?;
         let save_data = Rc::clone(&self.save_data);
         self.register_save_bindings(&save_data)?;
         self.register_timer_bindings()?;
@@ -480,6 +497,10 @@ impl LuaScripting {
         self.clear_drawings();
         self.particle_bursts.borrow_mut().clear();
         *self.button_focus.borrow_mut() = button_focus::ButtonFocus::default();
+        // Widgets keep their style; their state is the previous scene's
+        let style = self.ui.borrow().style.clone();
+        self.ui.borrow_mut().reset();
+        self.ui.borrow_mut().style = style;
         // Timers and tweens belong to the previous scene's entities, and
         // so does what the camera followed
         *self.scheduler.borrow_mut() = timers::Scheduler::default();
@@ -538,7 +559,10 @@ impl LuaScripting {
     }
 
     pub fn update_button_focus(&self, input_handler: &InputHandler) {
-        self.button_focus.borrow_mut().begin_frame(input_handler);
+        let ui = self.ui.borrow();
+        self.button_focus
+            .borrow_mut()
+            .begin_frame(input_handler, ui.popup());
     }
 
     pub fn bind_keys_pressed(&self, input_handler: &InputHandler) -> Result<(), mlua::Error> {
@@ -559,7 +583,14 @@ impl LuaScripting {
     pub fn run_scripts_for_scene(&mut self, active_scene_id: Uuid) -> Result<(), String> {
         // A new frame: scripts draw again (immediate mode)
         self.clear_drawings();
+        let result = self.run_updates(active_scene_id);
+        self.finish_drawings();
+        result
+    }
 
+    /// Run the frame's timers, camera and `update` functions (see
+    /// [`run_scripts_for_scene`](Self::run_scripts_for_scene)).
+    fn run_updates(&mut self, active_scene_id: Uuid) -> Result<(), String> {
         let scene_manager = self
             .scene_manager
             .clone()
@@ -640,7 +671,6 @@ impl LuaScripting {
                 }
             }
         }
-
         Ok(())
     }
 

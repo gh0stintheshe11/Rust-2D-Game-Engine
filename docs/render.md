@@ -235,6 +235,12 @@ units:
 - `HudButton`: a rectangle with a label centered in it, colored for the
   button's state by the script binding that made it, its label in a font
   file or the default font.
+- `HudLabel`: a widget's text in a rectangle: aligned to its left or right
+  edge (`padding` in from it) or centered, centered vertically, cut at the
+  rectangle's edges.
+- `HudClip`, in `HudItem::Clip(Some(..))`: what's painted after it is cut
+  to its rectangle (within the painter's), until `HudItem::Clip(None)`: a
+  list's rows. Clips don't nest; each replaces the one before.
 - `HudTextField`: a box with its text (or, while empty, its placeholder)
   `TEXT_FIELD_PADDING` from the left edge, vertically centered, cut at its
   edges; with the focus, a caret after the text, the text's end kept in view

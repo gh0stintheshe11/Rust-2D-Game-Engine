@@ -571,11 +571,23 @@ impl GameRuntime {
             return;
         };
         let mut input = self.input_handler.borrow_mut();
+        let frame = crate::render::camera_frame(scene);
+        let in_frame = |local: egui::Vec2| {
+            let world = view.camera.screen_to_world((local.x, local.y));
+            (
+                world,
+                frame.map_or(world, |frame| frame.world_to_pixels(world)),
+            )
+        };
         let local = input.get_mouse_pos() - viewport_rect.min;
-        let world = view.camera.screen_to_world((local.x, local.y));
-        let screen =
-            crate::render::camera_frame(scene).map_or(world, |frame| frame.world_to_pixels(world));
+        let (world, screen) = in_frame(local);
         input.set_game_pointer(world, screen);
+        // The wheel's scroll measured the same way
+        let scroll = input.get_scroll_delta().map_or((0.0, 0.0), |delta| {
+            let (_, scrolled) = in_frame(local + delta);
+            (scrolled.0 - screen.0, scrolled.1 - screen.1)
+        });
+        input.set_game_scroll(scroll);
     }
 
     /// Paint the active scene into `viewport_rect`, through the current

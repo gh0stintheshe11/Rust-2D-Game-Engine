@@ -39,8 +39,9 @@ given with `set_input_actions`; every `run()` hands them to the
 It then maps the pointer's window position through the camera that paints
 this frame (the free camera, or the game camera fitted into the viewport) and
 records it in the `InputHandler`: in world coordinates, and in the camera
-frame's pixels, the space `draw_text` lays text out in. `input()` returns the
-handler, e.g. for tests.
+frame's pixels, the space `draw_text` lays text out in; the wheel's scroll
+too, in the camera frame's pixels. `input()` returns the handler, e.g. for
+tests.
 
 ## Ownership
 
