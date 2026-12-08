@@ -71,8 +71,8 @@ versions may contain breaking changes).
   dynamic one moves on its own in the world. `Scene` gains
   `world_transform`, `set_parent`, `attach`, `subtree`, `copy_subtree`,
   `detached_subtree_entities`, `repair_hierarchy` (run when a project
-  loads) and friends,
-  `PhysicsEngine` `add_scene_entity` and `refresh_bodies`.
+  loads) and friends, `PhysicsEngine` `add_scene_entity` and
+  `refresh_bodies`.
 - Display settings (Project → Display Settings…, kept in `project.epm` as
   `display`): the size the game's window opens at, whether it's resizable
   or opens fullscreen, its icon, and pixel art, which draws images
