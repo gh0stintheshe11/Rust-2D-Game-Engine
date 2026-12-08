@@ -175,7 +175,7 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
             (
                 "raycast",
                 "raycast(x1, y1, x2, y2, entity_id)",
-                "First collider on the segment: {id, x, y, distance} or nil; skips sensors and entity_id",
+                "First collider on the segment: {id, x, y, distance, normal_x, normal_y} or nil; skips sensors and entity_id",
             ),
             (
                 "query_circle",
@@ -196,6 +196,11 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
                 "set_gravity",
                 "set_gravity(0.0, 50.0)",
                 "Change the global gravity vector (reset on every Play)",
+            ),
+            (
+                "set_gravity_scale",
+                "set_gravity_scale(entity_id, 0)",
+                "How strongly gravity pulls this body: 1 as usual, 0 not at all",
             ),
             (
                 "add_entity_to_physics_engine",

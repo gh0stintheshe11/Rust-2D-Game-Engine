@@ -170,6 +170,12 @@ pub fn attribute_presets() -> Vec<AttributePreset> {
         ),
         preset(
             "Physics",
+            "Rounded collider",
+            "Rounded corners, which glide onto slopes and over bumps: for characters",
+            vec![("collider_shape", text("rounded"))],
+        ),
+        preset(
+            "Physics",
             "Gravity scale",
             "Multiplies the global gravity for this body",
             vec![("gravity_scale", Float(1.0))],

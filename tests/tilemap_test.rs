@@ -297,6 +297,62 @@ fn test_tiles_collide_as_set_per_tile() {
 }
 
 #[test]
+fn test_slopes_have_their_shapes_and_names() {
+    let mut map = tilemap();
+    map.set_tile_collision(1, TileCollision::SlopeUpRight);
+    map.set_tile_collision(2, TileCollision::GentleUpLeftLow);
+    let json = serde_json::to_value(&map).unwrap();
+    assert_eq!(
+        json["collision"],
+        serde_json::json!({"1": "slope_up_right", "2": "gentle_up_left_low"})
+    );
+    assert_eq!(serde_json::from_value::<Tilemap>(json).unwrap(), map);
+
+    for kind in TileCollision::ALL {
+        let shape = kind.shape();
+        assert_eq!(kind.surface().is_some(), kind.is_slope(), "{:?}", kind);
+        if kind == TileCollision::Passable {
+            assert!(shape.is_empty());
+            continue;
+        }
+        // A convex polygon in its cell, clockwise on screen (+y down): what
+        // the physics engine expects
+        let corners = shape.len();
+        assert!(corners >= 3, "{:?}", kind);
+        let mut area = 0.0;
+        for i in 0..corners {
+            let (a, b, c) = (shape[i], shape[(i + 1) % corners], shape[(i + 2) % corners]);
+            assert!((0.0..=1.0).contains(&a.0) && (0.0..=1.0).contains(&a.1));
+            let turn = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
+            assert!(turn > 0.0, "{:?}: convex, clockwise on screen", kind);
+            area += a.0 * b.1 - b.0 * a.1;
+        }
+        let expected = match kind {
+            TileCollision::Solid | TileCollision::OneWay => 1.0,
+            TileCollision::GentleUpRightLow | TileCollision::GentleUpLeftLow => 0.25,
+            TileCollision::GentleUpRightHigh | TileCollision::GentleUpLeftHigh => 0.75,
+            _ => 0.5,
+        };
+        assert_eq!(area / 2.0, expected, "{:?}", kind);
+        // A slope's surface is the polygon's top edge, left to right
+        if let Some([left, right]) = kind.surface() {
+            assert!(left.0 == 0.0 && right.0 == 1.0);
+            assert!(
+                shape.contains(&left) && shape.contains(&right),
+                "{:?}",
+                kind
+            );
+        }
+    }
+    // The two halves of a gentle slope meet halfway up
+    let high = |kind: TileCollision| kind.surface().unwrap();
+    assert_eq!(high(TileCollision::GentleUpRightLow)[1], (1.0, 0.5));
+    assert_eq!(high(TileCollision::GentleUpRightHigh)[0], (0.0, 0.5));
+    assert_eq!(high(TileCollision::GentleUpLeftHigh)[1], (1.0, 0.5));
+    assert_eq!(high(TileCollision::GentleUpLeftLow)[0], (0.0, 0.5));
+}
+
+#[test]
 fn test_tiles_can_be_animated() {
     assert!(TileAnimation::new(Vec::new(), 4.0).is_err(), "no frames");
     assert!(TileAnimation::new(vec![1, 2], 0.0).is_err(), "no speed");

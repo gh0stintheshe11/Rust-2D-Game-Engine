@@ -149,18 +149,19 @@ Physics:
 |---|---|
 | `set_velocity(entity_id, x, y)` | Entity must have a physics body |
 | `get_velocity(entity_id)` | `vx, vy` of the entity's physics body, px/s (+y is down): e.g. to set the horizontal speed and keep the vertical one |
-| `drop_through_platforms(entity_id)` | The body falls through the one-way tiles it stands on (see [physics.md](physics.md#tilemaps)), until it's clear of them; on solid ground nothing happens. A platformer calls it when down is pressed |
+| `drop_through_platforms(entity_id)` | The body falls through the one-way tiles it stands on (see [physics.md](physics.md#tilemaps)), until it's clear of them, and it returns `true`; touching none (on solid ground), nothing happens and it returns `false`. A platformer calls it when down is pressed |
 | `apply_force(entity_id, x, y)` | Pushes for the current frame; call it every frame for a continuous force (independent of the frame rate) |
 | `apply_impulse(entity_id, x, y)` | Instant change of momentum |
 | `set_angular_velocity(entity_id, radians_per_second)` | Positive spins clockwise on screen; the body needs `can_rotate` |
 | `add_entity_to_physics_engine(entity_id)` | Builds the body from the entity's attributes (active scene); re-adding replaces it, e.g. after changing physics attributes |
 | `remove_entity_from_physics_engine(entity_id)` | |
 | `get_colliding_entities(entity_id)` | Array of entity ids currently touching, or overlapping when either is a sensor; empty if the entity has no body |
-| `raycast(x1, y1, x2, y2 [, exclude_id])` | `{id, x, y, distance}` of the first collider the segment from (x1, y1) to (x2, y2) hits, or nil. Sensors are ignored, and so is the entity `exclude_id` (pass the caster when the ray starts inside it). Sees bodies as of the last physics step |
+| `raycast(x1, y1, x2, y2 [, exclude_id])` | `{id, x, y, distance, normal_x, normal_y}` of the first collider the segment from (x1, y1) to (x2, y2) hits, or nil: the normal points out of the surface hit, `(0, -1)` on flat ground, tilted on a slope, and is `(0, 0)` for a ray that starts inside a collider. Sensors are ignored, and so is the entity `exclude_id` (pass the caster when the ray starts inside it). Sees bodies as of the last physics step |
 | `query_point(x, y [, options])` | Ids of the entities whose colliders contain the point, nearest first (by the distance to their body's position). Options: `sensors = true` (trigger zones count too), `exclude` (an entity id, e.g. the one asking), `tag` (only entities with that tag). Inactive entities aren't found; sees bodies as of the last physics step |
 | `query_rect(x, y, width, height [, options])` | Ids of the entities whose colliders overlap the rectangle (x, y: its top-left corner), nearest to its middle first; options as for `query_point` |
 | `query_circle(x, y, radius [, options])` | Ids of the entities whose colliders overlap the circle, nearest to its center first: an explosion's blast, what an enemy sees; options as for `query_point` |
 | `set_gravity(x, y)` | Global gravity (+y is down; default `(0, 50)`, restored on every Play) |
+| `set_gravity_scale(entity_id, scale)` | How strongly gravity pulls the entity's body while it plays: 1 as usual, 0 not at all (a character standing on a slope), 2 twice as much; its `gravity_scale` attribute stays. Returns whether the entity has a body |
 
 ```lua
 function update(scene_id, entity_id)

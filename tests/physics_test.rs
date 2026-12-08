@@ -1261,7 +1261,7 @@ mod tests {
         for _ in 0..60 {
             physics.step(&mut scene);
         }
-        assert!(physics.drop_through_platforms(body));
+        assert!(!physics.drop_through_platforms(body), "on solid ground");
         for _ in 0..60 {
             physics.step(&mut scene);
         }
@@ -1274,5 +1274,320 @@ mod tests {
             !physics.drop_through_platforms(uuid::Uuid::new_v4()),
             "no body"
         );
+    }
+
+    /// How many tiles `hill`'s ground has.
+    const HILL_GROUND: usize = 94;
+
+    /// A tilemap of 16 x 16 tiles: ground in row 6 (its top at y = 96) from
+    /// column -30 to 63, and
+    /// on it a hill two tiles high from column 10 to 16, 45° slopes up on
+    /// its left (tile 1) and down on its right (tile 2), and from column 24
+    /// to 30 a hill one tile high, with gentle slopes (tiles 3 to 6).
+    fn hill(scene: &mut Scene) -> Uuid {
+        let id = tilemap(scene, (0.0, 0.0), &row_of_tiles(0), true);
+        let map = scene.get_entity_mut(id).unwrap().tilemap.as_mut().unwrap();
+        map.set_tile_collision(1, TileCollision::SlopeUpRight);
+        map.set_tile_collision(2, TileCollision::SlopeUpLeft);
+        map.set_tile_collision(3, TileCollision::GentleUpRightLow);
+        map.set_tile_collision(4, TileCollision::GentleUpRightHigh);
+        map.set_tile_collision(5, TileCollision::GentleUpLeftHigh);
+        map.set_tile_collision(6, TileCollision::GentleUpLeftLow);
+        let mut put = |column, row, tile| map.set(column, row, Some(tile)).unwrap();
+        for column in -30..64 {
+            put(column, 6, 0);
+        }
+        for (column, tile) in [
+            (24, 3),
+            (25, 4),
+            (26, 0),
+            (27, 0),
+            (28, 0),
+            (29, 5),
+            (30, 6),
+        ] {
+            put(column, 5, tile);
+        }
+        for column in 11..=15 {
+            put(column, 5, 0);
+        }
+        put(10, 5, 1);
+        put(11, 4, 1);
+        put(12, 4, 0);
+        put(13, 4, 0);
+        put(14, 4, 2);
+        put(16, 5, 2);
+        id
+    }
+
+    /// The top of `hill`'s ground at x.
+    fn hill_top(x: f32) -> f32 {
+        match x {
+            x if (160.0..176.0).contains(&x) => 96.0 - (x - 160.0),
+            x if (176.0..192.0).contains(&x) => 80.0 - (x - 176.0),
+            x if (192.0..224.0).contains(&x) => 64.0,
+            x if (224.0..240.0).contains(&x) => 64.0 + (x - 224.0),
+            x if (240.0..256.0).contains(&x) => 80.0,
+            x if (256.0..272.0).contains(&x) => 80.0 + (x - 256.0),
+            x if (384.0..416.0).contains(&x) => 96.0 - (x - 384.0) / 2.0,
+            x if (416.0..464.0).contains(&x) => 80.0,
+            x if (464.0..496.0).contains(&x) => 80.0 + (x - 464.0) / 2.0,
+            _ => 96.0,
+        }
+    }
+
+    /// How deep the bottom of a box at (x, y), 12 x 16 with corners
+    /// rounded by `radius`, is in `hill`'s ground.
+    fn depth_in_hill(x: f32, y: f32, radius: f32) -> f32 {
+        let flat = (0..=24).map(|step| {
+            (
+                x + radius + (12.0 - 2.0 * radius) * step as f32 / 24.0,
+                y + 16.0,
+            )
+        });
+        let corners = (0..=12).flat_map(|step| {
+            let angle = std::f32::consts::FRAC_PI_2 * step as f32 / 12.0;
+            let (dx, dy) = (radius * angle.cos(), radius * angle.sin());
+            let bottom = y + 16.0 - radius + dy;
+            [(x + 12.0 - radius + dx, bottom), (x + radius - dx, bottom)]
+        });
+        flat.chain(corners)
+            .map(|(px, py)| py - hill_top(px))
+            .fold(f32::MIN, f32::max)
+    }
+
+    #[test]
+    fn test_bodies_go_up_and_down_slopes_without_catching() {
+        for (shape, speed) in [
+            ("rectangle", 120.0_f32),
+            ("rectangle", -120.0),
+            ("rectangle", 240.0),
+            ("rounded", 120.0),
+            ("rounded", -120.0),
+            ("rounded", 240.0),
+        ] {
+            let mut scene = Scene::new("test_scene").unwrap();
+            let mut physics = PhysicsEngine::new();
+            physics.set_gravity(0.0, 1500.0);
+            let ground = hill(&mut scene);
+            let start = if speed > 0.0 { 60.0 } else { 600.0 };
+            let walker = sized_entity(
+                &mut scene,
+                "box",
+                (start, 80.0),
+                (12.0, 16.0),
+                dynamic(true),
+            );
+            // Frictionless: only catching on an edge could stop it
+            for id in [ground, walker] {
+                set_attribute(&mut scene, id, "friction", AttributeValue::Float(0.0));
+            }
+            let text = AttributeValue::String(shape.to_string());
+            set_attribute(&mut scene, walker, "collider_shape", text);
+            let radius = if shape == "rounded" { 3.0 } else { 0.0 };
+            physics.load_scene(&scene);
+            // Walked as a player is: its speed set every frame, gravity kept.
+            // Pushed sideways into a slope, it goes up it a little slower at
+            // first; caught on an edge, it would stop.
+            let mut trail = Vec::new();
+            let mut sank: f32 = 0.0;
+            for _ in 0..(60.0 * 6.0 * 120.0 / speed.abs()) as usize {
+                let (_, vy) = physics.get_velocity(walker).unwrap();
+                physics.set_velocity(walker, (speed, vy));
+                physics.step(&mut scene);
+                let (x, y) = {
+                    let entity = scene.get_entity(walker).unwrap();
+                    (entity.get_x(), entity.get_y())
+                };
+                trail.push(x);
+                sank = sank.max(depth_in_hill(x, y, radius));
+            }
+            let case = format!("{} at {}", shape, speed);
+            // The least it went in any 10 frames
+            let slowest = trail
+                .windows(10)
+                .skip(5)
+                .map(|frames| (frames[9] - frames[0]).abs())
+                .fold(f32::MAX, f32::min);
+            let x = scene.get_entity(walker).unwrap().get_x();
+            if speed > 0.0 {
+                assert!(x > 540.0, "{}: over the hills, x = {}", case, x);
+            } else {
+                assert!(x < 120.0, "{}: over the hills, x = {}", case, x);
+            }
+            assert!(
+                slowest > speed.abs() / 60.0 * 10.0 * 0.5,
+                "{}: caught, {} px in 10 frames",
+                case,
+                slowest
+            );
+            // Pushed sideways into the foot of a slope, it's in it by up to
+            // three frames' way before it goes up (a rounded one, half
+            // that): see physics.md's known limitations
+            let frames = if shape == "rounded" { 1.5 } else { 3.0 };
+            let most = speed.abs() / 60.0 * frames + 0.5;
+            assert!(sank < most, "{}: {} px into the ground", case, sank);
+            // ...and on the ground after the hill
+            assert!(
+                (y(&scene, walker) + 16.0 - 96.0).abs() < 0.5,
+                "{}: y = {}",
+                case,
+                y(&scene, walker)
+            );
+        }
+    }
+
+    #[test]
+    fn test_slopes_are_hit_by_rays_and_outlined() {
+        let mut scene = Scene::new("test_scene").unwrap();
+        let mut physics = PhysicsEngine::new();
+        let ground = hill(&mut scene);
+        physics.load_scene(&scene);
+        physics.step(&mut scene);
+
+        // A ray down onto the first slope: its normal points up and left
+        let hit = physics.raycast((168.0, 0.0), (168.0, 200.0), None).unwrap();
+        assert_eq!(hit.entity_id, ground);
+        assert!((hit.point.1 - 88.0).abs() < 0.01, "{:?}", hit.point);
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(
+            (hit.normal.0 + half).abs() < 1e-4 && (hit.normal.1 + half).abs() < 1e-4,
+            "{:?}",
+            hit.normal
+        );
+        let flat = physics.raycast((40.0, 0.0), (40.0, 200.0), None).unwrap();
+        assert!((flat.point.1 - 96.0).abs() < 0.01);
+        assert!(flat.normal.0.abs() < 1e-4 && (flat.normal.1 + 1.0).abs() < 1e-4);
+        // From inside the ground: no surface, as with a map without slopes
+        let inside = physics.raycast((40.0, 100.0), (40.0, 200.0), None).unwrap();
+        assert_eq!((inside.distance, inside.normal), (0.0, (0.0, 0.0)));
+
+        // One outline per tile: slopes as theirs
+        let outlines = physics.collider_outlines();
+        assert_eq!(outlines.len(), HILL_GROUND + 7 + 4 + 7);
+        let slopes: Vec<((f32, f32), TileCollision)> = outlines
+            .iter()
+            .filter_map(|outline| match outline.shape {
+                ColliderShape::Slope(kind) => Some((outline.center, kind)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(slopes.len(), 8);
+        assert!(slopes.contains(&((168.0, 88.0), TileCollision::SlopeUpRight)));
+        assert!(slopes.contains(&((392.0, 88.0), TileCollision::GentleUpRightLow)));
+        assert!(slopes.contains(&((264.0, 88.0), TileCollision::SlopeUpLeft)));
+        assert!(outlines.iter().all(|outline| outline.size == (16.0, 16.0)));
+    }
+
+    #[test]
+    fn test_tiles_of_a_map_with_slopes_change() {
+        let mut scene = Scene::new("test_scene").unwrap();
+        let mut physics = PhysicsEngine::new();
+        physics.set_gravity(0.0, 1500.0);
+        let ground = hill(&mut scene);
+        // On the hilltop, and on the ground far from the hill
+        let top = sized_entity(
+            &mut scene,
+            "top",
+            (196.0, 48.0),
+            (12.0, 16.0),
+            dynamic(true),
+        );
+        let far = sized_entity(
+            &mut scene,
+            "far",
+            (500.0, 80.0),
+            (12.0, 16.0),
+            dynamic(true),
+        );
+        physics.load_scene(&scene);
+        for _ in 0..60 {
+            physics.step(&mut scene);
+        }
+        assert!(
+            (y(&scene, top) - 48.0).abs() < 0.5,
+            "y = {}",
+            y(&scene, top)
+        );
+
+        // The hilltop broken: what was on it falls to the tiles below; what
+        // rests elsewhere keeps touching the map (the same collider)
+        let set = |scene: &mut Scene, cells: &[(i32, i32)], tile: Option<u32>| {
+            let map = scene
+                .get_entity_mut(ground)
+                .unwrap()
+                .tilemap
+                .as_mut()
+                .unwrap();
+            for &(column, row) in cells {
+                map.set(column, row, tile).unwrap();
+            }
+        };
+        set(&mut scene, &[(12, 4), (13, 4)], None);
+        physics.update_tilemap_cells(scene.get_entity(ground).unwrap(), &[(12, 4), (13, 4)]);
+        assert!(physics.get_colliding_entities(far).contains(&ground));
+        for _ in 0..60 {
+            physics.step(&mut scene);
+        }
+        assert!(
+            (y(&scene, top) - 64.0).abs() < 0.5,
+            "y = {}",
+            y(&scene, top)
+        );
+        assert!(physics.get_colliding_entities(far).contains(&ground));
+        let slopes = |physics: &PhysicsEngine| {
+            physics
+                .collider_outlines()
+                .iter()
+                .filter(|outline| matches!(outline.shape, ColliderShape::Slope(_)))
+                .count()
+        };
+        assert_eq!(slopes(&physics), 8);
+
+        // Without slopes, voxels again; a slope makes them a compound again
+        let hill_slopes = [
+            (10, 5),
+            (11, 4),
+            (14, 4),
+            (16, 5),
+            (24, 5),
+            (25, 5),
+            (29, 5),
+            (30, 5),
+        ];
+        set(&mut scene, &hill_slopes, Some(0));
+        physics.update_tilemap_cells(scene.get_entity(ground).unwrap(), &hill_slopes);
+        assert_eq!(slopes(&physics), 0);
+        let tiles = physics
+            .collider_outlines()
+            .iter()
+            .filter(|outline| outline.size == (16.0, 16.0))
+            .count();
+        assert_eq!(tiles, HILL_GROUND + 7 + 2 + 7);
+        set(&mut scene, &[(20, 5)], Some(1));
+        physics.update_tilemap_cells(scene.get_entity(ground).unwrap(), &[(20, 5)]);
+        assert_eq!(slopes(&physics), 1);
+        assert!(physics.get_colliding_entities(far).contains(&ground));
+    }
+
+    #[test]
+    fn test_gravity_scale_changes_while_playing() {
+        let mut scene = Scene::new("test_scene").unwrap();
+        let mut physics = PhysicsEngine::new();
+        physics.set_gravity(0.0, 1500.0);
+        let body = sized_entity(&mut scene, "box", (0.0, 0.0), (10.0, 10.0), dynamic(true));
+        physics.load_scene(&scene);
+        assert!(physics.set_gravity_scale(body, 0.0));
+        for _ in 0..30 {
+            physics.step(&mut scene);
+        }
+        assert_eq!(y(&scene, body), 0.0, "weightless");
+        // (Fallen asleep meanwhile: it wakes up)
+        assert!(physics.set_gravity_scale(body, 1.0));
+        for _ in 0..30 {
+            physics.step(&mut scene);
+        }
+        assert!(y(&scene, body) > 50.0, "falling: y = {}", y(&scene, body));
+        assert!(!physics.set_gravity_scale(Uuid::new_v4(), 0.0), "no body");
     }
 }

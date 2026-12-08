@@ -29,7 +29,7 @@ no query finds them.
 | `can_rotate` | Boolean | false | Dynamic bodies may rotate; their angle is written to `rotation` |
 | `rotation` | Float (degrees) | 0 | Initial angle |
 | `collider_width` / `collider_height` | Float | sprite size | Body size; otherwise the first image's pixel size (one frame's, for a sprite sheet with `frame_size`) times `scale`: the entity's size, `scene::entity_size` |
-| `collider_shape` | String | `"rectangle"` | `"circle"` fits a circle inside the body size |
+| `collider_shape` | String | `"rectangle"` | `"circle"` fits a circle inside the body size; `"rounded"` rounds the rectangle's corners by a quarter of its shorter side (`ROUNDED_CORNER_FRACTION`), so it glides over edges and onto slopes more smoothly: for characters |
 | `density` / `friction` / `restitution` | Float | 1.0 / 0.5 / 0.0 | Collider material |
 | `is_sensor` | Boolean | false | A trigger zone: reports overlaps without pushing anything (see below) |
 | `collision_layer` | Integer | 1 | The collider's layer, 1 to 32 |
@@ -131,6 +131,19 @@ as their tile's `TileCollision` says:
 - **Solid** (the default) cells form one **voxel collider**, which keeps
   bodies sliding along a row of tiles from catching on the edges between
   them (with a box per tile they would).
+- **Slopes** are solid below a line across their cell: 45° ones
+  (`SlopeUpRight`, `SlopeUpLeft`) and gentle ones, a cell high over two
+  cells, as a lower and an upper half (`GentleUpRightLow`,
+  `GentleUpRightHigh`, and the left-rising pair); `TileCollision::shape`
+  gives each one's polygon. A voxel can only be a square, so a map with
+  slopes has its solid cells and its slopes in one **compound** collider of
+  convex polygons instead, with parry's `FIX_INTERNAL_EDGES`: the edges two
+  parts share are inside the shape, and contacts are clamped to its
+  outline, so bodies slide across parts as along voxels. Squares are
+  polygons there too: parry leaves cuboids against cuboids unclamped. A
+  slope and the solid square on its high side are one part (a hilltop):
+  as two, the side they'd share would be inside the shape yet open at its
+  top, where contacts would push what passes over the corner.
 - **One-way** cells form a second voxel collider, flagged for the
   `OneWayPlatforms` physics hook. It keeps a contact only when its normal
   points within 45° of straight up out of the platform, so bodies land on
@@ -146,7 +159,8 @@ as their tile's `TileCollision` says:
 
 The entity's material, `is_sensor` and collision layers apply to both
 colliders; a sensor tilemap's one-way cells are part of the zone like its
-solid ones. Contacts report the tilemap entity, and raycasts hit it.
+solid ones, and so are its slopes. Contacts report the tilemap entity, and
+raycasts hit it.
 
 `update_tilemap_cells(entity, cells)` brings the colliders up to date after
 the tiles of some cells changed (scripts' `set_tile`, `fill_tiles` and
@@ -159,21 +173,29 @@ otherwise work it out again, through every tile, after each change. A
 change costs about 0.3 µs, including the next step, on a map of any size
 (rebuilding took 90 µs for Hilltop Hop's 1,870 tiles and 4.7 ms for 100,000).
 When a kind of tile the map had no collider for appears (its first one-way
-tile, say), it rebuilds instead. Bodies touching the map within a tile of
-the changed cells wake up, so none stays floating where a tile was removed.
+tile, say), it rebuilds instead. A map with slopes makes its compound again
+whole, in the collider it has (`Collider::set_shape`: contacts and
+collision events go on), which costs about 1.2 µs per tile of the map:
+0.57 ms for Hilltop Hop's level of 455 tiles, against 0.1 µs with voxels;
+loading that level takes 1.1 ms instead of 0.08 ms, and a physics step the
+same. A map's first slope makes its solid collider a compound, its last one
+voxels again. Bodies touching the map within a tile of the changed cells
+wake up, so none stays floating where a tile was removed.
 
 `update_tilemap(entity)` rebuilds a tilemap's colliders whole, after how its
 tiles collide changed, and wakes the bodies that touched them.
-Debug outlines draw a square per solid tile and the top edge of each one-way
-tile.
+Debug outlines draw a square per solid tile, its polygon per slope
+(`ColliderShape::Slope`) and the top edge of each one-way tile.
 
 ## Raycasts
 
 `raycast(from, to, exclude)` returns the first collider the segment from
-`from` to `to` hits as a `RayHit` (`entity_id`, world `point`, and `distance`
-from `from`), or `None`. Sensors are ignored, and so is the body of `exclude`:
-pass the entity casting the ray, which a ray starting inside it would hit at
-distance 0. Queries see the colliders as of the last `step`, so a body added
+`from` to `to` hits as a `RayHit` (`entity_id`, world `point`, `distance`
+from `from`, and the surface's `normal`, pointing out of it), or `None`.
+Sensors are ignored, and so is the body of `exclude`: pass the entity
+casting the ray, which a ray starting inside it would hit at distance 0. A
+ray that starts inside a collider has no surface to hit: its normal is
+`(0, 0)`. Queries see the colliders as of the last `step`, so a body added
 since isn't found yet.
 
 `query_point(point, options)`, `query_rect(min, size, options)` and
@@ -201,7 +223,9 @@ Distances below 10 px count as 10 px.
   `set_position` (teleport to a top-left corner in the world, keeps
   velocity), `body_center` (the body's
   position: its collider's middle, which the camera follows), `get_angular_velocity` /
-  `set_angular_velocity`, `apply_torque`, `drop_through_platforms`
+  `set_angular_velocity`, `apply_torque`, `set_gravity_scale` (a body's,
+  while playing: its attribute stays), `drop_through_platforms` (whether
+  the body falls through any)
 - **Queries**: `get_colliding_entities` (entities currently touching, or
   overlapping when either is a sensor), `raycast`, `query_point`,
   `query_rect`, `query_circle`, `set_enabled` / `is_enabled`, `collider_outlines` (debug
@@ -231,12 +255,22 @@ let touching = physics.get_colliding_entities(player_id);
   exposed; raycasts can exclude one entity only.
 - `raycast` doesn't see bodies added since the last `step`.
 - Changing how a tile of the tileset collides (`set_tile_collision`), or a
-  tilemap's first tile of a kind, rebuilds its colliders whole.
+  tilemap's first tile of a kind, rebuilds its colliders whole, and on a map
+  with slopes any change of tiles rebuilds its solid collider (about 1.2 µs
+  per tile of the map).
+- Where a slope starts on flat ground, a body pushed sideways into it goes
+  into it by up to three frames' way before its contact lifts it (a rounded
+  one, half that); and within 2 px of a slope's corners, contacts can push
+  a body back for a frame (parry clamps their normals to the faces around
+  the corner).
+- Slopes rise a cell over one or two cells; there are no steeper ones, nor
+  slopes under ceilings.
 - One-way tiles only face up, and raycasts hit them from every side.
 - `load_scene` adds only a scene's local entities; shared entities are
   ignored.
 - Changing a physics attribute while playing has no effect until the entity is
-  re-added (`add_entity_to_physics_engine` in scripts).
+  re-added (`add_entity_to_physics_engine` in scripts); `set_gravity_scale`
+  changes a body's gravity while it plays.
 - A carried body goes where its parents were before the step: under a
   parent that's a moving body itself, it trails it by a step (1/60 s).
 - A dynamic child isn't taken along by its parent, even when the parent is

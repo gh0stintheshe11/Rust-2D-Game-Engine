@@ -67,6 +67,10 @@ impl TileAnimation {
 
 /// How the cells with a tile collide, in a tilemap with `has_collision`.
 /// Set per tile of the tileset, like the tile's picture.
+///
+/// A slope is solid below a line across its cell (see
+/// [`shape`](Self::shape)): a 45° one rises a cell over a cell, a gentle one
+/// a cell over two, as a lower half and an upper half next to each other.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TileCollision {
@@ -78,6 +82,85 @@ pub enum TileCollision {
     OneWay,
     /// Not solid: decoration
     Passable,
+    /// A 45° slope rising to the right: from the bottom-left corner to the
+    /// top-right one
+    SlopeUpRight,
+    /// A 45° slope rising to the left: from the bottom-right corner to the
+    /// top-left one
+    SlopeUpLeft,
+    /// The lower half of a gentle slope rising to the right: from the
+    /// bottom-left corner to the middle of the right side
+    GentleUpRightLow,
+    /// The upper half of a gentle slope rising to the right: from the
+    /// middle of the left side to the top-right corner
+    GentleUpRightHigh,
+    /// The upper half of a gentle slope rising to the left: from the
+    /// top-left corner to the middle of the right side
+    GentleUpLeftHigh,
+    /// The lower half of a gentle slope rising to the left: from the middle
+    /// of the left side to the bottom-right corner
+    GentleUpLeftLow,
+}
+
+impl TileCollision {
+    /// Every kind, as the editor lists them.
+    pub const ALL: [TileCollision; 9] = [
+        TileCollision::Solid,
+        TileCollision::OneWay,
+        TileCollision::Passable,
+        TileCollision::SlopeUpRight,
+        TileCollision::SlopeUpLeft,
+        TileCollision::GentleUpRightLow,
+        TileCollision::GentleUpRightHigh,
+        TileCollision::GentleUpLeftHigh,
+        TileCollision::GentleUpLeftLow,
+    ];
+
+    /// Whether it's one of the slopes.
+    pub fn is_slope(self) -> bool {
+        !matches!(
+            self,
+            TileCollision::Solid | TileCollision::OneWay | TileCollision::Passable
+        )
+    }
+
+    /// The solid part of a cell: the corners of a convex polygon, in the
+    /// cell's own units (from (0, 0), its top-left corner, to (1, 1)), in
+    /// clockwise order on screen (+y down) from its top: the whole cell for
+    /// a solid or one-way tile, the part below its line for a slope, and
+    /// nothing for a passable one.
+    pub fn shape(self) -> &'static [(f32, f32)] {
+        match self {
+            TileCollision::Solid | TileCollision::OneWay => {
+                &[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+            }
+            TileCollision::Passable => &[],
+            TileCollision::SlopeUpRight => &[(1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
+            TileCollision::SlopeUpLeft => &[(0.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
+            TileCollision::GentleUpRightLow => &[(1.0, 0.5), (1.0, 1.0), (0.0, 1.0)],
+            TileCollision::GentleUpRightHigh => &[(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.5)],
+            TileCollision::GentleUpLeftHigh => &[(0.0, 0.0), (1.0, 0.5), (1.0, 1.0), (0.0, 1.0)],
+            TileCollision::GentleUpLeftLow => &[(0.0, 0.5), (1.0, 1.0), (0.0, 1.0)],
+        }
+    }
+
+    /// A slope's surface, the line it's solid below: its left and right
+    /// ends, in the cell's own units (see [`shape`](Self::shape)). `None`
+    /// for the other kinds.
+    pub fn surface(self) -> Option<[(f32, f32); 2]> {
+        let (left, right) = match self {
+            TileCollision::SlopeUpRight => (1.0, 0.0),
+            TileCollision::SlopeUpLeft => (0.0, 1.0),
+            TileCollision::GentleUpRightLow => (1.0, 0.5),
+            TileCollision::GentleUpRightHigh => (0.5, 0.0),
+            TileCollision::GentleUpLeftHigh => (0.0, 0.5),
+            TileCollision::GentleUpLeftLow => (0.5, 1.0),
+            TileCollision::Solid | TileCollision::OneWay | TileCollision::Passable => {
+                return None;
+            }
+        };
+        Some([(0.0, left), (1.0, right)])
+    }
 }
 
 /// A grid of tiles drawn from one tileset image. Cell (0, 0) has its

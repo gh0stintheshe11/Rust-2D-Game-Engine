@@ -111,11 +111,14 @@ console.
   decoration). Its inspector section picks the tileset among the project's
   images, sets the tile size, counts the tiles, and has a palette of the
   tileset's tiles (the first 512) plus an Eraser. Below the palette, the
-  brush's tile is set to collide as solid, as a one-way platform or not at
-  all (passable), and animated: its frames typed like a sprite animation's
-  (`5,9` or `5-8`, applied with Enter, emptied to stop) and their speed. In
-  the palette, one-way tiles have a cyan top edge, passable ones a dashed
-  border and animated ones an orange triangle; the selected tilemap plays
+  brush's tile is set to collide as solid, as a one-way platform, not at
+  all (passable) or as a slope (45° or gentle, rising to the right or the
+  left; a gentle one is a lower and an upper half, side by side), and
+  animated: its frames typed like a sprite animation's (`5,9` or `5-8`,
+  applied with Enter, emptied to stop) and their speed. In the palette,
+  one-way tiles have a cyan top edge, passable ones a dashed border, slopes
+  their line in blue and animated ones an orange triangle; the selected
+  tilemap plays
   its animations in the viewport. Once the tilemap has a
   tileset (tiles painted without one would be invisible, yet solid),
   🖌 Paint turns on paint mode for the selected tilemap, with the chosen tile

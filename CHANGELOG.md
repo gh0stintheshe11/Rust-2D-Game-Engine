@@ -107,9 +107,30 @@ versions may contain breaking changes).
   (the confirmation says how many); dragged in the hierarchy, they go
   under another entity together. The inspector shows the last one
   selected.
+- Slopes: a tile of a tilemap can be a 45° slope or a gentle one, rising a
+  cell over two as a lower and an upper half, up to the right or the left
+  (`TileCollision::SlopeUpRight` and friends, with `shape` and `surface`).
+  The editor sets the brush's tile to one, marks slopes in the palette with
+  their line, and outlines their colliders. A map with slopes has its solid
+  tiles and slopes in one compound collider whose inner edges don't catch
+  bodies sliding over them, made again when its tiles change (about 1.2 µs
+  per tile of the map); a map without slopes keeps its voxels.
+- A `rounded` collider shape (`collider_shape`, and a Rounded collider
+  preset): a rectangle with rounded corners, which glides over edges and
+  onto slopes more smoothly, for characters.
+- `raycast` gives the normal of the surface it hits (`normal_x` and
+  `normal_y`; `RayHit::normal`), which says how steep the ground is, and
+  `set_gravity_scale(entity_id, scale)` changes how strongly gravity pulls
+  a body while the game plays (`PhysicsEngine::set_gravity_scale`).
 
 ### Changed
 
+- `drop_through_platforms` returns whether the body falls through any
+  platform, `false` on solid ground (it returned whether the entity had a
+  body; in scripts, nothing).
+- `RayHit` has a `normal` field, and `ColliderShape` `RoundedRectangle`
+  and `Slope` variants (breaking for Rust code making them or matching
+  them exhaustively).
 - Painting sprites takes about a third less time: 2000 sprites cost
   0.20 ms of CPU a frame instead of 0.32 ms in 0.8.0 (the frame bench), as
   the render engine's texture tables hash quickly and painting takes

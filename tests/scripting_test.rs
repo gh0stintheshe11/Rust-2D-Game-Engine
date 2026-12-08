@@ -1576,15 +1576,26 @@ mod session_tests {
 
         let lua = session.lua.lua();
         lua.globals().set("PLAYER", player.to_string()).unwrap();
-        let (id, x, y, distance): (String, f32, f32, f32) = lua
+        let (id, x, y, distance, normal): (String, f32, f32, f32, (f32, f32)) = lua
             .load(
                 r#"
                 local hit = raycast(50, 5, 50, 500, PLAYER)
-                return hit.id, hit.x, hit.y, hit.distance
+                return hit.id, hit.x, hit.y, hit.distance, {hit.normal_x, hit.normal_y}
                 "#,
             )
             .eval()
+            .map(
+                |(id, x, y, distance, normal): (String, f32, f32, f32, Vec<f32>)| {
+                    (id, x, y, distance, (normal[0], normal[1]))
+                },
+            )
             .unwrap();
+        // The floor's top: its normal points up
+        assert!(
+            normal.0.abs() < 1e-4 && (normal.1 + 1.0).abs() < 1e-4,
+            "{:?}",
+            normal
+        );
         assert_eq!(id, floor.to_string());
         assert!(
             (x - 50.0).abs() < 0.01 && (y - 100.0).abs() < 0.01,
@@ -1607,6 +1618,55 @@ mod session_tests {
         assert!(short, "the floor is out of reach");
         assert_eq!(starts_inside, player.to_string(), "without exclude");
         assert!(!bad_id, "an invalid id is an error");
+    }
+
+    #[test]
+    fn test_set_gravity_scale_binding() {
+        let mut session = setup("gravity_scale_binding");
+        session.physics.borrow_mut().set_gravity(0.0, 1500.0);
+        let body = sized_body(&session, "box", (0.0, 0.0), (10.0, 10.0), true, false);
+        run_frame(&mut session);
+        let lua = session.lua.lua();
+        lua.globals().set("BOX", body.to_string()).unwrap();
+        let y = |session: &TestSession| {
+            let manager = session.scene_manager.borrow();
+            manager
+                .get_scene(session.scene_id)
+                .unwrap()
+                .get_entity(body)
+                .unwrap()
+                .get_y()
+        };
+        let (has_body, stranger): (bool, bool) = lua
+            .load(
+                r#"
+                set_velocity(BOX, 0, 0)
+                return set_gravity_scale(BOX, 0),
+                    set_gravity_scale("00000000-0000-0000-0000-000000000001", 0)
+                "#,
+            )
+            .eval()
+            .unwrap();
+        assert!(has_body && !stranger);
+        let before = y(&session);
+        for _ in 0..30 {
+            run_frame(&mut session);
+        }
+        assert_eq!(y(&session), before, "weightless");
+        let lua = session.lua.lua();
+        lua.load("set_gravity_scale(BOX, 1)").exec().unwrap();
+        assert!(
+            lua.load("set_gravity_scale(BOX, 0 / 0)").exec().is_err(),
+            "not a number"
+        );
+        for _ in 0..30 {
+            run_frame(&mut session);
+        }
+        assert!(
+            y(&session) > before + 50.0,
+            "falls again: y = {}",
+            y(&session)
+        );
     }
 
     #[test]
@@ -2291,7 +2351,11 @@ mod session_tests {
             .eval()
             .unwrap();
         assert_eq!((vx, vy), (30.0, -40.0));
-        lua.load("drop_through_platforms(BODY)").exec().unwrap();
+        let dropped: bool = lua
+            .load("return drop_through_platforms(BODY)")
+            .eval()
+            .unwrap();
+        assert!(!dropped, "on no platform");
         let missing: (bool, bool) = lua
             .load(
                 r#"

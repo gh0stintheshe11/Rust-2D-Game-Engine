@@ -40,6 +40,10 @@ type ImagePreview = Option<(egui::TextureHandle, (u32, u32))>;
 /// Color of the mark on animated tiles in the palette.
 const ANIMATED_TILE_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 170, 60);
 
+/// Color of a slope's line on its tile in the palette: blue, like solid
+/// colliders' outlines.
+const SLOPE_MARK_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 140, 255);
+
 /// Speed of a tile animation made in the inspector, in frames per second.
 const DEFAULT_TILE_ANIMATION_FPS: f32 = 4.0;
 
@@ -752,21 +756,10 @@ impl Inspector {
             egui::ComboBox::from_id_salt("tile_collision")
                 .selected_text(collision_label(current))
                 .show_ui(ui, |ui| {
-                    for kind in [
-                        TileCollision::Solid,
-                        TileCollision::OneWay,
-                        TileCollision::Passable,
-                    ] {
-                        let help = match kind {
-                            TileCollision::Solid => "Solid from every side",
-                            TileCollision::OneWay => {
-                                "Solid only from above: bodies jump up through it and land on it"
-                            }
-                            TileCollision::Passable => "Not solid: decoration",
-                        };
+                    for kind in TileCollision::ALL {
                         if ui
                             .selectable_label(current == kind, collision_label(kind))
-                            .on_hover_text(help)
+                            .on_hover_text(collision_help(kind))
                             .clicked()
                             && kind != current
                         {
@@ -831,7 +824,8 @@ impl Inspector {
                     ));
                 }
                 // Tiles that aren't solid are marked: one-way ones with
-                // their top edge, as in collider outlines
+                // their top edge, as in collider outlines, slopes with their
+                // line
                 let rect = response.rect.shrink(3.0);
                 match collision {
                     TileCollision::Solid => {}
@@ -855,6 +849,15 @@ impl Inspector {
                             3.0,
                             3.0,
                         ));
+                    }
+                    slope => {
+                        if let Some([left, right]) = slope.surface() {
+                            let at = |(x, y): (f32, f32)| rect.lerp_inside(egui::vec2(x, y));
+                            ui.painter().line_segment(
+                                [at(left), at(right)],
+                                egui::Stroke::new(2.0, SLOPE_MARK_COLOR),
+                            );
+                        }
                     }
                 }
             }
@@ -1113,14 +1116,49 @@ impl Inspector {
     }
 }
 
-/// Parse `text` as the attribute's current type and store it. Returns
-/// whether the value changed; invalid input is reported and ignored.
 /// How a tile collides, in words.
 fn collision_label(collision: TileCollision) -> &'static str {
     match collision {
         TileCollision::Solid => "Solid",
         TileCollision::OneWay => "One-way platform",
         TileCollision::Passable => "Passable",
+        TileCollision::SlopeUpRight => "Slope up to the right",
+        TileCollision::SlopeUpLeft => "Slope up to the left",
+        TileCollision::GentleUpRightLow => "Gentle slope up to the right, lower half",
+        TileCollision::GentleUpRightHigh => "Gentle slope up to the right, upper half",
+        TileCollision::GentleUpLeftHigh => "Gentle slope up to the left, upper half",
+        TileCollision::GentleUpLeftLow => "Gentle slope up to the left, lower half",
+    }
+}
+
+/// What a tile's way of colliding does.
+fn collision_help(collision: TileCollision) -> &'static str {
+    match collision {
+        TileCollision::Solid => "Solid from every side",
+        TileCollision::OneWay => "Solid only from above: bodies jump up through it and land on it",
+        TileCollision::Passable => "Not solid: decoration",
+        TileCollision::SlopeUpRight => {
+            "Solid below a line from its bottom-left corner to its top-right one (45°)"
+        }
+        TileCollision::SlopeUpLeft => {
+            "Solid below a line from its bottom-right corner to its top-left one (45°)"
+        }
+        TileCollision::GentleUpRightLow => {
+            "Solid below a line from its bottom-left corner to the middle of its right side: \
+             put the upper half on its right"
+        }
+        TileCollision::GentleUpRightHigh => {
+            "Solid below a line from the middle of its left side to its top-right corner: \
+             put the lower half on its left"
+        }
+        TileCollision::GentleUpLeftHigh => {
+            "Solid below a line from its top-left corner to the middle of its right side: \
+             put the lower half on its right"
+        }
+        TileCollision::GentleUpLeftLow => {
+            "Solid below a line from the middle of its left side to its bottom-right corner: \
+             put the upper half on its left"
+        }
     }
 }
 
@@ -1151,6 +1189,8 @@ pub(crate) fn project_images(project_path: &Path) -> Vec<PathBuf> {
     images
 }
 
+/// Parse `text` as the attribute's current type and store it. Returns
+/// whether the value changed; invalid input is reported and ignored.
 fn apply_text(entity: &mut Entity, attribute_id: Uuid, text: &str) -> bool {
     let Ok(attribute) = entity.get_attribute(attribute_id) else {
         return false;

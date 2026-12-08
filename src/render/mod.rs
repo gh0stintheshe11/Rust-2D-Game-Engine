@@ -7,7 +7,7 @@
 
 use crate::fast_hash::{FastMap, FastSet};
 use crate::logger::LOGGER;
-use crate::physics::{ColliderOutline, ColliderShape};
+use crate::physics::{ColliderOutline, ColliderShape, ROUNDED_CORNER_FRACTION};
 use crate::scene::{Entity, ParentCache, Scene, Tilemap, WorldTransform};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -306,7 +306,8 @@ pub const ONE_WAY_OUTLINE_COLOR: egui::Color32 = egui::Color32::from_rgb(0, 200,
 
 /// Paint a collider outline given in viewport-relative screen space (see
 /// [`RenderEngine::render_colliders`]); `origin` is the viewport's top-left.
-/// Solid circles are red and solid rectangles blue; sensors are
+/// Solid circles are red and solid rectangles (rounded or not) and slopes
+/// blue; sensors are
 /// [`SENSOR_OUTLINE_COLOR`]; one-way platforms, solid only from above, are
 /// their top edge in [`ONE_WAY_OUTLINE_COLOR`].
 pub fn paint_collider_outline(
@@ -351,6 +352,48 @@ pub fn paint_collider_outline(
                     egui::Stroke::new(1.0, color(egui::Color32::BLUE)),
                 ));
             }
+        }
+        ColliderShape::RoundedRectangle => {
+            // Each corner a quarter circle, in a few segments
+            let (half_w, half_h) = (outline.size.0 / 2.0, outline.size.1 / 2.0);
+            let radius = outline.size.0.min(outline.size.1) * ROUNDED_CORNER_FRACTION;
+            let (sin, cos) = outline.rotation.sin_cos();
+            let corners = [
+                (half_w - radius, half_h - radius, 0.0),
+                (radius - half_w, half_h - radius, 0.5),
+                (radius - half_w, radius - half_h, 1.0),
+                (half_w - radius, radius - half_h, 1.5),
+            ];
+            let points = corners
+                .iter()
+                .flat_map(|&(x, y, start)| {
+                    (0..=4).map(move |step| {
+                        let angle = (start + step as f32 / 8.0) * std::f32::consts::PI;
+                        (x + radius * angle.cos(), y + radius * angle.sin())
+                    })
+                })
+                .map(|(x, y)| center + egui::vec2(x * cos - y * sin, x * sin + y * cos))
+                .collect();
+            painter.add(egui::Shape::closed_line(
+                points,
+                egui::Stroke::new(1.0, color(egui::Color32::BLUE)),
+            ));
+        }
+        ColliderShape::Slope(kind) => {
+            // The slope's polygon, in its cell (the outline's rectangle)
+            let (sin, cos) = outline.rotation.sin_cos();
+            let corners = kind
+                .shape()
+                .iter()
+                .map(|&(x, y)| {
+                    let (x, y) = ((x - 0.5) * outline.size.0, (y - 0.5) * outline.size.1);
+                    center + egui::vec2(x * cos - y * sin, x * sin + y * cos)
+                })
+                .collect();
+            painter.add(egui::Shape::closed_line(
+                corners,
+                egui::Stroke::new(1.0, color(egui::Color32::BLUE)),
+            ));
         }
     }
 }

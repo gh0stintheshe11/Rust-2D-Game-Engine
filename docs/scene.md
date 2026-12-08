@@ -157,8 +157,13 @@ downwards, and cells can have negative coordinates.
   grown to, costs nothing to compute.
 - `tile_collision(tile)` and `set_tile_collision(tile, collision)`: how the
   cells with a tile of the tileset collide, a `TileCollision`: `Solid` (the
-  default), `OneWay` (a platform, solid only from above) or `Passable`
-  (decoration).
+  default), `OneWay` (a platform, solid only from above), `Passable`
+  (decoration), or a slope, solid below a line across its cell: 45°
+  (`SlopeUpRight`, `SlopeUpLeft`) or gentle, rising a cell over two cells as
+  a lower and an upper half (`GentleUpRightLow` then `GentleUpRightHigh`;
+  `GentleUpLeftHigh` then `GentleUpLeftLow`). `TileCollision::ALL` lists the
+  kinds, `shape()` gives a kind's solid part as a convex polygon in its
+  cell's units, `surface()` a slope's line, and `is_slope()` tells slopes.
 - `tile_animation(tile)` and `set_tile_animation(tile, Some(animation) |
   None)`: a tile of the tileset shown as other tiles in turn, a
   `TileAnimation` of frames (tile numbers, at most

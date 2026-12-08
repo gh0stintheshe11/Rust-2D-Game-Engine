@@ -94,20 +94,20 @@ impl LuaScripting {
         })?;
         globals.set("get_velocity", get_velocity)?;
 
-        // drop_through_platforms(entity_id): the body falls through the
-        // one-way platforms it stands on, until it's clear of them (press
-        // down to drop); nothing happens on solid ground
+        // drop_through_platforms(entity_id) -> whether the body falls
+        // through the one-way platforms it stands on, until it's clear of
+        // them (press down to drop); on solid ground nothing happens (false)
         let physics = Rc::clone(physics_engine);
         let drop_through_platforms = self.lua.create_function(move |_, entity_id: String| {
             let uuid = parse_uuid(&entity_id, "entity")?;
-            if physics.borrow_mut().drop_through_platforms(uuid) {
-                Ok(())
-            } else {
-                Err(mlua::Error::external(format!(
+            let mut physics = physics.borrow_mut();
+            if !physics.has_rigid_body(uuid) {
+                return Err(mlua::Error::external(format!(
                     "Entity '{}' not found in physics engine",
                     uuid
-                )))
+                )));
             }
+            Ok(physics.drop_through_platforms(uuid))
         })?;
         globals.set("drop_through_platforms", drop_through_platforms)?;
 
@@ -209,6 +209,23 @@ impl LuaScripting {
         })?;
         globals.set("get_colliding_entities", get_colliding_entities)?;
 
+        // set_gravity_scale(entity_id, scale): how strongly gravity pulls the
+        // entity's body (1 as usual, 0 not at all); its attribute stays
+        let physics = Rc::clone(physics_engine);
+        let set_gravity_scale =
+            self.lua
+                .create_function(move |_, (entity_id, scale): (String, f32)| {
+                    let uuid = parse_uuid(&entity_id, "entity")?;
+                    if !scale.is_finite() {
+                        return Err(mlua::Error::external(format!(
+                            "set_gravity_scale: the scale must be a finite number, got {}",
+                            scale
+                        )));
+                    }
+                    Ok(physics.borrow_mut().set_gravity_scale(uuid, scale))
+                })?;
+        globals.set("set_gravity_scale", set_gravity_scale)?;
+
         // set_gravity(x, y): change the global gravity (screen space: +y is down)
         let physics = Rc::clone(physics_engine);
         let set_gravity = self.lua.create_function(move |_, (x, y): (f32, f32)| {
@@ -217,8 +234,9 @@ impl LuaScripting {
         })?;
         globals.set("set_gravity", set_gravity)?;
 
-        // raycast(x1, y1, x2, y2 [, exclude_entity_id]) -> {id, x, y, distance}
-        // of the first collider the segment hits (sensors ignored), or nil
+        // raycast(x1, y1, x2, y2 [, exclude_entity_id]) -> {id, x, y, distance,
+        // normal_x, normal_y} of the first collider the segment hits (sensors
+        // ignored), or nil
         let physics = Rc::clone(physics_engine);
         let raycast = self.lua.create_function(
             move |lua, (x1, y1, x2, y2, exclude): (f32, f32, f32, f32, Option<String>)| {
@@ -232,6 +250,8 @@ impl LuaScripting {
                 table.set("x", hit.point.0)?;
                 table.set("y", hit.point.1)?;
                 table.set("distance", hit.distance)?;
+                table.set("normal_x", hit.normal.0)?;
+                table.set("normal_y", hit.normal.1)?;
                 Ok(Some(table))
             },
         )?;

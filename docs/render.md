@@ -18,7 +18,7 @@ way.
 | `game_view(scene, viewport_size)` | Fits the scene's default camera into a viewport (see below) |
 | `CameraRig` | Moves a camera every frame: following an entity, shaking (see [below](#following-shaking-and-transitions)) |
 | `Transition` | A scene transition: a color covering the camera frame (fade or wipe), and how much it covers when |
-| `render_colliders` / `paint_collider_outline` | Debug outlines of physics colliders, rotated with their bodies: circles red, rectangles blue, sensors (trigger zones) green, one-way platforms the top edge in cyan |
+| `render_colliders` / `paint_collider_outline` | Debug outlines of physics colliders, rotated with their bodies: circles red, rectangles (rounded or not) and slopes' polygons blue, sensors (trigger zones) green, one-way platforms the top edge in cyan |
 
 ## Sprites
 

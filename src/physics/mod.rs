@@ -11,6 +11,7 @@ use crate::scene::{
     entity_size,
 };
 use rapier2d::math::{IVector, Pose};
+use rapier2d::parry::shape::{Compound, CompoundFlags};
 use rapier2d::prelude::*;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -47,13 +48,27 @@ pub struct RayHit {
     pub point: (f32, f32),
     /// Distance from the ray's start to the hit.
     pub distance: f32,
+    /// The surface's normal where it's hit, of length 1, pointing out of
+    /// it: `(0, -1)` on top of flat ground (+y is down), tilted on a slope.
+    /// `(0, 0)` for a ray that starts inside the collider (or on it).
+    pub normal: (f32, f32),
 }
+
+/// How much of a `rounded` collider's shorter side the radius of its
+/// corners is (see the `collider_shape` attribute).
+pub const ROUNDED_CORNER_FRACTION: f32 = 0.25;
 
 /// Shape of a collider, for debug drawing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColliderShape {
     Circle,
     Rectangle,
+    /// A rectangle with corners rounded by [`ROUNDED_CORNER_FRACTION`] of
+    /// its shorter side
+    RoundedRectangle,
+    /// A tilemap's slope tile, of this kind, filling the outline's
+    /// rectangle as its cell (see [`TileCollision::shape`])
+    Slope(TileCollision),
 }
 
 /// World-space outline of one collider, for debug drawing.
@@ -99,6 +114,12 @@ struct BodyInfo {
     /// A tilemap's voxels in `collider` and in `one_way_collider`: a
     /// collider left without any goes
     voxel_counts: [usize; 2],
+    /// A tilemap with slopes: the cells and kinds of the parts of the
+    /// compound `collider` (see `TileShapes`), for outlines. Empty
+    /// otherwise.
+    tile_parts: Vec<TilePart>,
+    /// A tilemap's tile size, in world units
+    tile_size: (f32, f32),
     /// Offset from the entity's `x`/`y` (sprite top-left) to the body origin.
     half_extents: (f32, f32),
     /// Fixed bodies never move by themselves; nothing to write back.
@@ -125,6 +146,133 @@ impl BodyInfo {
     /// and one-way tiles.
     fn colliders(&self) -> impl Iterator<Item = ColliderHandle> + use<> {
         self.collider.into_iter().chain(self.one_way_collider)
+    }
+}
+
+/// A tile of a tilemap's shape: its cell, and how it collides.
+type TilePart = ((i32, i32), TileCollision);
+
+/// A tilemap's tiles by how they collide (see
+/// [`PhysicsEngine::add_tilemap`]); none without `has_collision`. A
+/// trigger zone has no side to land on: its one-way tiles are part of the
+/// zone, like its solid ones.
+struct TileShapes {
+    /// A tile's size, in world units
+    tile: Vector,
+    /// The cells of solid tiles
+    solid: Vec<IVector>,
+    /// The cells of one-way tiles
+    one_way: Vec<IVector>,
+    /// The cells of slopes, and which slope each is
+    slopes: Vec<TilePart>,
+}
+
+impl TileShapes {
+    fn of(entity: &Entity, tilemap: &Tilemap) -> Self {
+        let mut shapes = TileShapes {
+            tile: Vector::new(tilemap.tile_size.0 as f32, tilemap.tile_size.1 as f32),
+            solid: Vec::new(),
+            one_way: Vec::new(),
+            slopes: Vec::new(),
+        };
+        if !attr_bool(entity, "has_collision", true) {
+            return shapes;
+        }
+        let is_sensor = attr_bool(entity, "is_sensor", false);
+        for ((column, row), tile) in tilemap.tiles() {
+            let cell = IVector::new(column, row);
+            match tilemap.tile_collision(tile) {
+                TileCollision::Solid => shapes.solid.push(cell),
+                TileCollision::OneWay if is_sensor => shapes.solid.push(cell),
+                TileCollision::OneWay => shapes.one_way.push(cell),
+                TileCollision::Passable => {}
+                slope => shapes.slopes.push(((column, row), slope)),
+            }
+        }
+        shapes
+    }
+
+    /// How many tiles the solid shape is made of: solid ones and slopes.
+    fn solid_count(&self) -> usize {
+        self.solid.len() + self.slopes.len()
+    }
+
+    /// The shape of the solid tiles and the slopes, `None` without any,
+    /// and the parts of a compound one. Without slopes, voxels, which a
+    /// change of tiles edits in place. With slopes, a compound of the
+    /// squares and the slopes' polygons, made again whole by a change (a
+    /// voxel can only be a square): its parts don't catch bodies sliding
+    /// across the edges between them either, as those are inside it
+    /// (`CompoundFlags::FIX_INTERNAL_EDGES`). Even the squares are convex
+    /// polygons: parry leaves the edges of cuboids that touch cuboids as
+    /// they are.
+    fn solid_shape(&self) -> (Option<SharedShape>, Vec<TilePart>) {
+        if self.slopes.is_empty() {
+            let shape =
+                (!self.solid.is_empty()).then(|| SharedShape::voxels(self.tile, &self.solid));
+            return (shape, Vec::new());
+        }
+        // The compound's parts: each a polygon's corners, in tiles from the
+        // map's origin
+        let squares: HashSet<(i32, i32)> = self.solid.iter().map(|cell| (cell.x, cell.y)).collect();
+        let mut merged = HashSet::new();
+        let mut polygons: Vec<Vec<(f32, f32)>> = Vec::new();
+        for &((column, row), kind) in &self.slopes {
+            let at = |dx: i32, &(x, y): &(f32, f32)| ((column + dx) as f32 + x, row as f32 + y);
+            let mut corners: Vec<(f32, f32)> = kind.shape().iter().map(|p| at(0, p)).collect();
+            // A slope and the square on its high side, a hilltop, are one
+            // part: as two, the side they'd share would be inside the shape,
+            // yet open at its top, where the slope ends, and contacts there
+            // would push what passes over that corner as the faces around
+            // it do
+            let high = match kind {
+                TileCollision::SlopeUpRight | TileCollision::GentleUpRightHigh => 1,
+                TileCollision::SlopeUpLeft | TileCollision::GentleUpLeftHigh => -1,
+                _ => 0,
+            };
+            if high != 0
+                && squares.contains(&(column + high, row))
+                && merged.insert((column + high, row))
+            {
+                corners.extend(TileCollision::Solid.shape().iter().map(|p| at(high, p)));
+            }
+            polygons.push(corners);
+        }
+        for cell in &self.solid {
+            if !merged.contains(&(cell.x, cell.y)) {
+                let corners = TileCollision::Solid.shape();
+                polygons.push(
+                    corners
+                        .iter()
+                        .map(|&(x, y)| (cell.x as f32 + x, cell.y as f32 + y))
+                        .collect(),
+                );
+            }
+        }
+        let shapes: Vec<(Pose, SharedShape)> = polygons
+            .iter()
+            .filter_map(|corners| {
+                let points: Vec<Vector> = corners
+                    .iter()
+                    .map(|&(x, y)| Vector::new(x * self.tile.x, y * self.tile.y))
+                    .collect();
+                // (Only where the numbers are too big to tell the corners
+                // apart does a polygon fail)
+                Some((Pose::IDENTITY, SharedShape::convex_hull(&points)?))
+            })
+            .collect();
+        if shapes.is_empty() {
+            return (None, Vec::new());
+        }
+        let compound = Compound::with_flags(shapes, CompoundFlags::FIX_INTERNAL_EDGES, None);
+        // One part per tile, for outlines
+        let parts = self
+            .solid
+            .iter()
+            .map(|cell| ((cell.x, cell.y), TileCollision::Solid))
+            .chain(self.slopes.iter().copied())
+            .collect();
+        (Some(SharedShape::new(compound)), parts)
     }
 }
 
@@ -383,6 +531,8 @@ impl PhysicsEngine {
                 collider,
                 one_way_collider: None,
                 voxel_counts: [0, 0],
+                tile_parts: Vec::new(),
+                tile_size: (0.0, 0.0),
                 half_extents,
                 is_fixed: !is_kinematic && !is_movable,
                 carried: placement.carried,
@@ -409,12 +559,16 @@ impl PhysicsEngine {
     /// Let an entity's body fall through the one-way platforms it stands
     /// on, or touches: they stop holding it until it's clear of all of
     /// them, and hold it as usual again after. A body touching none is left
-    /// as it is. Returns whether the entity has a body.
+    /// as it is. Returns whether it falls through any: `false` on solid
+    /// ground, or for an entity without a body.
     pub fn drop_through_platforms(&mut self, entity_id: Uuid) -> bool {
         let Some(info) = self.bodies.get(&entity_id) else {
             return false;
         };
         let body = info.body;
+        if !self.touches_one_way_platform(body) {
+            return false;
+        }
         self.dropping.insert(body);
         // Resting bodies sleep
         self.world.wake_up(body, true);
@@ -757,6 +911,23 @@ impl PhysicsEngine {
         }
     }
 
+    /// How strongly gravity pulls the entity's body, while it plays: 1 as
+    /// usual, 0 not at all, 2 twice as much (its `gravity_scale` attribute
+    /// stays as it is). Returns whether the entity has a body; only a
+    /// dynamic one falls.
+    pub fn set_gravity_scale(&mut self, entity_id: Uuid, scale: f32) -> bool {
+        let Some(info) = self.bodies.get(&entity_id) else {
+            return false;
+        };
+        let body = info.body;
+        if let Some(rb) = self.world.bodies.get_mut(body) {
+            rb.set_gravity_scale(scale, false);
+        }
+        // A body at rest is asleep: woken, it falls
+        self.world.wake_up(body, true);
+        true
+    }
+
     /// Spin the body with a torque for the duration of the current frame,
     /// like [`apply_force`](Self::apply_force).
     pub fn apply_torque(&mut self, entity_id: Uuid, torque: f32) {
@@ -769,10 +940,10 @@ impl PhysicsEngine {
     /// where the entity is (the top-left corner of cell (0, 0)), unturned,
     /// and with `has_collision` colliding
     /// where the map has tiles, as each tile's [`TileCollision`] says. The
-    /// solid cells form one voxel collider, which keeps bodies sliding along
-    /// a row of tiles from catching on the edges between them; the one-way
-    /// cells form another, which [`OneWayPlatforms`] makes solid only from
-    /// above.
+    /// solid cells and the slopes form one collider (see [`TileShapes`]),
+    /// which keeps bodies sliding along a row of tiles from catching on the
+    /// edges between them; the one-way cells form another, which
+    /// [`OneWayPlatforms`] makes solid only from above.
     fn add_tilemap(&mut self, entity: &Entity, tilemap: &Tilemap, placement: Placement) {
         let origin = Vector::new(placement.world.x, placement.world.y);
         let builder = if placement.carried {
@@ -787,24 +958,13 @@ impl PhysicsEngine {
                 .user_data(entity.id.as_u128())
                 .build(),
         );
-        // The cells of solid tiles, and of one-way tiles. A trigger zone has
-        // no side to land on: its one-way tiles are part of the zone.
-        let is_sensor = attr_bool(entity, "is_sensor", false);
-        let (mut solid, mut one_way) = (Vec::new(), Vec::new());
-        if attr_bool(entity, "has_collision", true) {
-            for ((column, row), tile) in tilemap.tiles() {
-                let cell = IVector::new(column, row);
-                match tilemap.tile_collision(tile) {
-                    TileCollision::Solid => solid.push(cell),
-                    TileCollision::OneWay if is_sensor => solid.push(cell),
-                    TileCollision::OneWay => one_way.push(cell),
-                    TileCollision::Passable => {}
-                }
-            }
-        }
-        let tile = Vector::new(tilemap.tile_size.0 as f32, tilemap.tile_size.1 as f32);
-        let collider = (!solid.is_empty())
-            .then(|| self.insert_collider(entity, ColliderBuilder::voxels(tile, &solid), body));
+        let shapes = TileShapes::of(entity, tilemap);
+        let tile = shapes.tile;
+        let solid_count = shapes.solid_count();
+        let (solid, tile_parts) = shapes.solid_shape();
+        let collider =
+            solid.map(|shape| self.insert_collider(entity, ColliderBuilder::new(shape), body));
+        let one_way = shapes.one_way;
         let one_way_collider = (!one_way.is_empty()).then(|| {
             let builder = ColliderBuilder::voxels(tile, &one_way)
                 .active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS);
@@ -826,7 +986,9 @@ impl PhysicsEngine {
                 body,
                 collider,
                 one_way_collider,
-                voxel_counts: [solid.len(), one_way.len()],
+                voxel_counts: [solid_count, one_way.len()],
+                tile_parts,
+                tile_size: (tile.x, tile.y),
                 half_extents: (0.0, 0.0),
                 is_fixed: true,
                 carried: placement.carried,
@@ -872,12 +1034,14 @@ impl PhysicsEngine {
 
     /// Bring a tilemap's colliders up to date after the tiles of `cells`
     /// changed (a script broke a block, filled an area): only those cells'
-    /// voxels change, which costs the same on a map of any size. Bodies
-    /// touching the map around them wake up, so none stays floating where a
-    /// tile was removed. When a kind of tile the map had none of appears
-    /// (its first one-way tile, say), the colliders are rebuilt instead (see
-    /// [`update_tilemap`](Self::update_tilemap)). Does nothing for an entity
-    /// without a body.
+    /// voxels change, which costs the same on a map of any size, except on
+    /// a map with slopes, whose solid tiles are one compound shape, made
+    /// again whole. Bodies touching the map around them
+    /// wake up, so none stays floating where a tile was removed. When a
+    /// kind of tile the map had none of appears (its first one-way tile,
+    /// say), the colliders are rebuilt instead (see
+    /// [`update_tilemap`](Self::update_tilemap)). Does nothing for an
+    /// entity without a body.
     pub fn update_tilemap_cells(&mut self, entity: &Entity, cells: &[(i32, i32)]) {
         let (Some(tilemap), Some(info)) = (&entity.tilemap, self.bodies.get(&entity.id)) else {
             return;
@@ -887,17 +1051,25 @@ impl PhysicsEngine {
         }
         let has_collision = attr_bool(entity, "has_collision", true);
         let is_sensor = attr_bool(entity, "is_sensor", false);
-        // Whether a cell has a voxel in the solid collider, and in the
-        // one-way one (see add_tilemap)
-        let wanted = |(column, row): (i32, i32)| -> [bool; 2] {
+        let kind = |(column, row): (i32, i32)| {
             let tile = tilemap.get(column, row).filter(|_| has_collision);
-            match tile.map(|tile| tilemap.tile_collision(tile)) {
-                Some(TileCollision::Solid) => [true, false],
-                Some(TileCollision::OneWay) if is_sensor => [true, false],
-                Some(TileCollision::OneWay) => [false, true],
+            tile.map(|tile| tilemap.tile_collision(tile))
+        };
+        // Whether a cell is part of the solid collider, and of the one-way
+        // one (see TileShapes)
+        let wanted = |cell: (i32, i32)| -> [bool; 2] {
+            match kind(cell) {
+                Some(TileCollision::OneWay) if !is_sensor => [false, true],
                 Some(TileCollision::Passable) | None => [false, false],
+                Some(_) => [true, false],
             }
         };
+        // The solid tiles of a map with slopes are a compound, made again
+        // whole
+        let compound = !info.tile_parts.is_empty()
+            || cells
+                .iter()
+                .any(|&cell| kind(cell).is_some_and(TileCollision::is_slope));
         let handles = [info.collider, info.one_way_collider];
         let missing = cells.iter().any(|&cell| {
             let wanted = wanted(cell);
@@ -939,10 +1111,24 @@ impl PhysicsEngine {
 
         let mut counts = info.voxel_counts;
         let mut emptied = Vec::new();
+        let mut tile_parts = None;
+        if compound && let Some(handle) = handles[0] {
+            let shapes = TileShapes::of(entity, tilemap);
+            counts[0] = shapes.solid_count();
+            let (shape, parts) = shapes.solid_shape();
+            match (shape, self.world.colliders.get_mut(handle)) {
+                (Some(shape), Some(collider)) => collider.set_shape(shape),
+                _ => emptied.push(handle),
+            }
+            tile_parts = Some(parts);
+        }
         for (slot, handle) in handles.into_iter().enumerate() {
             let Some(handle) = handle else {
                 continue;
             };
+            if slot == 0 && compound {
+                continue;
+            }
             let Some(voxels) = self
                 .world
                 .colliders
@@ -969,6 +1155,9 @@ impl PhysicsEngine {
         }
         if let Some(info) = self.bodies.get_mut(&entity.id) {
             info.voxel_counts = counts;
+            if let Some(parts) = tile_parts {
+                info.tile_parts = parts;
+            }
             let gone = |handle: Option<ColliderHandle>| handle.filter(|h| !emptied.contains(h));
             info.collider = gone(info.collider);
             info.one_way_collider = gone(info.one_way_collider);
@@ -1119,13 +1308,24 @@ impl PhysicsEngine {
         if let Some(info) = exclude.and_then(|id| self.bodies.get(&id)) {
             filter = filter.exclude_rigid_body(info.body);
         }
-        let (handle, distance) = self.world.cast_ray(&ray, length, true, filter)?;
+        let (handle, hit) = self
+            .world
+            .cast_ray_and_get_normal(&ray, length, true, filter)?;
         let collider = self.world.colliders.get(handle)?;
+        let distance = hit.time_of_impact;
         let point = ray.point_at(distance);
+        // A ray that starts inside a collider hits no surface (a compound
+        // shape, a tilemap with slopes, would give its part's normal)
+        let normal = if distance > 0.0 {
+            (hit.normal.x, hit.normal.y)
+        } else {
+            (0.0, 0.0)
+        };
         Some(RayHit {
             entity_id: Uuid::from_u128(collider.user_data),
             point: (point.x, point.y),
             distance,
+            normal,
         })
     }
 
@@ -1224,13 +1424,12 @@ impl PhysicsEngine {
                 .get(info.body)
                 .is_some_and(|body| body.is_enabled())
         };
-        let colliders = self
-            .bodies
-            .values()
-            .filter(enabled)
-            .flat_map(BodyInfo::colliders)
-            .filter_map(|handle| self.world.colliders.get(handle));
-        for collider in colliders {
+        let colliders = self.bodies.values().filter(enabled).flat_map(|info| {
+            info.colliders()
+                .filter_map(|handle| self.world.colliders.get(handle))
+                .map(move |collider| (info, collider))
+        });
+        for (info, collider) in colliders {
             let center = collider.translation();
             let rotation = collider.rotation().angle();
             let one_way = collider
@@ -1259,6 +1458,14 @@ impl PhysicsEngine {
                     (extents.x, extents.y),
                     ColliderShape::Rectangle,
                 ));
+            } else if let Some(rounded) = shape.as_round_cuboid() {
+                let extents =
+                    (rounded.inner_shape.half_extents + Vector::splat(rounded.border_radius)) * 2.0;
+                outlines.push(outline(
+                    (center.x, center.y),
+                    (extents.x, extents.y),
+                    ColliderShape::RoundedRectangle,
+                ));
             } else if let Some(voxels) = shape.as_voxels() {
                 // A tilemap: one square per solid tile
                 let size = voxels.voxel_size();
@@ -1270,6 +1477,23 @@ impl PhysicsEngine {
                         center.y + local.x * sin + local.y * cos,
                     );
                     outlines.push(outline(world, (size.x, size.y), ColliderShape::Rectangle));
+                }
+            } else if shape.as_compound().is_some() {
+                // A tilemap with slopes: one outline per tile
+                let (sin, cos) = rotation.sin_cos();
+                let (width, height) = info.tile_size;
+                for &((column, row), kind) in &info.tile_parts {
+                    let local = ((column as f32 + 0.5) * width, (row as f32 + 0.5) * height);
+                    let world = (
+                        center.x + local.0 * cos - local.1 * sin,
+                        center.y + local.0 * sin + local.1 * cos,
+                    );
+                    let shape = if kind.is_slope() {
+                        ColliderShape::Slope(kind)
+                    } else {
+                        ColliderShape::Rectangle
+                    };
+                    outlines.push(outline(world, (width, height), shape));
                 }
             }
         }
@@ -1375,21 +1599,25 @@ fn new_world(gravity: Vector, time_step: f32) -> PhysicsWorld {
 }
 
 /// Collider centered on the body origin. The shape comes from the
-/// `collider_shape` attribute ("circle" or "rectangle", default rectangle);
-/// circles fit inside the body size. Entities with no known size get a
-/// small ball so they still collide.
+/// `collider_shape` attribute ("circle", "rounded" or "rectangle", default
+/// rectangle): circles fit inside the body size, rounded rectangles fill it
+/// with corners rounded by [`ROUNDED_CORNER_FRACTION`] of its shorter side.
+/// Entities with no known size get a small ball so they still collide.
 fn collider_builder(entity: &Entity, size: Option<(f32, f32)>) -> ColliderBuilder {
     let Some((width, height)) = size.filter(|(w, h)| *w > 0.0 && *h > 0.0) else {
         return ColliderBuilder::ball(0.5);
     };
-    let wants_circle = matches!(
-        entity.attribute("collider_shape").map(|a| &a.value),
-        Some(AttributeValue::String(shape)) if shape.eq_ignore_ascii_case("circle")
-    );
-    if wants_circle {
-        ColliderBuilder::ball(width.min(height) / 2.0)
-    } else {
-        ColliderBuilder::cuboid(width / 2.0, height / 2.0)
+    let shape = match entity.attribute("collider_shape").map(|a| &a.value) {
+        Some(AttributeValue::String(shape)) => shape.to_ascii_lowercase(),
+        _ => String::new(),
+    };
+    match shape.as_str() {
+        "circle" => ColliderBuilder::ball(width.min(height) / 2.0),
+        "rounded" => {
+            let radius = width.min(height) * ROUNDED_CORNER_FRACTION;
+            ColliderBuilder::round_cuboid(width / 2.0 - radius, height / 2.0 - radius, radius)
+        }
+        _ => ColliderBuilder::cuboid(width / 2.0, height / 2.0),
     }
 }
 
