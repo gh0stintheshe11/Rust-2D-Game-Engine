@@ -24,7 +24,10 @@ mod transition;
 pub use animation::{DEFAULT_ANIMATION_FPS, advance_animations, parse_frames};
 pub use camera::{Camera, CameraFollow, CameraRig, MAX_CAMERA_SHAKES};
 pub use fonts::GameFonts;
-pub use hud::{HudButton, HudCircle, HudImage, HudItem, HudLine, HudRect, paint_hud};
+pub use hud::{
+    HudButton, HudCircle, HudImage, HudItem, HudLine, HudRect, HudTextField, TEXT_FIELD_PADDING,
+    paint_hud,
+};
 pub use particles::{
     EMITTER_MARKER_SIZE, MAX_BURST, MAX_PARTICLES, PARTICLE_TEXTURE_ID, ParticleBurst,
     ParticleSettings, ParticleSystem, is_particle_emitter,

@@ -139,6 +139,14 @@ versions may contain breaking changes).
   `Tilemap::paint_terrain`, `fill_rect_terrain` and `flood_fill_terrain`,
   with `Terrain`, `TerrainTile` and `TileNeighbors`. Scene files keep a
   tilemap's terrains.
+- Text fields: `text_field(id, x, y, width, height, {text = name})` draws a
+  box the player types into, returning its text, whether Enter (or gamepad
+  A) submitted it, and whether it has the focus. It joins the buttons'
+  focus (a click, Tab and the arrows up and down; Esc or a click beside it
+  leaves it), takes pasted text and an input method's (Chinese, Japanese),
+  and keeps the keyboard from the game's key checks and actions while it
+  has it. `InputHandler::text_edits` and `withhold_keyboard` are the Rust
+  side.
 - Joints: a body can be held to another, or to a point in the world, by a
   hinge (doors, wheels, pendulums), a slider (lifts), a rope, a spring or a
   weld, with angle or distance limits and motors. Entities get one from

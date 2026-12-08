@@ -1,6 +1,7 @@
 //! Bindings drawing for the current frame: rectangles, lines, circles,
-//! images and buttons, over the game in the camera frame's pixels like
-//! `draw_text`, or (all but buttons) in the world with `world = true`.
+//! images, buttons and text fields, over the game in the camera frame's
+//! pixels like `draw_text`, or (all but buttons and text fields) in the
+//! world with `world = true`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -9,9 +10,11 @@ use egui::{Color32, PointerButton};
 use mlua::{Table, Value};
 
 use super::LuaScripting;
-use crate::input::InputHandler;
+use crate::input::{InputHandler, TextEdit};
 use crate::project::ProjectManager;
-use crate::render::{HudButton, HudCircle, HudImage, HudItem, HudLine, HudRect, parse_color};
+use crate::render::{
+    HudButton, HudCircle, HudImage, HudItem, HudLine, HudRect, HudTextField, parse_color,
+};
 
 /// What a button looks like unless its options say otherwise.
 const BUTTON_TEXT_SIZE: f32 = 22.0;
@@ -29,6 +32,18 @@ const BUTTON_FOCUS: (Color32, f32) = (
     Color32::from_rgba_unmultiplied_const(255, 255, 255, 220),
     3.0,
 );
+
+/// What a text field looks like unless its options say otherwise (its text
+/// and outlines like a button's).
+const FIELD_BACKGROUND: Color32 = Color32::from_rgba_unmultiplied_const(20, 24, 34, 230);
+const FIELD_PLACEHOLDER: Color32 = Color32::from_rgba_unmultiplied_const(255, 255, 255, 110);
+const FIELD_RADIUS: f32 = 6.0;
+
+/// Most characters a text field takes without `max_length`.
+pub const DEFAULT_TEXT_FIELD_LENGTH: usize = 32;
+
+/// Most characters `max_length` lets a text field take.
+pub const MAX_TEXT_FIELD_LENGTH: usize = 1000;
 
 /// Width of an outline given only a color.
 const DEFAULT_OUTLINE_WIDTH: f32 = 2.0;
@@ -464,6 +479,142 @@ impl LuaScripting {
             },
         )?;
         globals.set("button", button)?;
+
+        // text_field(id, x, y, width, height [, options]) -> text, submitted,
+        // focused: a box the player types into. The text is the script's: it
+        // passes it in (`text`) every frame and keeps what comes back. While
+        // the field has the focus (a click, Tab or the arrows up and down,
+        // or `default`), what's typed goes into it, the game doesn't see the
+        // keys, and Enter or gamepad A submit it; Esc or a click beside it
+        // leaves it. Options: text, placeholder, max_length (characters,
+        // default 32), size, color, placeholder_color, background, radius,
+        // outline, outline_width, focus (the focus outline's color), default
+        // (focused when it appears), font.
+        let hud = Rc::clone(&self.hud);
+        let input = Rc::clone(input_handler);
+        let focus = Rc::clone(&self.button_focus);
+        let text_field = self.lua.create_function(
+            move |_,
+                  (id, x, y, width, height, options): (
+                String,
+                f32,
+                f32,
+                f32,
+                f32,
+                Option<Table>,
+            )| {
+                const NAME: &str = "text_field";
+                let (position, size) = area(NAME, x, y, width, height)?;
+                let mut field = HudTextField {
+                    position,
+                    size,
+                    text: String::new(),
+                    placeholder: String::new(),
+                    text_size: BUTTON_TEXT_SIZE,
+                    text_color: BUTTON_TEXT_COLOR,
+                    placeholder_color: FIELD_PLACEHOLDER,
+                    background: FIELD_BACKGROUND,
+                    radius: FIELD_RADIUS,
+                    outline: BUTTON_OUTLINE,
+                    focused: false,
+                    font: None,
+                };
+                let mut max_length = DEFAULT_TEXT_FIELD_LENGTH;
+                let mut outline_width = None;
+                let mut focus_color = BUTTON_FOCUS.0;
+                let mut default = false;
+                read_options(
+                    NAME,
+                    options.as_ref(),
+                    &[
+                        "text",
+                        "placeholder",
+                        "max_length",
+                        "size",
+                        "color",
+                        "placeholder_color",
+                        "background",
+                        "radius",
+                        "outline",
+                        "outline_width",
+                        "focus",
+                        "default",
+                        "font",
+                    ],
+                    |key, value| {
+                        Ok(match key {
+                            "text" => string(&value)?.map(|text| field.text = text).is_some(),
+                            "placeholder" => string(&value)?
+                                .map(|text| field.placeholder = text)
+                                .is_some(),
+                            "max_length" => number(NAME, key, &value, true)?
+                                .map(|length| {
+                                    max_length = (length as usize).clamp(1, MAX_TEXT_FIELD_LENGTH)
+                                })
+                                .is_some(),
+                            "size" => number(NAME, key, &value, true)?
+                                .map(|s| field.text_size = s)
+                                .is_some(),
+                            "color" => color(NAME, &value)?.map(|c| field.text_color = c).is_some(),
+                            "placeholder_color" => color(NAME, &value)?
+                                .map(|c| field.placeholder_color = c)
+                                .is_some(),
+                            "background" => {
+                                color(NAME, &value)?.map(|c| field.background = c).is_some()
+                            }
+                            "radius" => number(NAME, key, &value, false)?
+                                .map(|r| field.radius = r)
+                                .is_some(),
+                            "outline" => {
+                                color(NAME, &value)?.map(|c| field.outline.0 = c).is_some()
+                            }
+                            "outline_width" => number(NAME, key, &value, false)?
+                                .map(|w| outline_width = Some(w))
+                                .is_some(),
+                            "focus" => color(NAME, &value)?.map(|c| focus_color = c).is_some(),
+                            "default" => boolean(&value).map(|d| default = d).is_some(),
+                            _ => string(&value)?
+                                .map(|font| {
+                                    field.font = Some(ProjectManager::resolve_asset_path(&font))
+                                })
+                                .is_some(),
+                        })
+                    },
+                )?;
+                if let Some(width) = outline_width {
+                    field.outline.1 = width;
+                }
+                let (focused, submitted) =
+                    focus.borrow_mut().text_field(&id, position, size, default);
+                if focused {
+                    let mut length = field.text.chars().count();
+                    for edit in input.borrow().text_edits() {
+                        match edit {
+                            TextEdit::Typed(typed) => {
+                                for character in typed.chars() {
+                                    if length >= max_length {
+                                        break;
+                                    }
+                                    field.text.push(character);
+                                    length += 1;
+                                }
+                            }
+                            TextEdit::Erased => {
+                                if field.text.pop().is_some() {
+                                    length -= 1;
+                                }
+                            }
+                        }
+                    }
+                    field.outline = (focus_color, BUTTON_FOCUS.1);
+                }
+                field.focused = focused;
+                let text = field.text.clone();
+                hud.borrow_mut().push(HudItem::TextField(field));
+                Ok((text, submitted, focused))
+            },
+        )?;
+        globals.set("text_field", text_field)?;
 
         Ok(())
     }

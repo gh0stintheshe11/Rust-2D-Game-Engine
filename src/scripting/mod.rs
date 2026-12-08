@@ -530,6 +530,13 @@ impl LuaScripting {
     /// Move the keyboard and gamepad focus among the buttons scripts drew
     /// last frame, for this frame's input (see `button`). Called every
     /// frame before scripts run.
+    /// Whether a text field (`text_field`) has the keyboard this frame,
+    /// once [`update_button_focus`](Self::update_button_focus) has moved
+    /// the focus: the game mustn't see the keys.
+    pub fn text_field_has_keyboard(&self) -> bool {
+        self.button_focus.borrow().typing()
+    }
+
     pub fn update_button_focus(&self, input_handler: &InputHandler) {
         self.button_focus.borrow_mut().begin_frame(input_handler);
     }

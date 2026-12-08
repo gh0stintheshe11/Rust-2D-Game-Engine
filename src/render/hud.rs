@@ -17,6 +17,7 @@ pub enum HudItem {
     Circle(HudCircle),
     Image(HudImage),
     Button(HudButton),
+    TextField(HudTextField),
 }
 
 /// A filled rectangle, optionally rounded and outlined.
@@ -82,6 +83,35 @@ pub struct HudButton {
     /// Outline color and width (0 for none).
     pub outline: (egui::Color32, f32),
     /// A font file of the game for the label; the default font when `None`.
+    pub font: Option<PathBuf>,
+}
+
+/// Room between a text field's edge and its text, in camera frame pixels.
+pub const TEXT_FIELD_PADDING: f32 = 8.0;
+
+/// A text field scripts draw (`text_field`): its box, its text or, while
+/// that's empty, its placeholder, and with the focus a caret after the
+/// text. Text wider than the box shows its end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HudTextField {
+    /// Top-left corner.
+    pub position: (f32, f32),
+    pub size: (f32, f32),
+    pub text: String,
+    /// Shown while the text is empty, in `placeholder_color`
+    pub placeholder: String,
+    /// Font height of the text.
+    pub text_size: f32,
+    pub text_color: egui::Color32,
+    pub placeholder_color: egui::Color32,
+    pub background: egui::Color32,
+    pub radius: f32,
+    /// Outline color and width (0 for none).
+    pub outline: (egui::Color32, f32),
+    /// It has the keyboard: a caret shows after the text, and the
+    /// system's input method (for Chinese, Japanese, ...) is on
+    pub focused: bool,
+    /// A font file of the game for the text; the default font when `None`.
     pub font: Option<PathBuf>,
 }
 
@@ -177,6 +207,76 @@ pub fn paint_hud(
                         egui::FontId::new(size, family),
                         button.text_color,
                     );
+                }
+            }
+            HudItem::TextField(field) => {
+                let area = rect(field.position, field.size);
+                painter.rect(
+                    area,
+                    field.radius * scale,
+                    field.background,
+                    egui::Stroke::new(field.outline.1 * scale, field.outline.0),
+                    egui::StrokeKind::Inside,
+                );
+                let size = field.text_size * scale;
+                if size < 1.0 {
+                    continue;
+                }
+                let family = field
+                    .font
+                    .as_deref()
+                    .map_or(egui::FontFamily::Proportional, &mut font);
+                let font = egui::FontId::new(size, family);
+                let inside = area.shrink2(egui::vec2(TEXT_FIELD_PADDING * scale, 0.0));
+                let (shown, color) = if field.text.is_empty() {
+                    (&field.placeholder, field.placeholder_color)
+                } else {
+                    (&field.text, field.text_color)
+                };
+                let galley = painter.layout_no_wrap(shown.clone(), font.clone(), color);
+                // The text's end (where the caret is) stays in view
+                let width = if field.text.is_empty() {
+                    0.0
+                } else {
+                    galley.size().x
+                };
+                let left = if field.focused && width > inside.width() {
+                    inside.right() - width
+                } else {
+                    inside.left()
+                };
+                let top = area.center().y - galley.size().y / 2.0;
+                painter
+                    .with_clip_rect(inside.intersect(painter.clip_rect()))
+                    .galley(egui::pos2(left, top), galley, color);
+                if field.focused {
+                    let caret = left + width + scale;
+                    let half = size * 0.6;
+                    painter.line_segment(
+                        [
+                            egui::pos2(caret, area.center().y - half),
+                            egui::pos2(caret, area.center().y + half),
+                        ],
+                        egui::Stroke::new(2.0 * scale, field.text_color),
+                    );
+                    // The system's input method writes here
+                    let cursor = egui::Rect::from_min_size(
+                        egui::pos2(caret, area.center().y - half),
+                        egui::vec2(1.0, 2.0 * half),
+                    );
+                    let layer = painter.layer_id();
+                    let to_global = painter
+                        .ctx()
+                        .layer_transform_to_global(layer)
+                        .unwrap_or_default();
+                    painter.ctx().output_mut(|output| {
+                        output.ime = Some(egui::output::IMEOutput {
+                            purpose: egui::IMEPurpose::Normal,
+                            rect: to_global * area,
+                            cursor_rect: to_global * cursor,
+                            should_interrupt_composition: false,
+                        });
+                    });
                 }
             }
         }

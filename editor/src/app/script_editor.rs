@@ -540,6 +540,11 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
                 "size, color (label), background, hover, pressed, radius, outline, outline_width, focus, default (focused first), focusable, id, font",
             ),
             (
+                "text_field",
+                "name, submitted = text_field(\"name\", 440, 300, 400, 50, {text = name, placeholder = \"Your name\"})",
+                "A box the player types into (click, Tab or default focuses it); keep the text it returns and pass it back next frame; submitted on Enter / gamepad A",
+            ),
+            (
                 "draw_rect",
                 "draw_rect(10, 10, 200, 24, {color = \"#00000080\", radius = 6})",
                 "A rectangle this frame: panels, health bars; options color, radius, outline, outline_width, world",

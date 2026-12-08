@@ -235,6 +235,12 @@ units:
 - `HudButton`: a rectangle with a label centered in it, colored for the
   button's state by the script binding that made it, its label in a font
   file or the default font.
+- `HudTextField`: a box with its text (or, while empty, its placeholder)
+  `TEXT_FIELD_PADDING` from the left edge, vertically centered, cut at its
+  edges; with the focus, a caret after the text, the text's end kept in view
+  when it's wider than the box, and the window's input method turned on
+  with the caret's place (`PlatformOutput::ime`), so Chinese or Japanese can
+  be typed.
 
 `paint_hud(painter, items, origin, scale, image, font)` paints them, given
 the screen position of the camera frame's top-left corner and the screen

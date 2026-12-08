@@ -1,12 +1,14 @@
-//! Keyboard and gamepad focus for the buttons scripts draw with `button`.
+//! Keyboard and gamepad focus for the buttons and text fields scripts draw
+//! with `button` and `text_field`.
 //!
-//! Buttons are immediate mode: a frame's input can't wait for the frame's
-//! buttons to be drawn. So the focus moves among the buttons drawn in the
-//! previous frame, before scripts run, and the buttons drawn this frame ask
-//! whether they're focused, and whether Enter or gamepad A pressed them.
+//! They're immediate mode: a frame's input can't wait for the frame's
+//! buttons to be drawn. So the focus moves among the buttons and fields
+//! drawn in the previous frame, before scripts run, and those drawn this
+//! frame ask whether they're focused, and whether Enter or gamepad A
+//! pressed them (a field: submitted it).
 
 use crate::input::{GamepadAxis, GamepadButton, InputHandler};
-use egui::Key;
+use egui::{Key, PointerButton};
 
 /// The left stick moves the focus once it's pushed this far (and again
 /// only after it came back).
@@ -23,6 +25,9 @@ struct Target {
     size: (f32, f32),
     focusable: bool,
     default: bool,
+    /// A text field: focused by a click, not by the mouse passing over it,
+    /// and it takes the keyboard while focused
+    text: bool,
 }
 
 impl Target {
@@ -40,16 +45,19 @@ enum Step {
     Next,
 }
 
-/// Which button has the focus, and the buttons it moves among.
+/// Which button or text field has the focus, and those it moves among.
 #[derive(Debug, Default)]
 pub(crate) struct ButtonFocus {
-    // The buttons drawn so far this frame
+    // The buttons and fields drawn so far this frame
     drawn: Vec<Target>,
     focused: Option<String>,
     // The button Enter or gamepad A pressed this frame
     pressed: Option<String>,
     // Where the left stick pointed last frame: -1 back, 1 forward, 0 neither
     stick: i8,
+    // A text field has the keyboard this frame: it had the focus when the
+    // frame began, or has it now
+    typing: bool,
 }
 
 impl ButtonFocus {
@@ -72,25 +80,43 @@ impl ButtonFocus {
         self.stick = stick;
 
         let targets: Vec<&Target> = previous.iter().filter(|target| target.focusable).collect();
+        let mut index = self
+            .focused
+            .as_ref()
+            .and_then(|key| targets.iter().position(|target| &target.key == key));
+        let was_typing = index.is_some_and(|index| targets[index].text);
+        self.typing = was_typing;
         if targets.is_empty() {
             self.focused = None;
             return;
         }
-        let mut index = self
-            .focused
-            .as_ref()
-            .and_then(|key| targets.iter().position(|target| &target.key == key))
-            .or_else(|| targets.iter().position(|target| target.default));
+        index = index.or_else(|| targets.iter().position(|target| target.default));
+        let pointer = input.get_mouse_screen_pos();
         let moved = input
             .get_mouse_delta()
             .is_some_and(|delta| delta != egui::Vec2::ZERO);
-        if moved {
-            let pointer = input.get_mouse_screen_pos();
-            if let Some(hovered) = targets.iter().position(|target| target.contains(pointer)) {
-                index = Some(hovered);
+        // The mouse passing over a button focuses it; a click focuses a
+        // button or a field, and a click beside them leaves a field
+        if moved
+            && let Some(hovered) = targets
+                .iter()
+                .position(|target| !target.text && target.contains(pointer))
+        {
+            index = Some(hovered);
+        }
+        if input.is_mouse_button_just_pressed(PointerButton::Primary) {
+            match targets.iter().position(|target| target.contains(pointer)) {
+                Some(clicked) => index = Some(clicked),
+                None if was_typing => index = None,
+                None => {}
             }
         }
-        if let Some(step) = keyboard_step(input)
+        let typing_now = index.is_some_and(|index| targets[index].text);
+        // Esc leaves a text field
+        if typing_now && input.is_key_just_pressed(Key::Escape) {
+            index = None;
+        }
+        if let Some(step) = keyboard_step(input, typing_now)
             .or_else(|| gamepad_step(input))
             .or(stick_step)
         {
@@ -103,11 +129,18 @@ impl ButtonFocus {
             });
         }
         self.focused = index.map(|index| targets[index].key.clone());
+        self.typing |= index.is_some_and(|index| targets[index].text);
         let press = input.is_key_just_pressed(Key::Enter)
             || input.is_gamepad_just_pressed(GamepadButton::South, None);
         if press {
             self.pressed = self.focused.clone();
         }
+    }
+
+    /// Whether a text field has the keyboard this frame (had the focus
+    /// when the frame began, or has it now): the game doesn't see the keys.
+    pub(crate) fn typing(&self) -> bool {
+        self.typing
     }
 
     /// A button drawn this frame: whether it has the focus, and whether
@@ -119,6 +152,30 @@ impl ButtonFocus {
         size: (f32, f32),
         focusable: bool,
         default: bool,
+    ) -> (bool, bool) {
+        self.target(name, position, size, focusable, default, false)
+    }
+
+    /// A text field drawn this frame: whether it has the focus, and whether
+    /// Enter or gamepad A submitted it. `name` is its id.
+    pub(crate) fn text_field(
+        &mut self,
+        name: &str,
+        position: (f32, f32),
+        size: (f32, f32),
+        default: bool,
+    ) -> (bool, bool) {
+        self.target(name, position, size, true, default, true)
+    }
+
+    fn target(
+        &mut self,
+        name: &str,
+        position: (f32, f32),
+        size: (f32, f32),
+        focusable: bool,
+        default: bool,
+        text: bool,
     ) -> (bool, bool) {
         let same_name = self
             .drawn
@@ -138,18 +195,22 @@ impl ButtonFocus {
             size,
             focusable,
             default,
+            text,
         });
         (focused, pressed)
     }
 }
 
-fn keyboard_step(input: &InputHandler) -> Option<Step> {
+/// Where the keys move the focus: in a text field (`typing`), the left and
+/// right arrows don't.
+fn keyboard_step(input: &InputHandler, typing: bool) -> Option<Step> {
     let pressed = |key| input.is_key_just_pressed(key);
+    let sideways = |key| !typing && pressed(key);
     let tab = pressed(Key::Tab);
     let shift = input.modifiers().shift;
-    if pressed(Key::ArrowUp) || pressed(Key::ArrowLeft) || (tab && shift) {
+    if pressed(Key::ArrowUp) || sideways(Key::ArrowLeft) || (tab && shift) {
         Some(Step::Previous)
-    } else if pressed(Key::ArrowDown) || pressed(Key::ArrowRight) || tab {
+    } else if pressed(Key::ArrowDown) || sideways(Key::ArrowRight) || tab {
         Some(Step::Next)
     } else {
         None

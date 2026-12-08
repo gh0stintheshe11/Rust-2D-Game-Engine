@@ -2,7 +2,7 @@
 //! input withheld from the game.
 
 use egui::{Event, Key, Modifiers, PointerButton, RawInput, pos2, vec2};
-use rust_2d_game_engine::input::{InputAccess, InputHandler};
+use rust_2d_game_engine::input::{InputAccess, InputHandler, TextEdit};
 
 /// Run one egui frame with `events` and hand its input to `handler`.
 fn frame(ctx: &egui::Context, handler: &mut InputHandler, events: Vec<Event>, access: InputAccess) {
@@ -295,4 +295,67 @@ mod gamepads {
         assert_eq!(parse_gamepad_axis("rt"), Some(GamepadAxis::RightTrigger));
         assert_eq!(parse_gamepad_axis("left"), None);
     }
+}
+
+#[test]
+fn test_typing_is_kept_for_text_fields() {
+    let ctx = egui::Context::default();
+    let mut handler = InputHandler::new();
+    let backspace = |repeat| Event::Key {
+        key: Key::Backspace,
+        physical_key: None,
+        pressed: true,
+        repeat,
+        modifiers: Modifiers::NONE,
+    };
+    // In order: text, line breaks and tabs left out, Backspace repeating
+    frame(
+        &ctx,
+        &mut handler,
+        vec![
+            Event::Text("ab".into()),
+            backspace(false),
+            backspace(true),
+            Event::Paste("c\nd\t".into()),
+            Event::Text("\r".into()),
+            Event::Ime(egui::ImeEvent::Commit("字".into())),
+            Event::Ime(egui::ImeEvent::Preedit {
+                text: "zi".into(),
+                active_range_chars: None,
+            }),
+        ],
+        ALL,
+    );
+    assert_eq!(
+        handler.text_edits(),
+        &[
+            TextEdit::Typed("ab".into()),
+            TextEdit::Erased,
+            TextEdit::Erased,
+            TextEdit::Typed("cd".into()),
+            TextEdit::Typed("字".into()),
+        ]
+    );
+    // Withheld from the game, the keys read as released; the text stays
+    frame(
+        &ctx,
+        &mut handler,
+        vec![key(Key::A, true), Event::Text("a".into())],
+        ALL,
+    );
+    handler.withhold_keyboard();
+    assert_eq!(key_state(&handler, Key::A), (false, false, false));
+    assert_eq!(handler.text_edits(), &[TextEdit::Typed("a".into())]);
+    // The next frame starts over; the editor's withheld keyboard types
+    // nothing
+    frame(
+        &ctx,
+        &mut handler,
+        vec![Event::Text("b".into())],
+        InputAccess {
+            keyboard: false,
+            pointer: true,
+        },
+    );
+    assert!(handler.text_edits().is_empty());
 }

@@ -338,6 +338,17 @@ fn lua_exec(runtime: &GameRuntime, code: &str) {
     runtime.scripting().lua().load(code).exec().unwrap();
 }
 
+/// The error running `code` raises.
+fn lua_error(runtime: &GameRuntime, code: &str) -> String {
+    runtime
+        .scripting()
+        .lua()
+        .load(code)
+        .exec()
+        .unwrap_err()
+        .to_string()
+}
+
 #[test]
 fn test_scripts_switch_scenes() {
     // "main" has a falling box whose script changes scenes on request;
@@ -466,7 +477,7 @@ impl Window {
         runtime: &mut GameRuntime,
         events: Vec<egui::Event>,
         mut after: impl FnMut(&mut egui::Ui, &mut String),
-    ) {
+    ) -> egui::FullOutput {
         let input = egui::RawInput {
             events,
             screen_rect: Some(egui::Rect::from_min_size(
@@ -482,6 +493,7 @@ impl Window {
             after(ui, text);
         });
         output.textures_delta.clear();
+        output
     }
 }
 
@@ -705,6 +717,165 @@ fn ui_scene(script: &str) -> (GameRuntime, TempPath) {
     let mut runtime = runtime(manager);
     runtime.run().unwrap();
     (runtime, script)
+}
+
+#[test]
+fn test_text_fields_take_what_is_typed() {
+    use rust_2d_game_engine::render::HudItem;
+
+    // A name field at frame pixels (100, 100) to (300, 140): window points
+    // (200, 200) to (600, 280); a button under it
+    let (mut runtime, _script) = ui_scene(
+        r##"
+        function update(scene_id, entity_id)
+            local state = script_state.state
+            local name, submitted, focused = text_field("name", 100, 100, 200, 40,
+                {text = state.name or "", placeholder = "Your name", max_length = 8})
+            state.name = name
+            state.focused = focused
+            if submitted then state.submitted = name end
+            if is_key_just_pressed("W") then state.jumps = (state.jumps or 0) + 1 end
+            button("OK", 100, 160, 100, 40)
+        end
+        "##,
+    );
+    let mut window = Window::new();
+    let text = |runtime: &GameRuntime, expression: &str| -> String {
+        runtime
+            .scripting()
+            .lua()
+            .load(format!("return tostring({})", expression))
+            .eval()
+            .unwrap()
+    };
+    let name = |runtime: &GameRuntime| text(runtime, "script_state.state.name");
+    let focused = |runtime: &GameRuntime| text(runtime, "script_state.state.focused") == "true";
+    let jumps = |runtime: &GameRuntime| lua_number(runtime, "script_state.state.jumps or 0");
+    let typed = |text: &str| egui::Event::Text(text.to_string());
+    let click = |window: &mut Window, runtime: &mut GameRuntime, x: f32, y: f32| {
+        window.frame(runtime, vec![pointer_at(x, y)], no_widgets);
+        window.frame(runtime, vec![left_button(x, y, true)], no_widgets);
+        window.frame(runtime, vec![left_button(x, y, false)], no_widgets);
+    };
+
+    // Not focused, it takes nothing: the game has the keys
+    window.frame(
+        &mut runtime,
+        vec![key(egui::Key::W, true), typed("w")],
+        no_widgets,
+    );
+    window.frame(&mut runtime, vec![key(egui::Key::W, false)], no_widgets);
+    assert_eq!((name(&runtime), jumps(&runtime)), (String::new(), 1.0));
+    assert!(!focused(&runtime));
+
+    // A click focuses it: what's typed goes in, and the game doesn't see it
+    click(&mut window, &mut runtime, 400.0, 240.0);
+    assert!(focused(&runtime));
+    window.frame(
+        &mut runtime,
+        vec![key(egui::Key::W, true), typed("w"), typed("ö中")],
+        no_widgets,
+    );
+    window.frame(&mut runtime, vec![key(egui::Key::W, false)], no_widgets);
+    assert_eq!((name(&runtime), jumps(&runtime)), ("wö中".to_string(), 1.0));
+    // Backspace takes the last character away, again while held
+    let backspace = |repeat| egui::Event::Key {
+        key: egui::Key::Backspace,
+        physical_key: None,
+        pressed: true,
+        repeat,
+        modifiers: egui::Modifiers::NONE,
+    };
+    window.frame(
+        &mut runtime,
+        vec![backspace(false), backspace(true)],
+        no_widgets,
+    );
+    assert_eq!(name(&runtime), "w");
+    // Pasted text without its line breaks, up to max_length characters
+    window.frame(
+        &mut runtime,
+        vec![egui::Event::Paste("abc\ndefghij".to_string())],
+        no_widgets,
+    );
+    assert_eq!(name(&runtime), "wabcdefg");
+    // What an input method composes (Chinese, say)
+    lua_exec(&runtime, "script_state.state.name = ''");
+    let output = window.frame(
+        &mut runtime,
+        vec![egui::Event::Ime(egui::ImeEvent::Commit("你好".to_string()))],
+        no_widgets,
+    );
+    assert_eq!(name(&runtime), "你好");
+    // ...which is on for it: the system knows where its caret is
+    let ime = output.platform_output.ime.expect("the input method is on");
+    assert!(
+        egui::Rect::from_min_max(egui::pos2(200.0, 200.0), egui::pos2(600.0, 280.0))
+            .contains(ime.cursor_rect.center())
+    );
+    match &runtime.scripting().hud()[0] {
+        HudItem::TextField(field) => {
+            assert!(field.focused && field.text == "你好" && field.placeholder == "Your name");
+        }
+        other => panic!("the field: {:?}", other),
+    }
+
+    // Enter submits it
+    window.frame(&mut runtime, vec![key(egui::Key::Enter, true)], no_widgets);
+    window.frame(&mut runtime, vec![key(egui::Key::Enter, false)], no_widgets);
+    assert_eq!(text(&runtime, "script_state.state.submitted"), "你好");
+    // The arrows left and right stay in it; down goes on to the button
+    window.frame(
+        &mut runtime,
+        vec![key(egui::Key::ArrowRight, true)],
+        no_widgets,
+    );
+    window.frame(
+        &mut runtime,
+        vec![key(egui::Key::ArrowRight, false)],
+        no_widgets,
+    );
+    assert!(focused(&runtime));
+    window.frame(
+        &mut runtime,
+        vec![key(egui::Key::ArrowDown, true)],
+        no_widgets,
+    );
+    window.frame(
+        &mut runtime,
+        vec![key(egui::Key::ArrowDown, false)],
+        no_widgets,
+    );
+    assert!(!focused(&runtime));
+    let output = window.frame(&mut runtime, vec![], no_widgets);
+    assert!(
+        output.platform_output.ime.is_none(),
+        "off without the focus"
+    );
+
+    // Esc leaves it, and so does a click beside it
+    click(&mut window, &mut runtime, 400.0, 240.0);
+    assert!(focused(&runtime));
+    window.frame(&mut runtime, vec![key(egui::Key::Escape, true)], no_widgets);
+    window.frame(
+        &mut runtime,
+        vec![key(egui::Key::Escape, false)],
+        no_widgets,
+    );
+    assert!(!focused(&runtime));
+    click(&mut window, &mut runtime, 400.0, 240.0);
+    click(&mut window, &mut runtime, 100.0, 500.0);
+    assert!(!focused(&runtime));
+    window.frame(&mut runtime, vec![typed("x")], no_widgets);
+    assert_eq!(name(&runtime), "你好");
+
+    // Wrong options are errors
+    let message = lua_error(&runtime, "text_field('a', 0, 0, 10, 10, {max_lenght = 3})");
+    assert!(
+        message.contains("unknown option 'max_lenght'"),
+        "{}",
+        message
+    );
 }
 
 #[test]

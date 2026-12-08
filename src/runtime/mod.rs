@@ -317,6 +317,13 @@ impl GameRuntime {
         if let Err(e) = self.lua_scripting.update_time(frame_dt, real_dt) {
             LOGGER.error(format!("Failed to update Lua time: {}", e));
         }
+        // The focus moves first: a text field that has it keeps the keys
+        // from the game's key checks and actions
+        self.lua_scripting
+            .update_button_focus(&self.input_handler.borrow());
+        if self.lua_scripting.text_field_has_keyboard() {
+            self.input_handler.borrow_mut().withhold_keyboard();
+        }
         self.input_handler.borrow_mut().update_actions();
         if let Err(e) = self
             .lua_scripting
@@ -324,8 +331,6 @@ impl GameRuntime {
         {
             LOGGER.error(format!("Failed to update Lua keys_pressed: {}", e));
         }
-        self.lua_scripting
-            .update_button_focus(&self.input_handler.borrow());
         if let Err(e) = self.lua_scripting.run_scripts_for_scene(scene_id) {
             LOGGER.error(format!(
                 "Error running scripts for scene {}: {}",

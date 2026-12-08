@@ -275,16 +275,19 @@ true` to draw in the world instead, in world units:
 | `draw_circle(x, y, radius [, options])` | A filled circle centered on (x, y): ranges, targets (a transparent `color` leaves its outline). Options: `color` (default white), `outline`, `outline_width` (default 2 with an outline), `world` |
 | `draw_image(path, x, y [, options])` | An image file (project-relative path): icons, lives. Without `width` and `height` it has its own size; with one of them, its proportions. Options: `width`, `height`, `color` (tint), `opacity` (0 to 1), `world` |
 | `button(label, x, y, width, height [, options])` | Draws a button and returns whether it was clicked this frame (pressed and released with the left mouse button on it, or pressed with Enter or gamepad A while it has the focus) and whether it has the keyboard and gamepad focus. It's lighter while hovered or focused, darker while pressed, and outlined while focused. Options: `size` (label height, default 22), `color` (label), `background`, `hover`, `pressed`, `radius` (default 8), `outline`, `outline_width`, `focus` (the focus outline's color), `default` (true: it takes the focus when the buttons appear, so Enter or A press it right away), `focusable` (false: keyboard and gamepad never focus it, e.g. a button over the game while playing), `id` (who the button is for the focus, when its label changes), `font` (the label's font file) |
+| `text_field(id, x, y, width, height [, options])` | A box the player types into; returns its `text`, whether it was submitted this frame (Enter or gamepad A while it has the focus) and whether it has the focus. The text is the script's: pass it in with the `text` option every frame and keep what comes back (`name = text_field("name", 440, 300, 400, 50, {text = name})`). With the focus, typing (and pasting, and an input method's Chinese or Japanese) adds at the end, Backspace erases, and the game's key checks and actions don't see the keyboard. Options: `text`, `placeholder` (shown dimmed while it's empty), `max_length` (characters, default 32, at most 1000), `size` (text height, default 22), `color`, `placeholder_color`, `background`, `radius` (default 6), `outline`, `outline_width`, `focus` (the focus outline's color), `default` (true: focused when it appears), `font` (a font file: one with Chinese characters to show them) |
 
 Colors are `"#rrggbb"` or `"#rrggbbaa"`; unknown options, values of the
 wrong type and negative sizes raise an error.
 
-**Focus.** One button at a time has the keyboard and gamepad focus. The up
-and left arrows, Shift+Tab, the d-pad's up and left and the left stick
-pushed up or left move it to the previous button, in the order the buttons
-are drawn; the down and right arrows, Tab and the other directions to the
-next one, wrapping around at the ends. The stick moves it once per push.
-The mouse moving over a button focuses it. Without a `default` button, no
+**Focus.** One button or text field at a time has the keyboard and
+gamepad focus. The up and left arrows, Shift+Tab, the d-pad's up and left
+and the left stick pushed up or left move it to the previous one, in the
+order they're drawn; the down and right arrows, Tab and the other
+directions to the next one, wrapping around at the ends (in a text field,
+the left and right arrows don't move it). The stick moves it once per push.
+The mouse moving over a button focuses it; a text field takes it when
+clicked, and leaves it with Esc or a click beside it. Without a `default` button, no
 button has the focus until one of those moves it. Buttons are known by their
 label (or `id`), so the focus stays on a button that moves.
 
@@ -604,10 +607,14 @@ for live error reporting.
 
 ## Known limitations
 
-- The focus moves among buttons in drawing order, not by direction on
-  screen, and the keys and gamepad buttons that move and press it are also
-  seen by the game's scripts (`is_key_just_pressed` and friends), like a
-  click on a button.
+- The focus moves among buttons and text fields in drawing order, not by
+  direction on screen, and the keys and gamepad buttons that move and press
+  it are also seen by the game's scripts (`is_key_just_pressed` and
+  friends), like a click on a button, except the keys while a text field has
+  the focus (and the frame it leaves it). Gamepad buttons stay the game's.
+- Text fields edit at the end only (no caret to move, no selection), show
+  an input method's text once it's committed, and draw what the default
+  font has: Chinese characters need a `font` with them.
 - Tweening `x` or `y` of a physics body moves it to each new place (like
   `set_attribute`), without a velocity: bodies resting on a tweened platform
   aren't carried along. Two tweens of one attribute both write it, and the

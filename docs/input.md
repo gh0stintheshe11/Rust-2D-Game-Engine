@@ -28,6 +28,16 @@ left button has just gone down, that screen position is also kept as where
 it was pressed (`get_mouse_press_screen_pos`): scripts' buttons are clicked
 when the press and the release are both on them.
 
+**Typing** for scripts' text fields: `text_edits()` lists, in order, what
+the frame's events typed, a `TextEdit::Typed` for text typed (`Event::Text`
+without line breaks), pasted (`Event::Paste`) or composed with the system's
+input method (`ImeEvent::Commit`: Chinese, Japanese, Korean), control
+characters left out, and a `TextEdit::Erased` per Backspace press, held
+ones repeating. A withheld keyboard types nothing. While a text field has
+the keyboard, the runtime calls `withhold_keyboard()` before the frame's
+actions are updated: keys and modifiers read as released for the game,
+and what was typed stays for the field.
+
 ## Gamepads
 
 Gamepads come in as `GamepadEvent`s (connected, disconnected, button
@@ -123,6 +133,7 @@ spaces around them.
 
 - **Lifecycle**: `new`, `handle_input(&egui::InputState)`, `handle_input_with(&egui::InputState, InputAccess)`
 - **Keyboard**: `is_key_pressed`, `is_key_just_pressed`, `is_key_just_released`
+- **Typing**: `text_edits` (`TextEdit`), `withhold_keyboard`
 - **Mouse**: `is_mouse_button_pressed`, `is_mouse_button_just_pressed`, `is_mouse_button_just_released`, `get_mouse_pos` (window coordinates), `get_mouse_delta`, `get_scroll_delta`
 - **Game pointer**: `set_game_pointer(world, screen)`, `get_mouse_world_pos`, `get_mouse_screen_pos`, `get_mouse_press_screen_pos`
 - **Gamepads**: `handle_gamepad_events`, `gamepad_count`, `is_gamepad_pressed`, `is_gamepad_just_pressed`, `is_gamepad_just_released`, `gamepad_axis`; `GamepadBackend::open`, `poll`
@@ -134,6 +145,9 @@ spaces around them.
 
 - **`get_mouse_delta` always returns `Some`** — the `Option` is meaningless (unlike `get_scroll_delta`, which returns `None` when zero).
 - A key pressed and released several times within one frame counts once.
-- No text input; keyboard and mouse are entirely tied to egui's `InputState`.
+- Keyboard and mouse are entirely tied to egui's `InputState`. Typing only
+  adds at the end and erases from it (no caret moving, selecting, or
+  Delete), and an input method's text shows once it's committed, not while
+  it's composed.
 - Input actions: a binding is one key or button, without modifiers (no `Ctrl+S`), and an action's strength is its strongest binding's, not a sum. Button focus in the game UI (arrow keys, Tab, Enter, the d-pad, A) uses fixed keys and buttons rather than actions. `just_pressed_binding` reports gamepad bindings for any gamepad.
 - Gamepads: no rumble, and pads are renumbered when one disconnects (the later ones move up). Analog buttons other than the triggers read as pressed or not, and pads gilrs has no mapping for may report their triggers on axes the engine ignores. Gamepads are read even while the window isn't focused.

@@ -39,6 +39,15 @@ impl InputAccess {
     };
 }
 
+/// A change typed for text fields this frame, in order: text added (typed,
+/// pasted or composed with an input method), or the last character taken
+/// away (Backspace, repeating while it's held).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextEdit {
+    Typed(String),
+    Erased,
+}
+
 const MOUSE_BUTTONS: [PointerButton; 5] = [
     PointerButton::Primary,
     PointerButton::Secondary,
@@ -110,6 +119,8 @@ pub struct InputHandler {
     // The game's actions (see set_actions), and their state this frame
     actions: InputActions,
     action_states: HashMap<String, ActionState>,
+    // What was typed this frame, for text fields
+    text_edits: Vec<TextEdit>,
 }
 
 impl Default for InputHandler {
@@ -137,6 +148,7 @@ impl InputHandler {
             gamepads: Vec::new(),
             actions: InputActions::new(),
             action_states: HashMap::new(),
+            text_edits: Vec::new(),
         }
     }
 
@@ -162,21 +174,37 @@ impl InputHandler {
         let old_keys = std::mem::take(&mut self.keys_pressed);
         self.keys_just_pressed.clear();
         self.keys_just_released.clear();
+        self.text_edits.clear();
         if access.keyboard {
             self.keys_pressed.extend(input.keys_down.iter().copied());
             for event in &input.events {
-                if let egui::Event::Key {
-                    key,
-                    pressed,
-                    repeat,
-                    ..
-                } = event
-                {
-                    if !pressed {
-                        self.keys_just_released.insert(*key);
-                    } else if !repeat {
-                        self.keys_just_pressed.insert(*key);
+                match event {
+                    egui::Event::Key {
+                        key,
+                        pressed,
+                        repeat,
+                        ..
+                    } => {
+                        if !pressed {
+                            self.keys_just_released.insert(*key);
+                        } else if !repeat {
+                            self.keys_just_pressed.insert(*key);
+                        }
+                        if *pressed && *key == Key::Backspace {
+                            self.text_edits.push(TextEdit::Erased);
+                        }
                     }
+                    egui::Event::Text(text)
+                    | egui::Event::Paste(text)
+                    | egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
+                        // One line: line breaks and other control
+                        // characters are left out
+                        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+                        if !text.is_empty() {
+                            self.text_edits.push(TextEdit::Typed(text));
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -225,6 +253,23 @@ impl InputHandler {
         } else {
             egui::Vec2::ZERO
         };
+    }
+
+    /// What was typed this frame for text fields, in order (see
+    /// [`TextEdit`]); it stays when the keyboard is
+    /// [withheld](Self::withhold_keyboard) from the game.
+    pub fn text_edits(&self) -> &[TextEdit] {
+        &self.text_edits
+    }
+
+    /// Take the keyboard away from the game for this frame, while a text
+    /// field has it: keys and modifiers read as released, and the actions
+    /// computed after don't see them. What was typed stays for the field.
+    pub fn withhold_keyboard(&mut self) {
+        self.keys_pressed.clear();
+        self.keys_just_pressed.clear();
+        self.keys_just_released.clear();
+        self.modifiers = egui::Modifiers::NONE;
     }
 
     pub fn is_key_pressed(&self, key: Key) -> bool {
