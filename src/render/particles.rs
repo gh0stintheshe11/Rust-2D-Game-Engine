@@ -339,7 +339,8 @@ impl ParticleSystem {
         }
 
         for (id, entity) in &scene.entities {
-            if !emitting(*id) {
+            // Inactive emitters give off nothing
+            if !emitting(*id) || !scene.is_active(entity) {
                 continue;
             }
             let Some((settings, problems)) = ParticleSettings::of(entity) else {

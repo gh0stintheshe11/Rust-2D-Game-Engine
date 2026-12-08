@@ -23,6 +23,7 @@ use crate::scene::{Scene, SceneManager};
 mod audio_bindings;
 mod button_focus;
 mod camera_bindings;
+mod entity_bindings;
 mod input_bindings;
 mod instances;
 mod physics_bindings;
@@ -81,6 +82,10 @@ impl ScriptedEntities {
         let mut index: HashMap<&Path, usize> = HashMap::new();
         let mut instances = Vec::with_capacity(scene.entities.len());
         for (id, entity) in &scene.entities {
+            // Inactive entities' scripts wait (their init too)
+            if !scene.is_active(entity) {
+                continue;
+            }
             for path in &entity.scripts {
                 let file = *index.entry(path.as_path()).or_insert_with(|| {
                     files.push(path.clone());
@@ -150,6 +155,25 @@ pub struct SceneChange {
     pub scene: Uuid,
     /// How the screen goes from one scene to the other; `None` cuts
     pub transition: Option<Transition>,
+}
+
+/// The playing scene's id, and one of its entities, for the binding
+/// `function`; an error naming it when the entity isn't there.
+pub(crate) fn playing_entity<'a>(
+    manager: &'a mut SceneManager,
+    function: &str,
+    entity_id: &str,
+) -> mlua::Result<(Uuid, &'a mut crate::scene::Entity)> {
+    let entity_uuid = parse_uuid(entity_id, "entity")?;
+    let error = |message: String| mlua::Error::external(format!("{}: {}", function, message));
+    let scene_id = manager
+        .active_scene
+        .ok_or_else(|| error("no scene is playing".to_string()))?;
+    let entity = manager
+        .get_scene_mut(scene_id)
+        .and_then(|scene| scene.get_entity_mut(entity_uuid).ok())
+        .ok_or_else(|| error(format!("entity {} isn't in the playing scene", entity_uuid)))?;
+    Ok((scene_id, entity))
 }
 
 pub(crate) fn parse_uuid(value: &str, what: &str) -> Result<Uuid, mlua::Error> {
@@ -301,6 +325,7 @@ impl LuaScripting {
         self.register_timer_bindings()?;
         self.register_camera_bindings(&scene_manager)?;
         self.register_script_bindings(&scene_manager)?;
+        self.register_entity_bindings(&scene_manager, &physics_engine)?;
 
         LOGGER.info("Lua scripting session started");
         Ok(())
@@ -430,10 +455,16 @@ impl LuaScripting {
             let scene = manager
                 .get_scene(active_scene_id)
                 .ok_or_else(|| "Active scene not found.".to_string())?;
-            // Forget the state of entities that no longer exist
+            // Forget the state of entities that no longer exist, and the
+            // contacts of inactive ones (they have none)
             let exists = |id: &Uuid| scene.entities.contains_key(id);
             self.runner.retain_entities(|id| exists(&id));
-            self.previous_contacts.retain(|id, _| exists(id));
+            self.previous_contacts.retain(|id, _| {
+                scene
+                    .entities
+                    .get(id)
+                    .is_some_and(|entity| scene.is_active(entity))
+            });
             self.id_strings
                 .retain(|id, _| *id == active_scene_id || exists(id));
             ScriptedEntities::of(scene)

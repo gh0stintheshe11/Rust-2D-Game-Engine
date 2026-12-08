@@ -695,6 +695,11 @@ impl GameRuntime {
         self.audio_engine.borrow()
     }
 
+    /// The game's physics world: bodies, contacts, queries.
+    pub fn physics_engine(&self) -> Ref<'_, PhysicsEngine> {
+        self.physics_engine.borrow()
+    }
+
     /// Keep the game's save data (`save_data` / `load_data` in scripts) in
     /// `save_data`, e.g. [`SaveData::for_game`]. A new runtime keeps it in
     /// memory only.

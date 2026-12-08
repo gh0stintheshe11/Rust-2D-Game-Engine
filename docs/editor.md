@@ -16,7 +16,7 @@ tab) or the **script editor** (Editor tab).
 | Exit | `app/exit.rs` | Close interception and the unsaved-changes prompt |
 | Scene hierarchy | `panels/hierarchy/` | Scene/entity tree (an entity's images, sounds and scripts beneath it; a script opens on click), create/rename/delete popups, asset attach/detach (an entity runs each of its scripts, in order) |
 | File browser | `panels/files.rs` | Project tree (rescanned every 2 s, ⟳ to refresh), file selection/deletion |
-| Inspector | `panels/inspector.rs` | Attributes (edit/add/delete), file previews, snippet insertion |
+| Inspector | `panels/inspector.rs` | An entity's Visible and Active switches and tags, attributes (edit/add/delete), file previews, snippet insertion |
 | Input actions | `panels/input_actions.rs` | The project's input actions and their bindings (Project → Input Actions) |
 | Menus | `menu_bar.rs`, `menus/` | File, Edit (undo/redo), View, Import, Project (input actions, build, clear save data) |
 | State | `state.rs` | Shared state: open project, selection, undo history, requests; duplicating and pasting entities |
@@ -58,6 +58,10 @@ console.
   current value. Infinite and NaN numbers are rejected.
 - New attributes need a name made of ASCII letters, digits and underscores
   that doesn't start with a digit, so it can be used from scripts as is.
+- Under an entity's name, **Visible** and **Active** switch whether it's
+  drawn and whether it takes part in the game, and **Tags** lists its tags
+  separated by commas (applied like a field: each trimmed, each once; an
+  invalid one is refused with the reason shown, the field kept to fix).
 - Deleting a scene, entity or file asks for confirmation; deleting a file that
   entities still use lists them.
 - **Entities**: Ctrl+D duplicates the selected entity, Ctrl+C / Ctrl+V copy it
@@ -130,7 +134,9 @@ it plays.
 ## Viewport (Viewer tab)
 
 - **Left-click**: select the topmost entity under the cursor (gold outline);
-  click empty space to deselect.
+  click empty space to deselect. Hidden and inactive entities show faded
+  (`RenderEngine::set_show_hidden`), and can be picked; their names are
+  faded in the hierarchy too.
 - **Left-drag**: move the entity under the press point; one undo step. Its
   position snaps to the grid (View → Grid → Snap to Grid); holding Shift
   inverts snapping.

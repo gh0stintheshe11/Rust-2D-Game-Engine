@@ -42,8 +42,8 @@ handler, e.g. for tests.
 The scene manager, physics engine, input handler and audio engine are
 `Rc<RefCell<…>>` because Lua bindings hold handles to them (see
 [scripting.md](scripting.md)). The `RenderEngine` is a plain field.
-`get_scene_manager()`, `input()`, `audio()`, `render_engine()` and
-`scripting()` lend them out, e.g. for tests.
+`get_scene_manager()`, `physics_engine()`, `input()`, `audio()`,
+`render_engine()` and `scripting()` lend them out, e.g. for tests.
 
 ```mermaid
 graph TD
@@ -86,8 +86,8 @@ graph TD
    moves as `camera_follow` and `camera_shake` say (to where the entity it
    follows got in the last frame; see
    [render.md](render.md#following-shaking-and-transitions)), and every
-   scripted entity's `update` runs (once per rendered frame), seeing the
-   camera where it will be painted.
+   active entity's scripts' `update` runs (once per rendered frame), seeing
+   the camera where it will be painted.
 4. Physics runs as many fixed steps (`1/target_fps`) as the accumulated time
    allows. After **each step**, `on_collision_end` and `on_collision` fire for
    the contacts that step ended and started, so short contacts aren't missed

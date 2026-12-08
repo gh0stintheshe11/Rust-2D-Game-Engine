@@ -27,6 +27,23 @@ versions may contain breaking changes).
   defines, as that entity's instance, and returns what it returns; nothing
   happens when none defines it. An entity spawned this frame runs its
   `init` first, so `send(spawn(...), "launch", 300)` works.
+- Entities can be hidden or set aside (`Entity::visible`, `Entity::active`,
+  switched in the inspector, or by scripts with `set_visible` and
+  `set_active`). A hidden entity still plays; an inactive one isn't drawn,
+  its physics body is disabled (`PhysicsEngine::set_enabled`), its scripts'
+  hooks and `init` wait, and its animations and emitters stand still, while
+  functions `send` calls on it and its timers still run: pools of bullets,
+  doors, pickups that come back. The editor shows such entities faded in
+  the scene view (`RenderEngine::set_show_hidden`) and the hierarchy.
+- Tags: labels on entities (`Entity::tags`), edited in the inspector or with
+  `add_tag`, `remove_tag`, `has_tag` and `get_tags`, and
+  `find_entities(scene_id, {tag = "enemy", name = ...})` to find an
+  entity group in the scene's order.
+- Area queries: `query_point`, `query_rect` and `query_circle` return the
+  entities whose colliders are there, nearest first, optionally only those
+  with a tag, leaving one out, or counting trigger zones too
+  (`PhysicsEngine::query_point` and friends, with `QueryOptions`).
+- `GameRuntime::physics_engine` lends out the physics world.
 
 ### Changed
 

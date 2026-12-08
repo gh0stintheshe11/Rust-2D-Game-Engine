@@ -99,7 +99,12 @@ impl EditorApp {
             menu_bar: MenuBar::new(),
             gui_state: GuiState::new(),
             seen_project_generation: 0,
-            render_engine: RenderEngine::new(),
+            render_engine: {
+                // Hidden and inactive entities show faded while editing
+                let mut render_engine = RenderEngine::new();
+                render_engine.set_show_hidden(true);
+                render_engine
+            },
             input_handler: InputHandler::new(),
             console_messages: Vec::new(),
             console_revision: None,
@@ -1137,6 +1142,83 @@ mod tests {
         app.gui_state.clear_save_data_requested = true;
         run_frames(&mut app, &ctx, 1280.0, 1);
         assert!(!save.exists());
+    }
+
+    #[test]
+    fn test_entities_are_hidden_set_aside_and_tagged_in_the_inspector() {
+        let (_guard, ctx, mut app, _project) = app_with_project();
+        let left = egui::PointerButton::Primary;
+        let (scene_id, door) = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene_id = manager.active_scene.unwrap();
+            let door = manager
+                .get_scene_mut(scene_id)
+                .unwrap()
+                .create_entity("door")
+                .unwrap();
+            (scene_id, door)
+        };
+        app.gui_state.commit_change();
+        app.gui_state.select_entity(scene_id, door);
+        let entity = |app: &EditorApp| {
+            let manager = app.gui_state.scene_manager.as_ref().unwrap();
+            let scene = manager.get_scene(scene_id).unwrap();
+            scene.get_entity(door).unwrap().clone()
+        };
+
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let output = click_label(&mut app, &ctx, &output, "Visible", left);
+        click_label(&mut app, &ctx, &output, "Active", left);
+        let (visible, active) = (entity(&app).visible, entity(&app).active);
+        assert!(!visible && !active, "both unchecked");
+
+        // Tags, typed separated by commas, each once
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "enemy, flying", left);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Text("door, locked ,, door".to_string())],
+        );
+        frame_with(&mut app, &ctx, vec![]);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key_press(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        assert_eq!(entity(&app).tags, ["door", "locked"]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(
+            label_rect(&output, "door, locked").is_some(),
+            "shown tidied"
+        );
+
+        // Undone in one step each, the field following
+        app.gui_state.undo();
+        app.gui_state.select_entity(scene_id, door);
+        assert!(entity(&app).tags.is_empty());
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(
+            label_rect(&output, "enemy, flying").is_some(),
+            "the hint again"
+        );
+        app.gui_state.undo();
+        app.gui_state.select_entity(scene_id, door);
+        assert!(!entity(&app).visible && entity(&app).active);
+
+        // An invalid tag is refused, saying why
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "enemy, flying", left);
+        frame_with(&mut app, &ctx, vec![egui::Event::Text("x".repeat(70))]);
+        frame_with(&mut app, &ctx, vec![]);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key_press(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(entity(&app).tags.is_empty());
+        assert!(label_rect(&output, "tags are at most 64 characters long").is_some());
     }
 
     #[test]

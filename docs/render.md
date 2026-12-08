@@ -21,6 +21,11 @@ screen space; callers paint them with `paint_sprites`, using GPU textures from
 
 ## Sprites
 
+`render(scene)` leaves out entities the scene doesn't show
+(`Scene::is_visible`: hidden or inactive ones). With `set_show_hidden(true)`,
+as in the editor's scene view, it draws them too, faded to
+`HIDDEN_OPACITY` (35%), so they can be seen and picked.
+
 ```mermaid
 graph TD
     S[Scene entities] -->|"first image, x/y/z, sprite attributes"| R["render()"]
@@ -75,7 +80,7 @@ attributes, so they can be set up in the Inspector or from scripts
 | `animation_time` | Float | 0 | Seconds into the animation; advanced by the runtime, reset to start over |
 
 `advance_animations(scene, dt)`, called by the runtime once per frame,
-advances every entity with a non-empty `animation` and writes its `frame`
+advances every active entity with a non-empty `animation` and writes its `frame`
 (created as an Integer if missing; an existing Float stays a Float). A
 looping animation's time wraps at the end of each cycle. Invalid `animation`
 values are reported once per Play and leave the entity unchanged. The editor
@@ -125,8 +130,8 @@ a missing or invalid one (reported once in the console):
 
 The particles live in the `RenderEngine`, in world space: once given off,
 they don't follow the emitter. `update_particles(scene, dt, emitting,
-bursts)` moves and ages them, lets the emitters for which `emitting` holds
-give off particles at their rate, and adds `bursts` (`ParticleBurst`, e.g.
+bursts)` moves and ages them, lets the active emitters for which `emitting`
+holds give off particles at their rate, and adds `bursts` (`ParticleBurst`, e.g.
 from scripts' `emit_particles`). A burst carries its emitter's settings, so
 it plays out even when the emitter is removed in the same frame (an
 explosion where an enemy was); the particles of an emitter that is gone live

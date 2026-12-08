@@ -52,6 +52,18 @@ pub struct RenderQueueEntry {
     pub quads: Option<Vec<Quad>>,
 }
 
+/// How opaque hidden and inactive entities are drawn while editing (see
+/// [`RenderEngine::set_show_hidden`]).
+pub const HIDDEN_OPACITY: f32 = 0.35;
+
+/// Fade what an entry draws by `factor` (premultiplied colors).
+fn fade(entry: &mut RenderQueueEntry, factor: f32) {
+    entry.tint = entry.tint.gamma_multiply(factor);
+    for quad in entry.quads.iter_mut().flatten() {
+        quad.color = quad.color.gamma_multiply(factor);
+    }
+}
+
 /// A textured rectangle on screen: a tile of a tilemap, or a particle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Quad {
@@ -452,6 +464,8 @@ pub struct RenderEngine {
     texture_ids: HashMap<PathBuf, Uuid>,
     // Cell size of the editor grid, in world units
     grid_size: f32,
+    // Draw hidden and inactive entities, faded (the editor's scene view)
+    show_hidden: bool,
     // Particles alive, by emitter (see `update_particles`)
     particles: ParticleSystem,
     // Seconds into tile animations (see `advance_tile_animations`)
@@ -478,6 +492,7 @@ impl RenderEngine {
             reported_tints: HashSet::new(),
             texture_ids: HashMap::new(),
             grid_size: DEFAULT_GRID_SIZE,
+            show_hidden: false,
             particles: ParticleSystem::default(),
             tile_clock: 0.0,
             camera: Camera::new(),
@@ -486,6 +501,13 @@ impl RenderEngine {
 
     /// Set the cell size of [`get_grid_lines`](Self::get_grid_lines), in
     /// world units; sizes below 1 (or not finite) are ignored.
+    /// Draw hidden and inactive entities too, faded to
+    /// [`HIDDEN_OPACITY`], so they can be seen and picked while editing.
+    /// Off by default: games never show them.
+    pub fn set_show_hidden(&mut self, show: bool) {
+        self.show_hidden = show;
+    }
+
     pub fn set_grid_size(&mut self, size: f32) {
         if size.is_finite() && size >= 1.0 {
             self.grid_size = size;
@@ -562,70 +584,24 @@ impl RenderEngine {
     }
 
     /// Build the z-sorted (ascending) draw queue for the scene's entities
-    /// that have an image and are inside the viewport.
+    /// that have an image and are inside the viewport. Hidden and inactive
+    /// entities are left out, or with [`set_show_hidden`](Self::set_show_hidden)
+    /// drawn faded.
     pub fn render(&mut self, scene: &Scene) -> Vec<RenderQueueEntry> {
         let mut render_queue = Vec::new();
 
         for (entity_id, entity) in &scene.entities {
-            if let Some(tilemap) = &entity.tilemap {
-                if let Some(entry) = self.tilemap_entry(*entity_id, entity, tilemap) {
-                    render_queue.push(entry);
-                }
+            let shown = scene.is_visible(entity);
+            if !shown && !self.show_hidden {
                 continue;
             }
-            // An emitter's image is its particles' texture
-            if is_particle_emitter(entity) {
-                render_queue.push(self.emitter_entry(*entity_id, entity));
-                continue;
-            }
-            let Ok(image_path) = entity.get_image(0) else {
+            let Some(mut entry) = self.entity_entry(*entity_id, entity) else {
                 continue;
             };
-            let Some(texture_id) = self.load_texture(image_path) else {
-                continue;
-            };
-            let Some(texture_info) = self.texture_cache.get(&texture_id) else {
-                continue;
-            };
-
-            let rotation = entity
-                .get_float("rotation")
-                .map_or(0.0, |degrees| degrees.to_radians());
-            let scale = entity.get_vector2("scale").unwrap_or((1.0, 1.0));
-
-            let (mut uv, pixel_size) = sprite_frame(entity, texture_info.dimensions);
-            if entity.get_bool("flip_x") == Some(true) {
-                std::mem::swap(&mut uv.min.x, &mut uv.max.x);
+            if !shown {
+                fade(&mut entry, HIDDEN_OPACITY);
             }
-            if entity.get_bool("flip_y") == Some(true) {
-                std::mem::swap(&mut uv.min.y, &mut uv.max.y);
-            }
-
-            let screen_pos = self
-                .camera
-                .world_to_screen((entity.get_x(), entity.get_y()));
-            let width = pixel_size.0 * self.camera.zoom * scale.0;
-            let height = pixel_size.1 * self.camera.zoom * scale.1;
-
-            // Viewport culling
-            if screen_pos.0 <= self.viewport_size.0
-                && screen_pos.0 + width >= 0.0
-                && screen_pos.1 <= self.viewport_size.1
-                && screen_pos.1 + height >= 0.0
-            {
-                let tint = self.sprite_tint(entity);
-                render_queue.push(RenderQueueEntry {
-                    entity_id: *entity_id,
-                    texture_id,
-                    screen_pos,
-                    screen_size: (width, height),
-                    uv,
-                    tint,
-                    rotation,
-                    z: entity.get_z(),
-                    quads: None,
-                });
-            }
+            render_queue.push(entry);
         }
 
         render_queue.extend(self.orphan_particle_entries(scene));
@@ -634,6 +610,57 @@ impl RenderEngine {
         // (and the sort panic-free) even if a z is NaN
         render_queue.sort_by(|a, b| a.z.total_cmp(&b.z));
         render_queue
+    }
+
+    /// What draws an entity: its sprite, tilemap or particles, if any are
+    /// on screen.
+    fn entity_entry(&mut self, entity_id: Uuid, entity: &Entity) -> Option<RenderQueueEntry> {
+        if let Some(tilemap) = &entity.tilemap {
+            return self.tilemap_entry(entity_id, entity, tilemap);
+        }
+        // An emitter's image is its particles' texture
+        if is_particle_emitter(entity) {
+            return Some(self.emitter_entry(entity_id, entity));
+        }
+        let image_path = entity.get_image(0).ok()?;
+        let texture_id = self.load_texture(image_path)?;
+        let texture_info = self.texture_cache.get(&texture_id)?;
+
+        let rotation = entity
+            .get_float("rotation")
+            .map_or(0.0, |degrees| degrees.to_radians());
+        let scale = entity.get_vector2("scale").unwrap_or((1.0, 1.0));
+
+        let (mut uv, pixel_size) = sprite_frame(entity, texture_info.dimensions);
+        if entity.get_bool("flip_x") == Some(true) {
+            std::mem::swap(&mut uv.min.x, &mut uv.max.x);
+        }
+        if entity.get_bool("flip_y") == Some(true) {
+            std::mem::swap(&mut uv.min.y, &mut uv.max.y);
+        }
+
+        let screen_pos = self
+            .camera
+            .world_to_screen((entity.get_x(), entity.get_y()));
+        let width = pixel_size.0 * self.camera.zoom * scale.0;
+        let height = pixel_size.1 * self.camera.zoom * scale.1;
+
+        // Viewport culling
+        let on_screen = screen_pos.0 <= self.viewport_size.0
+            && screen_pos.0 + width >= 0.0
+            && screen_pos.1 <= self.viewport_size.1
+            && screen_pos.1 + height >= 0.0;
+        on_screen.then(|| RenderQueueEntry {
+            entity_id,
+            texture_id,
+            screen_pos,
+            screen_size: (width, height),
+            uv,
+            tint: self.sprite_tint(entity),
+            rotation,
+            z: entity.get_z(),
+            quads: None,
+        })
     }
 
     /// The render queue entry of a tilemap: its tiles inside the viewport,

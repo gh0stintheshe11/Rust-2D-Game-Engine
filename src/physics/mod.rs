@@ -68,6 +68,15 @@ pub struct ColliderOutline {
     pub one_way: bool,
 }
 
+/// What a query for the entities in a place looks at: colliders, except
+/// trigger zones unless `sensors`, and `exclude`'s (the entity asking,
+/// say).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct QueryOptions {
+    pub sensors: bool,
+    pub exclude: Option<Uuid>,
+}
+
 /// Bookkeeping for one entity mirrored into the physics world.
 struct BodyInfo {
     body: RigidBodyHandle,
@@ -265,10 +274,13 @@ impl PhysicsEngine {
         } else {
             RigidBodyBuilder::fixed()
         };
+        // An inactive entity's body is there, disabled, for when it's
+        // activated (see set_enabled)
         let body = self.world.insert_body(
             builder
                 .translation(origin)
                 .rotation(rotation)
+                .enabled(entity.active)
                 .user_data(entity.id.as_u128())
                 .build(),
         );
@@ -495,6 +507,27 @@ impl PhysicsEngine {
         }
     }
 
+    /// Enable or disable an entity's body, as the entity becomes active or
+    /// inactive: a disabled body neither moves nor collides, as if it were
+    /// gone, and is found by no query. Does nothing without a body.
+    pub fn set_enabled(&mut self, entity_id: Uuid, enabled: bool) {
+        let Some(info) = self.bodies.get(&entity_id) else {
+            return;
+        };
+        if let Some(body) = self.world.bodies.get_mut(info.body) {
+            body.set_enabled(enabled);
+        }
+    }
+
+    /// Whether an entity has a body that's enabled (see
+    /// [`set_enabled`](Self::set_enabled)).
+    pub fn is_enabled(&self, entity_id: Uuid) -> bool {
+        self.bodies
+            .get(&entity_id)
+            .and_then(|info| self.world.bodies.get(info.body))
+            .is_some_and(|body| body.is_enabled())
+    }
+
     /// Where the entity's body is: the middle of its collider (a tilemap's
     /// top-left corner); `None` without a body.
     pub fn body_center(&self, entity_id: Uuid) -> Option<(f32, f32)> {
@@ -533,6 +566,7 @@ impl PhysicsEngine {
         let body = self.world.insert_body(
             RigidBodyBuilder::fixed()
                 .translation(origin)
+                .enabled(entity.active)
                 .user_data(entity.id.as_u128())
                 .build(),
         );
@@ -852,12 +886,105 @@ impl PhysicsEngine {
         })
     }
 
+    /// Entities whose colliders contain a point (see [`QueryOptions`]),
+    /// nearest first.
+    pub fn query_point(&self, point: (f32, f32), options: QueryOptions) -> Vec<Uuid> {
+        let at = Vector::new(point.0, point.1);
+        let hits = self.world.intersect_point(at, self.query_filter(&options));
+        self.nearest_first(hits, at)
+    }
+
+    /// Entities whose colliders overlap a rectangle, given by its top-left
+    /// corner and its size (see [`QueryOptions`]), nearest to its middle
+    /// first. A size that isn't positive finds nothing.
+    pub fn query_rect(
+        &self,
+        min: (f32, f32),
+        size: (f32, f32),
+        options: QueryOptions,
+    ) -> Vec<Uuid> {
+        let valid = |v: f32| v.is_finite() && v > 0.0;
+        if !(valid(size.0) && valid(size.1) && min.0.is_finite() && min.1.is_finite()) {
+            return Vec::new();
+        }
+        let center = Vector::new(min.0 + size.0 / 2.0, min.1 + size.1 / 2.0);
+        let shape = Cuboid::new(Vector::new(size.0 / 2.0, size.1 / 2.0));
+        self.query_shape(center, &shape, options)
+    }
+
+    /// Entities whose colliders overlap a circle (see [`QueryOptions`]),
+    /// nearest to its center first. A radius that isn't positive finds
+    /// nothing.
+    pub fn query_circle(
+        &self,
+        center: (f32, f32),
+        radius: f32,
+        options: QueryOptions,
+    ) -> Vec<Uuid> {
+        let valid =
+            radius.is_finite() && radius > 0.0 && center.0.is_finite() && center.1.is_finite();
+        if !valid {
+            return Vec::new();
+        }
+        let shape = Ball::new(radius);
+        self.query_shape(Vector::new(center.0, center.1), &shape, options)
+    }
+
+    fn query_shape(&self, center: Vector, shape: &dyn Shape, options: QueryOptions) -> Vec<Uuid> {
+        let pose = Pose::translation(center.x, center.y);
+        let hits = self
+            .world
+            .intersect_shape(pose, shape, self.query_filter(&options));
+        self.nearest_first(hits, center)
+    }
+
+    fn query_filter(&self, options: &QueryOptions) -> QueryFilter<'_> {
+        let mut filter = QueryFilter::default();
+        if !options.sensors {
+            filter = filter.exclude_sensors();
+        }
+        if let Some(info) = options.exclude.and_then(|id| self.bodies.get(&id)) {
+            filter = filter.exclude_rigid_body(info.body);
+        }
+        filter
+    }
+
+    /// The entities of colliders a query hit, each once, by the distance
+    /// from `center` to their body's position.
+    fn nearest_first<'a>(
+        &self,
+        hits: impl Iterator<Item = (ColliderHandle, &'a Collider)>,
+        center: Vector,
+    ) -> Vec<Uuid> {
+        let mut found: Vec<(f32, Uuid)> = Vec::new();
+        for (_, collider) in hits {
+            let id = Uuid::from_u128(collider.user_data);
+            if found.iter().any(|(_, seen)| *seen == id) {
+                continue;
+            }
+            let position = collider
+                .parent()
+                .and_then(|body| self.world.bodies.get(body))
+                .map_or(collider.translation(), |body| body.translation());
+            found.push(((position - center).length_squared(), id));
+        }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.into_iter().map(|(_, id)| id).collect()
+    }
+
     /// World-space outlines of all colliders, for debug drawing.
     pub fn collider_outlines(&self) -> Vec<ColliderOutline> {
         let mut outlines = Vec::new();
+        let enabled = |info: &&BodyInfo| {
+            self.world
+                .bodies
+                .get(info.body)
+                .is_some_and(|body| body.is_enabled())
+        };
         let colliders = self
             .bodies
             .values()
+            .filter(enabled)
             .flat_map(BodyInfo::colliders)
             .filter_map(|handle| self.world.colliders.get(handle));
         for collider in colliders {

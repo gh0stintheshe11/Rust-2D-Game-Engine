@@ -13,6 +13,8 @@ pub struct EntityDisplay {
     pub sound_names: Vec<String>,
     /// Each script's file name and path
     pub scripts: Vec<(String, std::path::PathBuf)>,
+    /// Visible and active: drawn in the game (hidden ones show faded)
+    pub shown: bool,
 }
 
 pub struct EntityItem;
@@ -48,14 +50,7 @@ impl EntityItem {
                     ctx, header_id, true,
                 )
                 .show_header(ui, |ui| {
-                    EntityItem::tree_item_entity(
-                        ui,
-                        scene_id,
-                        &entity.id,
-                        &entity.name,
-                        hierarchy,
-                        gui_state,
-                    );
+                    EntityItem::tree_item_entity(ui, scene_id, entity, hierarchy, gui_state);
                 })
                 .body(|ui| {
                     for filename in &entity.image_names {
@@ -83,14 +78,7 @@ impl EntityItem {
                 });
             } else {
                 ui.horizontal(|ui| {
-                    EntityItem::tree_item_entity(
-                        ui,
-                        scene_id,
-                        &entity.id,
-                        &entity.name,
-                        hierarchy,
-                        gui_state,
-                    );
+                    EntityItem::tree_item_entity(ui, scene_id, entity, hierarchy, gui_state);
                 });
             }
         }
@@ -99,11 +87,11 @@ impl EntityItem {
     pub fn tree_item_entity(
         ui: &mut Ui,
         scene_id: &Uuid,
-        entity_id: &Uuid,
-        entity_name: &str,
+        entity: &EntityDisplay,
         hierarchy: &mut SceneHierarchy,
         gui_state: &mut GuiState,
     ) {
+        let (entity_id, entity_name) = (&entity.id, entity.name.as_str());
         let selected = matches!(
             gui_state.scene_panel_selected_item,
             ScenePanelSelectedItem::Entity(s_id, e_id) if s_id == *scene_id && e_id == *entity_id
@@ -116,7 +104,14 @@ impl EntityItem {
             entity_name
         };
 
-        let response = ui.selectable_label(selected, format!("🖼 {}", display_name));
+        let mut label = egui::RichText::new(format!("🖼 {}", display_name));
+        if !entity.shown {
+            label = label.weak();
+        }
+        let mut response = ui.selectable_label(selected, label);
+        if !entity.shown {
+            response = response.on_hover_text("Hidden or inactive: not drawn in the game");
+        }
         if response.clicked() {
             gui_state.select_entity(*scene_id, *entity_id);
         }

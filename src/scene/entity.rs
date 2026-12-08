@@ -45,6 +45,20 @@ pub struct Entity {
     /// from before entities had several store one as `"script"`.
     #[serde(default, alias = "script", deserialize_with = "one_or_more_scripts")]
     pub scripts: Vec<PathBuf>,
+    /// Drawn. A hidden entity still plays: its scripts run and its body
+    /// collides (an invisible wall, a trigger zone).
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub visible: bool,
+    /// Takes part in the game. An inactive entity is set aside: it isn't
+    /// drawn, its body doesn't collide, its scripts' hooks don't run and its
+    /// animations stand still (a bullet waiting in a pool, a door not open
+    /// yet). Functions `send` calls on it still run.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub active: bool,
+    /// Labels for finding entities by group from scripts (`"enemy"`), each
+    /// 1 to [`MAX_TAG_CHARS`] characters, without commas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// A grid of tiles drawn at the entity's position, instead of a sprite.
     /// Boxed: most entities have none, and entities stay small (they're
     /// visited every frame).
@@ -62,6 +76,9 @@ impl Entity {
             images: Vec::new(),
             sounds: Vec::new(),
             scripts: Vec::new(),
+            visible: true,
+            active: true,
+            tags: Vec::new(),
             tilemap: None,
         };
 
@@ -153,6 +170,28 @@ impl Entity {
 
     pub fn has_script(&self) -> bool {
         !self.scripts.is_empty()
+    }
+
+    /// Tag the entity; returns whether it wasn't tagged so already. Fails
+    /// for an invalid tag (see [`validate_tag`]).
+    pub fn add_tag(&mut self, tag: &str) -> Result<bool, String> {
+        validate_tag(tag)?;
+        if self.has_tag(tag) {
+            return Ok(false);
+        }
+        self.tags.push(tag.to_string());
+        Ok(true)
+    }
+
+    /// Untag the entity; returns whether it had the tag.
+    pub fn remove_tag(&mut self, tag: &str) -> bool {
+        let before = self.tags.len();
+        self.tags.retain(|candidate| candidate != tag);
+        self.tags.len() < before
+    }
+
+    pub fn has_tag(&self, tag: &str) -> bool {
+        self.tags.iter().any(|candidate| candidate == tag)
     }
 
     pub fn list_images(&self) -> &Vec<PathBuf> {
@@ -581,4 +620,35 @@ fn one_or_more_scripts<'de, D: Deserializer<'de>>(
         Stored::Several(scripts) => scripts,
         Stored::One(script) => script.into_iter().collect(),
     })
+}
+
+/// Longest tag, in characters.
+pub const MAX_TAG_CHARS: usize = 64;
+
+/// Whether `tag` can tag an entity: 1 to [`MAX_TAG_CHARS`] characters,
+/// without spaces around it or commas in it (the editor lists tags
+/// separated by commas).
+pub fn validate_tag(tag: &str) -> Result<(), String> {
+    if tag.trim().is_empty() {
+        Err("a tag can't be empty".to_string())
+    } else if tag.trim() != tag {
+        Err(format!("tags can't start or end with spaces: \"{}\"", tag))
+    } else if tag.contains(',') {
+        Err(format!("tags can't contain commas: \"{}\"", tag))
+    } else if tag.chars().count() > MAX_TAG_CHARS {
+        Err(format!(
+            "tags are at most {} characters long",
+            MAX_TAG_CHARS
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(value: &bool) -> bool {
+    *value
 }

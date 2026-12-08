@@ -178,6 +178,21 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
                 "First collider on the segment: {id, x, y, distance} or nil; skips sensors and entity_id",
             ),
             (
+                "query_circle",
+                "query_circle(x, y, 120, {tag = \"enemy\", exclude = entity_id})",
+                "Ids of the entities whose colliders overlap the circle, nearest first; options sensors, exclude, tag",
+            ),
+            (
+                "query_rect",
+                "query_rect(x, y, width, height)",
+                "Ids of the entities whose colliders overlap the rectangle (x, y: top-left), nearest first",
+            ),
+            (
+                "query_point",
+                "query_point(get_mouse_position().x, get_mouse_position().y)",
+                "Ids of the entities whose colliders contain the point, nearest first",
+            ),
+            (
                 "set_gravity",
                 "set_gravity(0.0, 50.0)",
                 "Change the global gravity vector (reset on every Play)",
@@ -221,6 +236,51 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
                 "find_entity",
                 "find_entity(scene_id, \"player\")",
                 "Id of the first entity with that name, or nil",
+            ),
+            (
+                "find_entities",
+                "for _, id in ipairs(find_entities(scene_id, {tag = \"enemy\"})) do end",
+                "Ids of the scene's entities with a tag and / or name, in order; active ones only unless inactive = true",
+            ),
+            (
+                "add_tag",
+                "add_tag(entity_id, \"enemy\")",
+                "Tag an entity (also in the inspector), to find it by group; returns whether it wasn't tagged so",
+            ),
+            (
+                "remove_tag",
+                "remove_tag(entity_id, \"enemy\")",
+                "Untag an entity; returns whether it had the tag",
+            ),
+            (
+                "has_tag",
+                "has_tag(other_id, \"enemy\")",
+                "Whether an entity has a tag",
+            ),
+            (
+                "get_tags",
+                "get_tags(entity_id)",
+                "An entity's tags: {\"enemy\", ...}",
+            ),
+            (
+                "set_visible",
+                "set_visible(entity_id, false)",
+                "Hide or show an entity; a hidden one still plays (scripts, collisions)",
+            ),
+            (
+                "is_visible",
+                "is_visible(entity_id)",
+                "Whether it's drawn: visible and active",
+            ),
+            (
+                "set_active",
+                "set_active(entity_id, false)",
+                "Set an entity aside (not drawn, no collisions, its scripts wait) or bring it back: pools, doors",
+            ),
+            (
+                "is_active",
+                "is_active(entity_id)",
+                "Whether it takes part in the game",
             ),
             (
                 "spawn",

@@ -1,9 +1,62 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use mlua::{Table, Value};
+use uuid::Uuid;
+
 use super::{LuaScripting, parse_uuid};
-use crate::physics::PhysicsEngine;
+use crate::physics::{PhysicsEngine, QueryOptions};
 use crate::scene::SceneManager;
+
+/// The options of `query_point`, `query_rect` and `query_circle`: what the
+/// physics query looks at, and the tag found entities must have. Read before
+/// anything is borrowed: reading a table can run Lua code.
+fn query_options(
+    function: &str,
+    table: Option<Table>,
+) -> mlua::Result<(QueryOptions, Option<String>)> {
+    let error = |message: String| mlua::Error::external(format!("{}: {}", function, message));
+    let mut options = QueryOptions::default();
+    let mut tag = None;
+    let Some(table) = table else {
+        return Ok((options, tag));
+    };
+    for pair in table.pairs::<Value, Value>() {
+        let (key, value) = pair?;
+        let Value::String(key) = key else {
+            return Err(error("option names must be strings".to_string()));
+        };
+        match (key.to_str()?.as_ref(), value) {
+            ("sensors", Value::Boolean(sensors)) => options.sensors = sensors,
+            ("exclude", Value::String(id)) => {
+                options.exclude = Some(parse_uuid(&id.to_str()?, "entity")?)
+            }
+            ("tag", Value::String(name)) => tag = Some(name.to_str()?.to_string()),
+            (key, _) => {
+                return Err(error(format!(
+                    "unknown or invalid option '{}' (expected sensors, exclude, tag)",
+                    key
+                )));
+            }
+        }
+    }
+    Ok((options, tag))
+}
+
+/// Ids of found entities, as strings, keeping those with `tag` (if given)
+/// in the playing scene.
+fn found(manager: &SceneManager, ids: Vec<Uuid>, tag: Option<&str>) -> Vec<String> {
+    let scene = manager.get_active_scene();
+    ids.into_iter()
+        .filter(|id| match tag {
+            None => true,
+            Some(tag) => scene
+                .and_then(|scene| scene.get_entity(*id).ok())
+                .is_some_and(|entity| entity.has_tag(tag)),
+        })
+        .map(|id| id.to_string())
+        .collect()
+}
 
 impl LuaScripting {
     pub(crate) fn register_physics_bindings(
@@ -183,6 +236,50 @@ impl LuaScripting {
             },
         )?;
         globals.set("raycast", raycast)?;
+
+        // query_point(x, y [, options]) -> ids of the entities whose
+        // colliders contain the point, nearest first. Options: sensors (true
+        // to find trigger zones too), exclude (an entity id), tag
+        let physics = Rc::clone(physics_engine);
+        let manager = Rc::clone(scene_manager);
+        let query_point =
+            self.lua
+                .create_function(move |_, (x, y, options): (f32, f32, Option<Table>)| {
+                    let (options, tag) = query_options("query_point", options)?;
+                    let ids = physics.borrow().query_point((x, y), options);
+                    Ok(found(&manager.borrow(), ids, tag.as_deref()))
+                })?;
+        globals.set("query_point", query_point)?;
+
+        // query_rect(x, y, width, height [, options]) -> ids of the entities
+        // whose colliders overlap the rectangle (x, y: its top-left corner),
+        // nearest to its middle first; options as for query_point
+        let physics = Rc::clone(physics_engine);
+        let manager = Rc::clone(scene_manager);
+        let query_rect = self.lua.create_function(
+            move |_, (x, y, width, height, options): (f32, f32, f32, f32, Option<Table>)| {
+                let (options, tag) = query_options("query_rect", options)?;
+                let ids = physics
+                    .borrow()
+                    .query_rect((x, y), (width, height), options);
+                Ok(found(&manager.borrow(), ids, tag.as_deref()))
+            },
+        )?;
+        globals.set("query_rect", query_rect)?;
+
+        // query_circle(x, y, radius [, options]) -> ids of the entities whose
+        // colliders overlap the circle, nearest to its center first; options
+        // as for query_point
+        let physics = Rc::clone(physics_engine);
+        let manager = Rc::clone(scene_manager);
+        let query_circle = self.lua.create_function(
+            move |_, (x, y, radius, options): (f32, f32, f32, Option<Table>)| {
+                let (options, tag) = query_options("query_circle", options)?;
+                let ids = physics.borrow().query_circle((x, y), radius, options);
+                Ok(found(&manager.borrow(), ids, tag.as_deref()))
+            },
+        )?;
+        globals.set("query_circle", query_circle)?;
 
         Ok(())
     }

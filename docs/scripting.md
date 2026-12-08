@@ -151,6 +151,9 @@ Physics:
 | `remove_entity_from_physics_engine(entity_id)` | |
 | `get_colliding_entities(entity_id)` | Array of entity ids currently touching, or overlapping when either is a sensor; empty if the entity has no body |
 | `raycast(x1, y1, x2, y2 [, exclude_id])` | `{id, x, y, distance}` of the first collider the segment from (x1, y1) to (x2, y2) hits, or nil. Sensors are ignored, and so is the entity `exclude_id` (pass the caster when the ray starts inside it). Sees bodies as of the last physics step |
+| `query_point(x, y [, options])` | Ids of the entities whose colliders contain the point, nearest first (by the distance to their body's position). Options: `sensors = true` (trigger zones count too), `exclude` (an entity id, e.g. the one asking), `tag` (only entities with that tag). Inactive entities aren't found; sees bodies as of the last physics step |
+| `query_rect(x, y, width, height [, options])` | Ids of the entities whose colliders overlap the rectangle (x, y: its top-left corner), nearest to its middle first; options as for `query_point` |
+| `query_circle(x, y, radius [, options])` | Ids of the entities whose colliders overlap the circle, nearest to its center first: an explosion's blast, what an enemy sees; options as for `query_point` |
 | `set_gravity(x, y)` | Global gravity (+y is down; default `(0, 50)`, restored on every Play) |
 
 ```lua
@@ -365,6 +368,11 @@ Scenes and entities:
 | `list_entities_name_x_y(scene_id)` | Array of `{id, name, x, y}` |
 | `get_entity_name(scene_id, entity_id)` | Name, or nil if the entity no longer exists |
 | `find_entity(scene_id, name)` | Id of the scene's first entity with that name, or nil |
+| `find_entities(scene_id [, {tag = ..., name = ..., inactive = true}])` | Ids of the scene's entities with that tag and that name (both optional), in the scene's order; only active ones unless `inactive = true` |
+| `add_tag(entity_id, tag)` / `remove_tag(entity_id, tag)` | Tag or untag an entity of the playing scene (tags are also edited in the inspector); return whether it changed. A tag is 1 to 64 characters, without commas or spaces around it |
+| `has_tag(entity_id, tag)` / `get_tags(entity_id)` | Whether an entity has a tag; its tags, `{"enemy", ...}` |
+| `set_visible(entity_id, visible)` / `is_visible(entity_id)` | Hide or show an entity of the playing scene: a hidden one still plays (its scripts run, its body collides). `is_visible` says whether it's drawn: visible and active |
+| `set_active(entity_id, active)` / `is_active(entity_id)` | Set an entity aside or bring it back: an inactive entity isn't drawn, its body neither moves nor collides (nor is found by queries), its animations stand still and its emitters give off nothing, and its scripts' hooks don't run (its `init` waits until it's active); functions `send` calls on it run, and the timers its scripts made go on (so it can reactivate itself). For pools of bullets, doors, pickups that come back |
 | `spawn(scene_id, template, x, y)` | Copy a template entity to (x, y) and return the copy's id; see [Scenes and prefabs](#scenes-and-prefabs) |
 | `change_scene(scene [, options])` | Switch to another scene, given by name or id, once the current hooks finish, or with options through a transition; an unknown scene raises an error. See [Scenes and prefabs](#scenes-and-prefabs) |
 

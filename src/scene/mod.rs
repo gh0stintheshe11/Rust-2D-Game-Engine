@@ -20,7 +20,7 @@ mod tilemap;
 
 pub use archetype::{AttributePreset, PHYSICS_ATTRIBUTES, attribute_presets};
 pub use attribute::{Attribute, AttributeType, AttributeValue};
-pub use entity::{Entity, PhysicsProperties};
+pub use entity::{Entity, MAX_TAG_CHARS, PhysicsProperties, validate_tag};
 pub use manager::SceneManager;
 pub use tilemap::{
     MAX_TILE_ANIMATION_FRAMES, MAX_TILEMAP_COORDINATE, MAX_TILEMAP_SIDE, TileAnimation,
@@ -42,6 +42,17 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// Whether an entity of the scene takes part in the game (see
+    /// [`Entity::active`]).
+    pub fn is_active(&self, entity: &Entity) -> bool {
+        entity.active
+    }
+
+    /// Whether an entity of the scene is drawn: it's active and visible.
+    pub fn is_visible(&self, entity: &Entity) -> bool {
+        entity.visible && self.is_active(entity)
+    }
+
     pub fn new(name: &str) -> Result<Self, String> {
         let mut scene = Self {
             id: Uuid::new_v4(),

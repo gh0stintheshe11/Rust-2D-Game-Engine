@@ -49,6 +49,7 @@ impl SceneItem {
                                 .iter()
                                 .map(|path| (file_name(path), path.clone()))
                                 .collect(),
+                            shown: scene.is_visible(entity),
                         })
                         .collect();
                     entities.sort_by_key(|e| e.name.to_lowercase());

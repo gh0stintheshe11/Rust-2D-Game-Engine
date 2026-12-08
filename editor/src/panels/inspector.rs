@@ -5,7 +5,8 @@ use rust_2d_game_engine::audio::AudioEngine;
 use rust_2d_game_engine::logger::LOGGER;
 use rust_2d_game_engine::render::{ONE_WAY_OUTLINE_COLOR, parse_frames, sheet_frame};
 use rust_2d_game_engine::scene::{
-    AttributeType, AttributeValue, Entity, TileAnimation, TileCollision, Tilemap, attribute_presets,
+    AttributeType, AttributeValue, Entity, TileAnimation, TileCollision, Tilemap,
+    attribute_presets, validate_tag,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -74,6 +75,9 @@ pub struct Inspector {
     tile_animation_text: Option<TileAnimationText>,
     // Snippet queued for the script editor (clicking an attribute name)
     pending_script_insert: Option<String>,
+    // The selected entity's tags being typed, and why they were refused
+    tags_text: Option<TagsText>,
+    tags_error: Option<String>,
 }
 
 impl Default for Inspector {
@@ -104,6 +108,8 @@ impl Inspector {
             tileset_preview: None,
             tile_animation_text: None,
             pending_script_insert: None,
+            tags_text: None,
+            tags_error: None,
         }
     }
 
@@ -121,6 +127,8 @@ impl Inspector {
         self.tileset_preview = None;
         self.tile_animation_text = None;
         self.pending_script_insert = None;
+        self.tags_text = None;
+        self.tags_error = None;
     }
 
     pub fn show(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, gui_state: &mut GuiState) {
@@ -327,6 +335,19 @@ impl Inspector {
         };
 
         ui.label(entity.name.to_string());
+        ui.horizontal(|ui| {
+            let visible = ui
+                .checkbox(&mut entity.visible, "Visible")
+                .on_hover_text("Drawn. A hidden entity still plays: its scripts run, it collides");
+            let active = ui.checkbox(&mut entity.active, "Active").on_hover_text(
+                "Takes part in the game. An inactive entity isn't drawn, doesn't collide, \
+                 and its scripts wait until a script activates it (set_active)",
+            );
+            if visible.changed() || active.changed() {
+                self.data_updated = true;
+            }
+        });
+        self.show_tags(ui, entity);
         ui.separator();
         ui.label(format!("ID: {}", entity_id));
         ui.separator();
@@ -420,6 +441,69 @@ impl Inspector {
         ui.label("Sounds:");
         for path in &entity.sounds {
             ui.label(path.to_string_lossy());
+        }
+    }
+
+    /// The entity's tags, typed separated by commas, for scripts to find it
+    /// by (`find_entities`); applied when the field loses focus (Enter).
+    fn show_tags(&mut self, ui: &mut egui::Ui, entity: &mut Entity) {
+        let field_id = ui.make_persistent_id(("entity_tags", entity.id));
+        let typing = ui.memory(|memory| memory.has_focus(field_id));
+        // The field starts over from the entity's tags when they changed
+        // since it was filled (undo), or another entity is selected; a
+        // refused edit stays to be fixed
+        let stale = match &self.tags_text {
+            Some(field) => {
+                field.entity != entity.id || (!typing && field.filled_from != entity.tags)
+            }
+            None => true,
+        };
+        if stale {
+            self.tags_text = Some(TagsText {
+                entity: entity.id,
+                text: entity.tags.join(", "),
+                filled_from: entity.tags.clone(),
+            });
+            self.tags_error = None;
+        }
+        let Some(TagsText { text, .. }) = self.tags_text.as_mut() else {
+            return;
+        };
+        let mut applied = None;
+        ui.horizontal(|ui| {
+            ui.label("Tags").on_hover_text(
+                "Labels for scripts to find entities by group: find_entities(scene_id, \
+                 {tag = \"enemy\"})",
+            );
+            let field = ui.add(
+                egui::TextEdit::singleline(text)
+                    .id(field_id)
+                    .hint_text("enemy, flying")
+                    .desired_width(f32::INFINITY),
+            );
+            if field.lost_focus() {
+                applied = Some(text.clone());
+            }
+        });
+        if let Some(text) = applied {
+            match parse_tags(&text) {
+                Ok(tags) => {
+                    if tags != entity.tags {
+                        entity.tags = tags;
+                        self.data_updated = true;
+                    }
+                    self.tags_text = Some(TagsText {
+                        entity: entity.id,
+                        text: entity.tags.join(", "),
+                        filled_from: entity.tags.clone(),
+                    });
+                    self.tags_error = None;
+                }
+                Err(e) => self.tags_error = Some(e),
+            }
+        }
+        if let Some(error) = &self.tags_error {
+            ui.colored_label(egui::Color32::RED, error);
         }
     }
 
@@ -1111,6 +1195,27 @@ fn format_file_size(size_in_bytes: u64) -> String {
     } else {
         format!("{} B", size_in_bytes)
     }
+}
+
+/// The tags field of the selected entity.
+struct TagsText {
+    entity: Uuid,
+    text: String,
+    /// The entity's tags when the field was filled from them
+    filled_from: Vec<String>,
+}
+
+/// Tags typed separated by commas: each trimmed, empty ones skipped, each
+/// once; an invalid one is an error naming it.
+fn parse_tags(text: &str) -> Result<Vec<String>, String> {
+    let mut tags: Vec<String> = Vec::new();
+    for tag in text.split(',').map(str::trim).filter(|tag| !tag.is_empty()) {
+        validate_tag(tag)?;
+        if !tags.iter().any(|known| known == tag) {
+            tags.push(tag.to_string());
+        }
+    }
+    Ok(tags)
 }
 
 #[cfg(test)]

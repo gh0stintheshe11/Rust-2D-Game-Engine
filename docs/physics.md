@@ -10,7 +10,11 @@ gravity `(0, 50)` pulls entities down the screen.
 ## Bodies and entities
 
 `PhysicsEngine::add_entity(&Entity)` builds a body from the entity's
-attributes, read by name:
+attributes, read by name. An inactive entity's body is built disabled:
+`set_enabled(entity_id, enabled)` enables and disables it as the entity is
+activated and set aside (`is_enabled` reads it). A disabled body neither
+moves nor collides, as if it were gone; its colliders draw no outlines and
+no query finds them.
 
 | Attribute | Type | Default | Effect |
 |---|---|---|---|
@@ -142,6 +146,14 @@ pass the entity casting the ray, which a ray starting inside it would hit at
 distance 0. Queries see the colliders as of the last `step`, so a body added
 since isn't found yet.
 
+`query_point(point, options)`, `query_rect(min, size, options)` and
+`query_circle(center, radius, options)` return the entities whose colliders
+contain the point or overlap the shape (rapier's `intersect_point` and
+`intersect_shape`), each once (a tilemap has two colliders), nearest first:
+by the distance from the point or the shape's middle to their body's
+position. `QueryOptions` leaves out trigger zones unless `sensors`, and the
+body of `exclude`. A size or radius that isn't positive finds nothing.
+
 ## Gravity fields
 
 Every `creates_gravity` entity attracts every dynamic `has_gravity` body
@@ -159,7 +171,8 @@ Distances below 10 px count as 10 px.
   position: its collider's middle, which the camera follows), `get_angular_velocity` /
   `set_angular_velocity`, `apply_torque`, `drop_through_platforms`
 - **Queries**: `get_colliding_entities` (entities currently touching, or
-  overlapping when either is a sensor), `raycast`, `collider_outlines` (debug
+  overlapping when either is a sensor), `raycast`, `query_point`,
+  `query_rect`, `query_circle`, `set_enabled` / `is_enabled`, `collider_outlines` (debug
   drawing), `has_rigid_body`, `has_collider`,
   `is_empty`, `rigid_body_count`
 

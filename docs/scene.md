@@ -5,7 +5,17 @@ component tables or systems. A `SceneManager` owns `Scene`s, a `Scene` owns
 `Entity`s, and an `Entity` is a bag of named, typed `Attribute`s plus lists of
 resource paths (images, sounds, scripts). Engine systems recognize entities
 by the attributes they carry (physics reads `has_gravity`, the renderer reads
-`x`/`y`/`z`, …). Everything serializes with serde; `IndexMap`s keep a
+`x`/`y`/`z`, …). An entity is **visible** (drawn) and **active** (taking part in the game)
+unless set otherwise, and carries **tags**, labels scripts find entities by
+(`"enemy"`): 1 to `MAX_TAG_CHARS` (64) characters, without commas or spaces
+around them. A hidden entity still plays; an inactive one is set aside: it
+isn't drawn, its physics body is disabled, its scripts' hooks don't run and
+its animations and emitters stand still. Systems ask `Scene::is_visible` and
+`Scene::is_active` rather than reading the fields, which leaves room for
+what else decides it. Scene files leave out `visible` and `active` while
+true, and `tags` while empty.
+
+Everything serializes with serde; `IndexMap`s keep a
 deterministic order in memory and on disk. An entity's scripts are stored as
 a list, `"scripts"`; scene files from before entities could run several have
 `"script"` (a path, or null) instead, which reads as a list of it.
@@ -26,7 +36,7 @@ graph TD
 |---|---|
 | `SceneManager` | Scenes (keyed by their id), cross-scene shared entities, the active scene |
 | `Scene` | Entities and shared-entity references; creates a `main_camera` entity on construction (`default_camera`) |
-| `Entity` | `id`, `name`, `attributes`, `images`, `sounds`, `scripts` (run in order, each as an instance of its own; see [scripting.md](scripting.md#instances-and-self)) |
+| `Entity` | `id`, `name`, `attributes`, `images`, `sounds`, `scripts` (run in order, each as an instance of its own; see [scripting.md](scripting.md#instances-and-self)), `visible`, `active`, `tags` (see below) |
 | `Attribute` | `{id, name, data_type, value}` |
 | `AttributeType` / `AttributeValue` | `Integer(i32)`, `Float(f32)`, `String`, `Boolean(bool)`, `Vector2(f32, f32)` |
 | `PhysicsProperties` | Settings for `Entity::new_physical` / `Scene::create_physical_entity` |
@@ -144,14 +154,16 @@ public, so code writing them directly is responsible for keeping them.
   `list_scene`, `get_scene[_mut]`, `get_scene_by_name`), shared-entity CRUD,
   active scene (`set_active_scene`, `get_active_scene[_mut]`,
   `clear_active_scene`), `repair_ids`.
-- **`Scene`**: entity CRUD (`create_entity`, `delete_entity`, `list_entity`,
+- **`Scene`**: `is_active(entity)` and `is_visible(entity)`, what the
+  engine's systems ask (see below), entity CRUD (`create_entity`, `delete_entity`, `list_entity`,
   `get_entity[_mut]`), `create_camera`, `create_physical_entity`, shared-entity
   references, batch attribute writes (`update_entity_attribute[s]`; a failing
   update doesn't block the others).
 - **`Entity`**: resources (`add/remove/has/list/get` for images and sounds;
   `add_script`, which refuses a script the entity runs already,
   `remove_script(path)`, `set_script` to make one script its only one,
-  `has_script`), attributes
+  `has_script`), tags (`add_tag`, `remove_tag`, `has_tag`; `validate_tag`
+  checks one), attributes
   (`create_attribute`, `delete_attribute`, `modify_attribute`,
   `get_attribute[_mut]`, `get_attribute_by_name`, `list_attribute`), position
   (`get/set_x/y/z`, `get/set_position`), camera

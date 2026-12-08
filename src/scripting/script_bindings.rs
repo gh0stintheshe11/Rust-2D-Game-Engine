@@ -9,34 +9,12 @@ use mlua::MultiValue;
 use uuid::Uuid;
 
 use super::instances::{InstanceKey, Runner};
-use super::{LuaScripting, parse_uuid};
+use super::{LuaScripting, playing_entity};
 use crate::project::ProjectManager;
-use crate::scene::{Entity, SceneManager};
+use crate::scene::SceneManager;
 
 fn error(function: &str, message: impl std::fmt::Display) -> mlua::Error {
     mlua::Error::external(format!("{}: {}", function, message))
-}
-
-/// The playing scene's id, and one of its entities, for `function`.
-fn playing_entity<'a>(
-    manager: &'a mut SceneManager,
-    function: &str,
-    entity_id: &str,
-) -> mlua::Result<(Uuid, &'a mut Entity)> {
-    let entity_uuid = parse_uuid(entity_id, "entity")?;
-    let scene_id = manager
-        .active_scene
-        .ok_or_else(|| error(function, "no scene is playing"))?;
-    let entity = manager
-        .get_scene_mut(scene_id)
-        .and_then(|scene| scene.get_entity_mut(entity_uuid).ok())
-        .ok_or_else(|| {
-            error(
-                function,
-                format!("entity {} isn't in the playing scene", entity_uuid),
-            )
-        })?;
-    Ok((scene_id, entity))
 }
 
 /// Forget the instances of the scripts an entity no longer runs: their
