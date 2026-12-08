@@ -335,6 +335,32 @@ impl Inspector {
         };
 
         ui.label(entity.name.to_string());
+        // The entity it's under: its x / y, rotation and z are relative to it
+        let parent = entity.parent.and_then(|parent| {
+            let manager = gui_state.scene_manager.as_ref()?;
+            let scene = manager.get_scene(scene_id)?;
+            Some((parent, scene.get_entity(parent).ok()?.name.clone()))
+        });
+        if let Some((parent, name)) = parent {
+            ui.horizontal(|ui| {
+                ui.weak("Under");
+                if ui
+                    .link(name)
+                    .on_hover_text("Its x / y, rotation and z are relative to this entity's. Click to select it")
+                    .clicked()
+                {
+                    gui_state.select_entity(scene_id, parent);
+                }
+            });
+        }
+        let Some(entity) = gui_state
+            .scene_manager
+            .as_mut()
+            .and_then(|manager| manager.get_scene_mut(scene_id))
+            .and_then(|scene| scene.get_entity_mut(entity_id).ok())
+        else {
+            return;
+        };
         ui.horizontal(|ui| {
             let visible = ui
                 .checkbox(&mut entity.visible, "Visible")

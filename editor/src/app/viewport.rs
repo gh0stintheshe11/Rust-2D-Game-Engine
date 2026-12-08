@@ -441,11 +441,13 @@ impl EditorApp {
             let world_x = (pointer.x - content_rect.min.x) / zoom + camera.position.0;
             let world_y = (pointer.y - content_rect.min.y) / zoom + camera.position.1;
 
+            // (A child's x / y are relative to its parent: the offset is
+            // from where it is in the world)
             if let Some(scene_manager) = &self.gui_state.scene_manager
                 && let Some(scene) = scene_manager.get_scene(active_scene_id)
-                && let Ok(entity) = scene.get_entity(entity_id)
+                && let Some(world) = scene.world_transform(entity_id)
             {
-                let offset = (world_x - entity.get_x(), world_y - entity.get_y());
+                let offset = (world_x - world.x, world_y - world.y);
                 self.viewport_drag = Some((entity_id, offset));
                 // Select what we grab
                 self.gui_state.select_entity(active_scene_id, entity_id);
@@ -467,10 +469,10 @@ impl EditorApp {
 
             if let Some(scene_manager) = &mut self.gui_state.scene_manager
                 && let Some(scene) = scene_manager.get_scene_mut(active_scene_id)
+                && scene.set_world_position(entity_id, new_x, new_y).is_ok()
                 && let Ok(entity) = scene.get_entity_mut(entity_id)
             {
-                let _ = entity.set_x(new_x);
-                let _ = entity.set_y(new_y);
+                let (new_x, new_y) = (entity.get_x(), entity.get_y());
                 // Keep the optional position Vector2 in sync
                 if let Ok(pos_attr) = entity.get_attribute_by_name("position") {
                     let pos_id = pos_attr.id;
@@ -563,16 +565,22 @@ impl EditorApp {
             crate::state::TileBrush::Tile(tile) => Some(tile),
             crate::state::TileBrush::Eraser => None,
         };
-        let Some(entity) = self
+        let Some(scene) = self
             .gui_state
             .scene_manager
             .as_mut()
             .and_then(|manager| manager.get_scene_mut(scene_id))
-            .and_then(|scene| scene.get_entity_mut(tilemap_id).ok())
         else {
             return;
         };
-        let origin = (entity.get_x(), entity.get_y());
+        // Where the map is in the world (under a parent, where it takes it)
+        let Some(world) = scene.world_transform(tilemap_id) else {
+            return;
+        };
+        let origin = (world.x, world.y);
+        let Ok(entity) = scene.get_entity_mut(tilemap_id) else {
+            return;
+        };
         let name = entity.name.clone();
         let Some(tilemap) = entity.tilemap.as_mut() else {
             return;

@@ -21,8 +21,12 @@ screen space; callers paint them with `paint_sprites`, using GPU textures from
 
 ## Sprites
 
-`render(scene)` leaves out entities the scene doesn't show
-(`Scene::is_visible`: hidden or inactive ones). With `set_show_hidden(true)`,
+`render(scene)` draws every entity where it is in the world: a child where
+its parents take it, turned by its rotation and theirs, its `z` added to
+theirs (see [scene.md](scene.md#parents-and-children)); a `ParentCache`
+works each parent out once, however many children it has. It leaves out
+entities the scene doesn't show (`Scene::is_visible`: hidden or inactive
+ones, or children of such). With `set_show_hidden(true)`,
 as in the editor's scene view, it draws them too, faded to
 `HIDDEN_OPACITY` (35%), so they can be seen and picked.
 
@@ -146,7 +150,8 @@ off at most `MAX_BURST` (1,000).
 `camera_frame(scene)` describes the frame the scene's default camera entity
 shows:
 
-- The camera entity's `x`/`y` is the **center** of its frame; the frame shows
+- The camera entity's `x`/`y` is the **center** of its frame (where it is in
+  the world: a camera under the player follows it); the frame shows
   `width / zoom` × `height / zoom` world units (`width`, `height` and `zoom`
   are attributes of the camera entity): `world_min` and `world_size`.
 - `size` is the camera's `width` × `height`: the frame's size in its own
@@ -253,6 +258,7 @@ disk.
   entity).
 - Sprite sheets are uniform grids; frames of different sizes (texture atlases)
   and spacing between frames aren't supported. The same goes for tilesets.
+- Tilemaps aren't drawn turned, even under a turned parent.
 - Particles don't collide, rotate or animate their texture, and every
   particle of an emitter has the same texture; an emitter gives off
   particles only into the world (none follow it), and only from a point or

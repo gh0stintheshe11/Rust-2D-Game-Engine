@@ -17,7 +17,7 @@ versions may contain breaking changes).
   function of the file sees while that instance runs, timer and tween
   callbacks included. Top-level variables are still shared by the file's
   entities. Files that don't mention `self` cost nothing more; those that
-  do, about 1 ns a call.
+  do, about 90 ns a call.
 - An entity can run several scripts (`Entity::scripts`), each as an
   instance of its own, in order: a `health.lua` on the player and on every
   enemy, beside each one's own script. The editor's hierarchy lists them
@@ -52,9 +52,33 @@ versions may contain breaking changes).
   step, at the physics' fixed rate, for physics code that must not depend
   on the frame rate. It costs nothing when no script has one.
 - `GameRuntime::physics_engine` lends out the physics world.
+- Parents and children: an entity can be put under another
+  (`Entity::parent`), its `x`, `y`, `rotation` and `z` then relative to its
+  parent's, so it moves, turns and is drawn with it, and is active and
+  visible only while its parent is: a hat on the player, a turret on a
+  tank, a camera under the player that follows it. In the editor's
+  hierarchy, entities show under their parents and are dragged onto
+  others (or onto their scene, to make them top-level); entity menus have
+  Add Child Entity… and Make Top-Level, the inspector links a child's
+  parent, and duplicating, copying, pasting and deleting take what's under
+  an entity along. Scripts use `set_parent`, `get_parent`, `get_children`,
+  `get_world_position`, `set_world_position` and `get_world_rotation`;
+  `spawn` copies a template with everything under it, and `remove_entity`
+  removes it all, running the `on_destroy` hooks parents first. A fixed or
+  kinematic child's body is carried by its parent (pushing what it meets;
+  a kinematic one also moves at its own velocity relative to it), a
+  dynamic one moves on its own in the world. `Scene` gains
+  `world_transform`, `set_parent`, `attach`, `subtree`, `copy_subtree`,
+  `repair_hierarchy` (run when a project loads) and friends,
+  `PhysicsEngine` `add_scene_entity` and `refresh_bodies`.
 
 ### Changed
 
+- `Scene::delete_entity` deletes everything under the entity too, and
+  refuses an entity the default camera is under.
+- `Scene::is_active` and `Scene::is_visible` also ask the entity's parents.
+- `PhysicsEngine::set_position` takes where the entity's top-left corner
+  goes in the world (a top-level entity's `x`/`y`, as before).
 - `Entity::script: Option<PathBuf>` is now `Entity::scripts: Vec<PathBuf>`,
   stored in scene files as `"scripts"`; files with the old `"script"` still
   load. `Entity::set_script` makes a script the entity's only one instead of

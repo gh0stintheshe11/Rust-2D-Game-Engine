@@ -337,50 +337,65 @@ impl GuiState {
         self.scene_panel_selected_item = ScenePanelSelectedItem::None;
     }
 
-    fn entity(&self, scene_id: Uuid, entity_id: Uuid) -> Option<&Entity> {
-        self.scene_manager
-            .as_ref()?
-            .get_scene(scene_id)?
-            .get_entity(entity_id)
-            .ok()
-    }
-
-    /// Copy an entity: remembered for the Paste menu item, and returned as
-    /// text for the system clipboard (see [`crate::clipboard`]).
+    /// Copy an entity, with everything under it: remembered for the Paste
+    /// menu item, and returned as text for the system clipboard (see
+    /// [`crate::clipboard`]).
     pub fn copy_entity(&mut self, scene_id: Uuid, entity_id: Uuid) -> Option<String> {
-        let entity = self.entity(scene_id, entity_id)?;
-        let text = crate::clipboard::to_clipboard_text(entity, &self.project_path);
-        LOGGER.info(format!("Copied '{}'", entity.name));
+        let scene = self.scene_manager.as_ref()?.get_scene(scene_id)?;
+        let entities = scene.subtree_entities(entity_id);
+        let first = entities.first()?;
+        let text = crate::clipboard::to_clipboard_text(&entities, &self.project_path);
+        LOGGER.info(format!("Copied '{}'", first.name));
         self.copied_entity = Some(text.clone());
         Some(text)
     }
 
-    /// Paste the entity last copied in this editor into a scene.
+    /// Paste the entity last copied in this editor into a scene, top-level.
     pub fn paste_copied_entity(&mut self, scene_id: Uuid) -> Option<Uuid> {
         let text = self.copied_entity.as_deref()?;
-        let entity = crate::clipboard::from_clipboard_text(text, &self.project_path)?;
-        self.paste_entity(scene_id, entity)
+        let entities = crate::clipboard::from_clipboard_text(text, &self.project_path)?;
+        self.paste_entities(scene_id, entities, true)
     }
 
-    /// Put a copy of an entity into its own scene (see
-    /// [`paste_entity`](Self::paste_entity)).
+    /// Put a copy of an entity, with everything under it, into its own
+    /// scene, beside it (under the same parent; see
+    /// [`paste_entities`](Self::paste_entities)).
     pub fn duplicate_entity(&mut self, scene_id: Uuid, entity_id: Uuid) -> Option<Uuid> {
-        let entity = self.entity(scene_id, entity_id)?.clone();
-        self.paste_entity(scene_id, entity)
+        let scene = self.scene_manager.as_ref()?.get_scene(scene_id)?;
+        let entities = scene.subtree_entities(entity_id);
+        self.paste_entities(scene_id, entities, false)
     }
 
-    /// Add `entity` to a scene with a new id, select it, and record one
-    /// undo step. A copy that would exactly cover an entity of the same name
-    /// (a duplicate, or a paste into the scene it was copied from) moves by
-    /// [`COPY_OFFSET`] until it doesn't, so repeated copies cascade.
-    pub fn paste_entity(&mut self, scene_id: Uuid, mut entity: Entity) -> Option<Uuid> {
+    /// Add copies of `entities` (an entity, then everything under it) to a
+    /// scene with new ids, select the first, and record one undo step. It
+    /// goes top-level if `top_level` or if its parent isn't in the scene,
+    /// otherwise beside the entity it was copied from. A copy that would
+    /// exactly cover an entity of the same name (a duplicate, or a paste
+    /// into the scene it was copied from) moves by [`COPY_OFFSET`] until it
+    /// doesn't, so repeated copies cascade; what's under it comes along.
+    pub fn paste_entities(
+        &mut self,
+        scene_id: Uuid,
+        entities: Vec<Entity>,
+        top_level: bool,
+    ) -> Option<Uuid> {
         let scene = self.scene_manager.as_mut()?.get_scene_mut(scene_id)?;
-        let (mut x, mut y) = (entity.get_x(), entity.get_y());
-        while scene
-            .entities
-            .values()
-            .any(|other| other.name == entity.name && other.get_x() == x && other.get_y() == y)
+        let mut entities = rust_2d_game_engine::scene::with_new_ids(entities);
+        let entity = entities.first_mut()?;
+        if top_level
+            || entity
+                .parent
+                .is_some_and(|parent| !scene.entities.contains_key(&parent))
         {
+            entity.parent = None;
+        }
+        let (mut x, mut y) = (entity.get_x(), entity.get_y());
+        while scene.entities.values().any(|other| {
+            other.name == entity.name
+                && other.parent == entity.parent
+                && other.get_x() == x
+                && other.get_y() == y
+        }) {
             x += COPY_OFFSET;
             y += COPY_OFFSET;
         }
@@ -389,13 +404,47 @@ impl GuiState {
         if entity.get_vector2("position").is_some() {
             let _ = entity.set_or_create_attribute("position", AttributeValue::Vector2(x, y));
         }
-        entity.id = Uuid::new_v4();
         let id = entity.id;
         LOGGER.info(format!("Pasted '{}'", entity.name));
-        scene.entities.insert(id, entity);
+        scene.insert_subtree(entities);
         self.select_entity(scene_id, id);
         self.commit_change();
         Some(id)
+    }
+
+    /// Put an entity under another (`None`: make it top-level), where it is
+    /// in the world, and record an undo step. What can't be (under itself,
+    /// say) is reported in the console. Returns whether it moved.
+    pub fn reparent_entity(
+        &mut self,
+        scene_id: Uuid,
+        entity_id: Uuid,
+        parent: Option<Uuid>,
+    ) -> bool {
+        let Some(scene) = self
+            .scene_manager
+            .as_mut()
+            .and_then(|manager| manager.get_scene_mut(scene_id))
+        else {
+            return false;
+        };
+        let Ok(entity) = scene.get_entity(entity_id) else {
+            return false;
+        };
+        if entity.parent == parent {
+            return false;
+        }
+        let name = entity.name.clone();
+        match scene.set_parent(entity_id, parent) {
+            Ok(()) => {
+                self.commit_change();
+                true
+            }
+            Err(e) => {
+                LOGGER.warning(format!("Can't move '{}' there: {}", name, e));
+                false
+            }
+        }
     }
 
     /// The scene a new entity should go into: the selected scene, or the

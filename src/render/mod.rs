@@ -7,7 +7,7 @@
 
 use crate::logger::LOGGER;
 use crate::physics::{ColliderOutline, ColliderShape};
-use crate::scene::{Entity, Scene, Tilemap};
+use crate::scene::{Entity, ParentCache, Scene, Tilemap, WorldTransform};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -399,6 +399,8 @@ impl CameraFrame {
 /// camera (missing, or a size or zoom that isn't positive).
 pub fn camera_frame(scene: &Scene) -> Option<CameraFrame> {
     let camera = scene.get_entity(scene.default_camera?).ok()?;
+    // A camera under a parent (the player) goes where it takes it
+    let center = scene.world_transform_of(camera);
     let zoom = camera.get_camera_zoom();
     let size = (camera.get_camera_width(), camera.get_camera_height());
     let world_size = (size.0 / zoom, size.1 / zoom);
@@ -410,10 +412,7 @@ pub fn camera_frame(scene: &Scene) -> Option<CameraFrame> {
         return None;
     }
     Some(CameraFrame {
-        world_min: (
-            camera.get_x() - world_size.0 / 2.0,
-            camera.get_y() - world_size.1 / 2.0,
-        ),
+        world_min: (center.x - world_size.0 / 2.0, center.y - world_size.1 / 2.0),
         world_size,
         size,
     })
@@ -584,18 +583,21 @@ impl RenderEngine {
     }
 
     /// Build the z-sorted (ascending) draw queue for the scene's entities
-    /// that have an image and are inside the viewport. Hidden and inactive
+    /// that have an image and are inside the viewport, each where it is in
+    /// the world (a child where its parents take it). Hidden and inactive
     /// entities are left out, or with [`set_show_hidden`](Self::set_show_hidden)
     /// drawn faded.
     pub fn render(&mut self, scene: &Scene) -> Vec<RenderQueueEntry> {
         let mut render_queue = Vec::new();
+        // Each parent is worked out once, however many children it has
+        let mut parents = ParentCache::default();
 
         for (entity_id, entity) in &scene.entities {
-            let shown = scene.is_visible(entity);
+            let shown = scene.is_visible_cached(entity, &mut parents);
             if !shown && !self.show_hidden {
                 continue;
             }
-            let Some(mut entry) = self.entity_entry(*entity_id, entity) else {
+            let Some(mut entry) = self.entity_entry(*entity_id, entity, scene, &mut parents) else {
                 continue;
             };
             if !shown {
@@ -612,23 +614,31 @@ impl RenderEngine {
         render_queue
     }
 
-    /// What draws an entity: its sprite, tilemap or particles, if any are
-    /// on screen.
-    fn entity_entry(&mut self, entity_id: Uuid, entity: &Entity) -> Option<RenderQueueEntry> {
+    /// What draws an entity of `scene`, where it is in the world: its
+    /// sprite, tilemap or particles, if any are on screen.
+    fn entity_entry(
+        &mut self,
+        entity_id: Uuid,
+        entity: &Entity,
+        scene: &Scene,
+        parents: &mut ParentCache,
+    ) -> Option<RenderQueueEntry> {
         if let Some(tilemap) = &entity.tilemap {
-            return self.tilemap_entry(entity_id, entity, tilemap);
+            let world = scene.world_transform_cached(entity, parents);
+            return self.tilemap_entry(entity_id, entity, tilemap, world);
         }
         // An emitter's image is its particles' texture
         if is_particle_emitter(entity) {
-            return Some(self.emitter_entry(entity_id, entity));
+            let world = scene.world_transform_cached(entity, parents);
+            return Some(self.emitter_entry(entity_id, entity, world));
         }
         let image_path = entity.get_image(0).ok()?;
         let texture_id = self.load_texture(image_path)?;
         let texture_info = self.texture_cache.get(&texture_id)?;
+        // Worked out only for what draws something
+        let world = scene.world_transform_cached(entity, parents);
 
-        let rotation = entity
-            .get_float("rotation")
-            .map_or(0.0, |degrees| degrees.to_radians());
+        let rotation = world.rotation.to_radians();
         let scale = entity.get_vector2("scale").unwrap_or((1.0, 1.0));
 
         let (mut uv, pixel_size) = sprite_frame(entity, texture_info.dimensions);
@@ -639,9 +649,7 @@ impl RenderEngine {
             std::mem::swap(&mut uv.min.y, &mut uv.max.y);
         }
 
-        let screen_pos = self
-            .camera
-            .world_to_screen((entity.get_x(), entity.get_y()));
+        let screen_pos = self.camera.world_to_screen((world.x, world.y));
         let width = pixel_size.0 * self.camera.zoom * scale.0;
         let height = pixel_size.1 * self.camera.zoom * scale.1;
 
@@ -658,18 +666,20 @@ impl RenderEngine {
             uv,
             tint: self.sprite_tint(entity),
             rotation,
-            z: entity.get_z(),
+            z: world.z,
             quads: None,
         })
     }
 
-    /// The render queue entry of a tilemap: its tiles inside the viewport,
-    /// or `None` when none are (or the tileset can't be loaded).
+    /// The render queue entry of a tilemap at `world` (unturned): its tiles
+    /// inside the viewport, or `None` when none are (or the tileset can't be
+    /// loaded).
     fn tilemap_entry(
         &mut self,
         entity_id: Uuid,
         entity: &Entity,
         tilemap: &Tilemap,
+        world: WorldTransform,
     ) -> Option<RenderQueueEntry> {
         if tilemap.tileset.as_os_str().is_empty() {
             return None;
@@ -677,7 +687,7 @@ impl RenderEngine {
         let texture_id = self.load_texture(&tilemap.tileset)?;
         let image_size = self.texture_cache.get(&texture_id)?.dimensions;
         let tile = (tilemap.tile_size.0 as f32, tilemap.tile_size.1 as f32);
-        let origin = (entity.get_x(), entity.get_y());
+        let origin = (world.x, world.y);
         let zoom = self.camera.zoom.max(f32::MIN_POSITIVE);
 
         // The cells the viewport shows
@@ -730,7 +740,7 @@ impl RenderEngine {
             uv: FULL_UV,
             tint,
             rotation: 0.0,
-            z: entity.get_z(),
+            z: world.z,
             quads: Some(tiles),
         })
     }
@@ -906,7 +916,8 @@ impl RenderEngine {
         if zoom <= 0.0 {
             return Vec::new();
         }
-        let (x, y) = (camera.get_x(), camera.get_y());
+        let center = scene.world_transform_of(camera);
+        let (x, y) = (center.x, center.y);
         let half_w = camera.get_camera_width() / zoom / 2.0;
         let half_h = camera.get_camera_height() / zoom / 2.0;
 

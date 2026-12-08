@@ -20,31 +20,89 @@ fn entity_named<'a>(scene: &'a Scene, name: &str) -> Option<&'a Entity> {
     scene.entities.values().find(|entity| entity.name == name)
 }
 
-/// The entity a `spawn` template names: `"Scene/Entity"`, or `"Entity"`
-/// looked up in the scene `scene_id` first, then in the other scenes.
+/// The entity a `spawn` template names, with its scene: `"Scene/Entity"`,
+/// or `"Entity"` looked up in the scene `scene_id` first, then in the other
+/// scenes.
 fn find_template<'a>(
     templates: &'a SceneManager,
     scene_id: Uuid,
     template: &str,
-) -> Option<&'a Entity> {
+) -> Option<(&'a Scene, &'a Entity)> {
+    let named = |scene: &'a Scene, name: &str| Some((scene, entity_named(scene, name)?));
     if let Some((scene_name, entity_name)) = template.split_once('/')
         && let Some(found) = templates
             .scenes
             .values()
             .filter(|scene| scene.name == scene_name)
-            .find_map(|scene| entity_named(scene, entity_name))
+            .find_map(|scene| named(scene, entity_name))
     {
         return Some(found);
     }
     templates
         .get_scene(scene_id)
-        .and_then(|scene| entity_named(scene, template))
+        .and_then(|scene| named(scene, template))
         .or_else(|| {
             templates
                 .scenes
                 .values()
-                .find_map(|scene| entity_named(scene, template))
+                .find_map(|scene| named(scene, template))
         })
+}
+
+/// Run the `on_destroy(scene_id, entity_id)` hooks of an entity of the
+/// playing scene about to be removed, if it's still there and its hooks
+/// aren't running already (removing it again from them doesn't run them
+/// again). No borrow is held while they run: they may use any binding.
+fn run_on_destroy(
+    lua: &mlua::Lua,
+    runner: &super::instances::Runner,
+    manager: &RefCell<SceneManager>,
+    destroying: &RefCell<HashSet<Uuid>>,
+    scene_id: Uuid,
+    entity_id: Uuid,
+) {
+    let scripts = manager
+        .borrow()
+        .get_scene(scene_id)
+        .and_then(|scene| scene.entities.get(&entity_id))
+        .map(|entity| entity.scripts.clone())
+        .unwrap_or_default();
+    if scripts.is_empty() || !destroying.borrow_mut().insert(entity_id) {
+        return;
+    }
+    let (scene_arg, entity_arg) = (scene_id.to_string(), entity_id.to_string());
+    for path in &scripts {
+        let key = InstanceKey {
+            entity: entity_id,
+            script: runner.id(path),
+        };
+        let Some(script) = runner.script(key.script) else {
+            continue;
+        };
+        let Some(hook) = script.on_destroy_fn.clone() else {
+            continue;
+        };
+        // Hooks see an initialized instance
+        if !runner.ensure_initialized(lua, key, scene_id, &script) {
+            continue;
+        }
+        let result = runner.hook_in(
+            lua,
+            key,
+            &script,
+            &hook,
+            (scene_arg.as_str(), entity_arg.as_str()),
+        );
+        if let Err(e) = result {
+            LOGGER.error(format!(
+                "Script on_destroy() error for entity {} ({}): {}",
+                entity_id,
+                runner.path(key.script).display(),
+                e
+            ));
+        }
+    }
+    destroying.borrow_mut().remove(&entity_id);
 }
 
 impl LuaScripting {
@@ -74,11 +132,12 @@ impl LuaScripting {
                 })?;
         globals.set("add_entity", add_entity)?;
 
-        // remove_entity(scene_id, entity_id) -> whether it was there. In the
-        // playing scene, the on_destroy(scene_id, entity_id) of each of its
-        // scripts runs first, while the entity is still there to read (where
-        // it was, say); its physics body goes with it, so it doesn't linger
-        // as an invisible obstacle
+        // remove_entity(scene_id, entity_id) -> whether it was there. It goes
+        // with everything under it. In the playing scene, the
+        // on_destroy(scene_id, entity_id) of each of their scripts runs
+        // first (parents first), while they're still there to read (where
+        // they were, say); their physics bodies go with them, so they don't
+        // linger as invisible obstacles
         let manager = Rc::clone(scene_manager);
         let physics = Rc::clone(physics_engine);
         let runner = self.runner.clone();
@@ -90,75 +149,53 @@ impl LuaScripting {
                 .create_function(move |lua, (scene_id, entity_id): (String, String)| {
                     let scene_uuid = parse_uuid(&scene_id, "scene")?;
                     let entity_uuid = parse_uuid(&entity_id, "entity")?;
-                    let scripts = {
-                        let manager = manager.borrow();
-                        let playing = manager.active_scene == Some(scene_uuid);
-                        manager
-                            .get_scene(scene_uuid)
-                            .and_then(|scene| scene.get_entity(entity_uuid).ok())
-                            .filter(|_| playing)
-                            .map(|entity| entity.scripts.clone())
-                            .unwrap_or_default()
+                    let failed = |e: String| {
+                        mlua::Error::external(format!(
+                            "Failed to delete entity '{}': {}",
+                            entity_uuid, e
+                        ))
                     };
-                    let keys: Vec<InstanceKey> = scripts
-                        .iter()
-                        .map(|path| InstanceKey {
-                            entity: entity_uuid,
-                            script: runner.id(path),
-                        })
-                        .collect();
-                    let first = destroying.borrow_mut().insert(entity_uuid);
-                    if first {
-                        // No borrow is held while the hooks run: they may use
-                        // any binding, this one too
-                        for &key in &keys {
-                            let Some(script) = runner.script(key.script) else {
-                                continue;
-                            };
-                            let Some(hook) = script.on_destroy_fn.clone() else {
-                                continue;
-                            };
-                            // Hooks see an initialized instance
-                            if !runner.ensure_initialized(lua, key, scene_uuid, &script) {
-                                continue;
-                            }
-                            let result = runner.hook_in(
-                                lua,
-                                key,
-                                &script,
-                                &hook,
-                                (scene_id.as_str(), entity_id.as_str()),
-                            );
-                            if let Err(e) = result {
-                                LOGGER.error(format!(
-                                    "Script on_destroy() error for entity {} ({}): {}",
-                                    entity_uuid,
-                                    runner.path(key.script).display(),
-                                    e
-                                ));
-                            }
+                    let (doomed, playing) = {
+                        let manager = manager.borrow();
+                        let scene = manager.get_scene(scene_uuid).ok_or_else(|| {
+                            mlua::Error::external(format!("Scene '{}' not found", scene_uuid))
+                        })?;
+                        scene.check_deletable(entity_uuid).map_err(failed)?;
+                        (
+                            scene.subtree(entity_uuid),
+                            manager.active_scene == Some(scene_uuid),
+                        )
+                    };
+                    if playing {
+                        for id in doomed {
+                            run_on_destroy(lua, &runner, &manager, &destroying, scene_uuid, id);
                         }
-                        destroying.borrow_mut().remove(&entity_uuid);
                     }
-                    let removed = {
+                    let gone = {
                         let mut manager = manager.borrow_mut();
                         let scene = manager.get_scene_mut(scene_uuid).ok_or_else(|| {
                             mlua::Error::external(format!("Scene '{}' not found", scene_uuid))
                         })?;
-                        scene.delete_entity(entity_uuid).map_err(|e| {
-                            mlua::Error::external(format!(
-                                "Failed to delete entity '{}': {}",
-                                entity_uuid, e
-                            ))
-                        })?
+                        // As it is now: the hooks may have changed it
+                        let gone: Vec<(Uuid, Vec<std::path::PathBuf>)> = scene
+                            .subtree(entity_uuid)
+                            .into_iter()
+                            .filter_map(|id| Some((id, scene.entities.get(&id)?.scripts.clone())))
+                            .collect();
+                        scene.delete_entity(entity_uuid).map_err(failed)?;
+                        gone
                     };
-                    if removed {
-                        physics.borrow_mut().remove_entity(entity_uuid);
-                        for key in keys {
-                            runner.forget_instance(key);
+                    let mut physics = physics.borrow_mut();
+                    for (id, scripts) in &gone {
+                        physics.remove_entity(*id);
+                        for path in scripts {
+                            runner.forget_instance(InstanceKey {
+                                entity: *id,
+                                script: runner.id(path),
+                            });
                         }
                     }
-                    Ok(removed)
+                    Ok(!gone.is_empty())
                 })?;
         globals.set("remove_entity", remove_entity)?;
 
@@ -233,11 +270,10 @@ impl LuaScripting {
                                 e
                             ))
                         })?;
-                        physics.borrow_mut().set_position(
-                            entity_uuid,
-                            entity.get_x(),
-                            entity.get_y(),
-                        );
+                        let world = scene.world_transform(entity_uuid).unwrap_or_default();
+                        physics
+                            .borrow_mut()
+                            .set_position(entity_uuid, world.x, world.y);
                         Ok(())
                     },
                 )?;
@@ -267,7 +303,11 @@ impl LuaScripting {
                     .set_x(x)
                     .and_then(|_| entity.set_y(y))
                     .map_err(|e| mlua::Error::external(format!("Failed to set position: {}", e)))?;
-                physics.borrow_mut().set_position(entity_uuid, x, y);
+                // A child's x / y are relative to its parent
+                let world = scene.world_transform(entity_uuid).unwrap_or_default();
+                physics
+                    .borrow_mut()
+                    .set_position(entity_uuid, world.x, world.y);
                 Ok(())
             },
         )?;
@@ -524,9 +564,10 @@ impl LuaScripting {
                     .modify_attribute(attr_id, None, None, Some(new_value))
                     .map_err(mlua::Error::external)?;
                 if matches!(name.as_str(), "x" | "y" | "position") {
+                    let world = scene.world_transform(entity_uuid).unwrap_or_default();
                     physics
                         .borrow_mut()
-                        .set_position(entity_uuid, entity.get_x(), entity.get_y());
+                        .set_position(entity_uuid, world.x, world.y);
                 }
                 Ok(())
             },
@@ -619,10 +660,11 @@ impl LuaScripting {
         globals.set("change_scene", change_scene)?;
 
         // spawn(scene_id, template, x, y) -> id of a copy of the template
-        // entity with its top-left at (x, y). Templates are copied as they
-        // were when the game started, so a template scene that never plays
-        // works as a prefab library. Copies in the active scene get their
-        // physics body right away.
+        // entity, with everything under it, its top-left at (x, y) in the
+        // world (top-level). Templates are copied as they were when the
+        // game started, so a template scene that never plays works as a
+        // prefab library. Copies in the active scene get their physics
+        // bodies right away.
         let templates = Rc::new(scene_manager.borrow().clone());
         let manager = Rc::clone(scene_manager);
         let physics = Rc::clone(physics_engine);
@@ -635,28 +677,38 @@ impl LuaScripting {
                     )));
                 }
                 let scene_uuid = parse_uuid(&scene_id, "scene")?;
-                let mut entity = find_template(&templates, scene_uuid, &template)
-                    .ok_or_else(|| spawn_error(format!("no entity '{}' to copy", template)))?
-                    .clone();
-                entity.id = Uuid::new_v4();
-                entity.set_x(x).map_err(spawn_error)?;
-                entity.set_y(y).map_err(spawn_error)?;
-                if entity.get_vector2("position").is_some() {
-                    entity
-                        .set_or_create_attribute("position", AttributeValue::Vector2(x, y))
+                let (template_scene, template) =
+                    find_template(&templates, scene_uuid, &template)
+                        .ok_or_else(|| spawn_error(format!("no entity '{}' to copy", template)))?;
+                let mut copies = template_scene.copy_subtree(template.id);
+                let Some(root) = copies.first_mut() else {
+                    return Err(spawn_error(format!(
+                        "no entity '{}' to copy",
+                        template.name
+                    )));
+                };
+                root.parent = None;
+                root.set_x(x).map_err(spawn_error)?;
+                root.set_y(y).map_err(spawn_error)?;
+                if root.get_vector2("position").is_some() {
+                    root.set_or_create_attribute("position", AttributeValue::Vector2(x, y))
                         .map_err(spawn_error)?;
                 }
+                let id = root.id;
+                let ids: Vec<Uuid> = copies.iter().map(|copy| copy.id).collect();
 
                 let mut manager = manager.borrow_mut();
                 let is_active = manager.active_scene == Some(scene_uuid);
                 let scene = manager
                     .get_scene_mut(scene_uuid)
                     .ok_or_else(|| spawn_error(format!("scene '{}' not found", scene_uuid)))?;
+                scene.insert_subtree(copies);
                 if is_active {
-                    physics.borrow_mut().add_entity(&entity);
+                    let mut physics = physics.borrow_mut();
+                    for copy in ids.iter().filter_map(|id| scene.entities.get(id)) {
+                        physics.add_scene_entity(scene, copy);
+                    }
                 }
-                let id = entity.id;
-                scene.entities.insert(id, entity);
                 Ok(id.to_string())
             },
         )?;

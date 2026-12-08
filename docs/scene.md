@@ -5,15 +5,17 @@ component tables or systems. A `SceneManager` owns `Scene`s, a `Scene` owns
 `Entity`s, and an `Entity` is a bag of named, typed `Attribute`s plus lists of
 resource paths (images, sounds, scripts). Engine systems recognize entities
 by the attributes they carry (physics reads `has_gravity`, the renderer reads
-`x`/`y`/`z`, …). An entity is **visible** (drawn) and **active** (taking part in the game)
-unless set otherwise, and carries **tags**, labels scripts find entities by
-(`"enemy"`): 1 to `MAX_TAG_CHARS` (64) characters, without commas or spaces
-around them. A hidden entity still plays; an inactive one is set aside: it
-isn't drawn, its physics body is disabled, its scripts' hooks don't run and
-its animations and emitters stand still. Systems ask `Scene::is_visible` and
-`Scene::is_active` rather than reading the fields, which leaves room for
-what else decides it. Scene files leave out `visible` and `active` while
-true, and `tags` while empty.
+`x`/`y`/`z`, …). An entity can be put under another, its **parent** (see
+[below](#parents-and-children)). An entity is **visible** (drawn) and
+**active** (taking part in the game) unless set otherwise, and carries
+**tags**, labels scripts find entities by (`"enemy"`): 1 to `MAX_TAG_CHARS`
+(64) characters, without commas or spaces around them. A hidden entity still
+plays; an inactive one is set aside: it isn't drawn, its physics body is
+disabled, its scripts' hooks don't run and its animations and emitters stand
+still. Systems ask `Scene::is_visible` and `Scene::is_active` rather than
+reading the fields: an entity is also hidden or inactive while its parent
+is. Scene files leave out `visible` and `active` while true, `tags` while
+empty and `parent` for top-level entities.
 
 Everything serializes with serde; `IndexMap`s keep a
 deterministic order in memory and on disk. An entity's scripts are stored as
@@ -28,6 +30,7 @@ graph TD
     SC -.->|refs by id| SH
     E --> A["Attributes (name → typed value)"]
     E --> R["Resource paths (images, sounds, scripts)"]
+    E -.->|parent| E
 ```
 
 ## Types
@@ -36,7 +39,9 @@ graph TD
 |---|---|
 | `SceneManager` | Scenes (keyed by their id), cross-scene shared entities, the active scene |
 | `Scene` | Entities and shared-entity references; creates a `main_camera` entity on construction (`default_camera`) |
-| `Entity` | `id`, `name`, `attributes`, `images`, `sounds`, `scripts` (run in order, each as an instance of its own; see [scripting.md](scripting.md#instances-and-self)), `visible`, `active`, `tags` (see below) |
+| `Entity` | `id`, `name`, `attributes`, `images`, `sounds`, `scripts` (run in order, each as an instance of its own; see [scripting.md](scripting.md#instances-and-self)), `visible`, `active`, `tags`, `parent` (see below) |
+| `WorldTransform` | Where an entity is in the world, or its own transform relative to its parent: `x`, `y`, `rotation` (degrees), `z` |
+| `ParentCache` | Parents worked out once, for a pass over many entities |
 | `Attribute` | `{id, name, data_type, value}` |
 | `AttributeType` / `AttributeValue` | `Integer(i32)`, `Float(f32)`, `String`, `Boolean(bool)`, `Vector2(f32, f32)` |
 | `PhysicsProperties` | Settings for `Entity::new_physical` / `Scene::create_physical_entity` |
@@ -69,6 +74,53 @@ animation, a tint, a particle emitter, … Each has a group ("Physics",
 attributes the entity lacks (existing ones keep their values) and returns how
 many it added; `has_preset` tells whether the entity has them all. The editor
 lists them in the inspector's Add Feature menu.
+
+## Parents and children
+
+An entity can be put under another of its scene, its **parent**
+(`Entity::parent`). Its `x`, `y`, `rotation` and `z` are then relative to
+its parent's: it moves, turns and is drawn along with it, and it's active
+and visible only while its parent is. Entities nest at most
+`MAX_HIERARCHY_DEPTH` (64) deep.
+
+- `world_transform(id)` / `world_transform_of(entity)` give where an entity
+  is in the world, a `WorldTransform`; `WorldTransform::local(entity)` is
+  its own. Positions and z add up. Under a turned parent, a child's middle
+  turns around its parent's middle, so it stays where it is on its parent.
+  An entity's middle is its top-left corner plus half its size,
+  `entity_size(entity)`: its `collider_width` × `collider_height`, or else
+  its first image's size (one frame's, for a sprite sheet) times `scale`;
+  sizes are only looked up under a turned parent, the image's from its
+  header the first time (`image_size`; `forget_image_sizes` clears them,
+  which the runtime does when a game starts). `local_transform_for` undoes
+  it, and `set_world_position(id, x, y)` places an entity in the world
+  through its own `x`/`y`.
+- `set_parent(child, parent)` puts an entity under another (`None`:
+  top-level) where it is in the world: its own transform changes.
+  `attach(child, parent)` keeps its own transform, so it goes to its new
+  parent's place (a new child at 0, 0 sits where its parent is). Both
+  refuse what `check_parent` refuses: the entity itself, an entity under
+  it, or nesting too deep.
+- `parent(entity)`, `children(id)` (in the scene's order), `subtree(id)`
+  (the entity, then everything under it), `subtree_entities(id)` (clones),
+  `is_ancestor(ancestor, id)`, `depth(entity)`.
+- `delete_entity` deletes everything under the entity too, and refuses an
+  entity the default camera is under (`check_deletable`).
+- `copy_subtree(id)` copies an entity and everything under it with new ids,
+  the copy under the same parent; `with_new_ids` renews the ids of any such
+  list, parents among them followed. `insert_subtree` adds one, after the
+  parent's other children (at the end for a top-level one).
+
+The scene keeps each subtree together, parents first, in its order:
+`set_parent` and `attach` move an entity's subtree after its new parent's,
+and `repair_hierarchy` restores the order after fixing what a hand-edited
+file may get wrong (a parent that isn't in the scene, the entity itself, a
+loop of parents, nesting too deep: the entity becomes top-level; the
+project loader reports what it fixed). So children are drawn over their
+parent at the same `z`, and run their scripts after it.
+
+A pass over many entities (drawing a scene) works each parent out once with
+a `ParentCache`: `world_transform_cached` and `is_visible_cached`.
 
 ## Tilemaps
 
@@ -142,8 +194,12 @@ tilemaps are drawn and collide.
   finite (JSON can't store infinity or NaN). `create_attribute` and
   `modify_attribute` enforce this; scene files that contain `null` numbers
   (written by older versions) load them as 0 with a warning.
-- Deleting the active scene or the default camera, or a shared entity that a
-  scene still references, is refused.
+- Deleting the active scene or the default camera (or an entity it's under),
+  or a shared entity that a scene still references, is refused.
+- An entity's parent is another entity of its scene, with no loop of
+  parents, at most `MAX_HIERARCHY_DEPTH` deep, and each subtree is together
+  in the scene's order, parents first. `set_parent` and `attach` keep this;
+  `repair_hierarchy` restores it (the project loader calls it).
 
 These invariants hold for code that goes through the methods; the fields are
 public, so code writing them directly is responsible for keeping them.
@@ -155,7 +211,9 @@ public, so code writing them directly is responsible for keeping them.
   active scene (`set_active_scene`, `get_active_scene[_mut]`,
   `clear_active_scene`), `repair_ids`.
 - **`Scene`**: `is_active(entity)` and `is_visible(entity)`, what the
-  engine's systems ask (see below), entity CRUD (`create_entity`, `delete_entity`, `list_entity`,
+  engine's systems ask (see above), parents and children (see
+  [above](#parents-and-children)), entity CRUD (`create_entity`,
+  `delete_entity`, `list_entity`,
   `get_entity[_mut]`), `create_camera`, `create_physical_entity`, shared-entity
   references, batch attribute writes (`update_entity_attribute[s]`; a failing
   update doesn't block the others).
@@ -192,3 +250,11 @@ player.set_script(project_dir.join("assets/scripts/player.lua"))?;
   Float, indistinguishable from an actual 0.
 - Shared entities exist in the data model but are not used by physics,
   rendering or scripting.
+- Children inherit their parent's position, rotation, z and whether it's
+  active and visible, but not its `scale`, `flip_x` / `flip_y`, `opacity` or
+  `tint`.
+- Under a turned parent, a child's place depends on both entities' sizes.
+  An image's size is read once until the next game starts: an image file
+  changed while editing places children of turned entities by its old
+  size until then.
+- Finding an entity's children goes through the scene's entities.

@@ -346,9 +346,10 @@ impl LuaScripting {
                         moved |= matches!(name.as_str(), "x" | "y");
                     }
                 }
-                if moved {
-                    let (x, y) = (entity.get_x(), entity.get_y());
-                    physics.borrow_mut().set_position(tween.entity, x, y);
+                if moved && let Some(world) = scene.world_transform(tween.entity) {
+                    physics
+                        .borrow_mut()
+                        .set_position(tween.entity, world.x, world.y);
                 }
                 if done {
                     finished.push(tween.id);

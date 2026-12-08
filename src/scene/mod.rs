@@ -3,9 +3,9 @@
 //! ```text
 //! SceneManager
 //! └── Scene (many, plus cross-scene shared entities)
-//!     └── Entity (many)
+//!     └── Entity (many, each maybe the child of another: see hierarchy)
 //!         ├── Attributes: named, typed values (x, y, z, user-defined, ...)
-//!         └── Resource paths: images, sounds, one script
+//!         └── Resource paths: images, sounds, scripts
 //! ```
 //!
 //! This is not an archetype/columnar ECS: an entity is a bag of named
@@ -15,13 +15,17 @@
 mod archetype;
 mod attribute;
 mod entity;
+mod hierarchy;
 mod manager;
+mod size;
 mod tilemap;
 
 pub use archetype::{AttributePreset, PHYSICS_ATTRIBUTES, attribute_presets};
 pub use attribute::{Attribute, AttributeType, AttributeValue};
 pub use entity::{Entity, MAX_TAG_CHARS, PhysicsProperties, validate_tag};
+pub use hierarchy::{MAX_HIERARCHY_DEPTH, ParentCache, WorldTransform, with_new_ids};
 pub use manager::SceneManager;
+pub use size::{entity_size, forget_image_sizes, image_size};
 pub use tilemap::{
     MAX_TILE_ANIMATION_FRAMES, MAX_TILEMAP_COORDINATE, MAX_TILEMAP_SIDE, TileAnimation,
     TileCollision, Tilemap,
@@ -42,17 +46,6 @@ pub struct Scene {
 }
 
 impl Scene {
-    /// Whether an entity of the scene takes part in the game (see
-    /// [`Entity::active`]).
-    pub fn is_active(&self, entity: &Entity) -> bool {
-        entity.active
-    }
-
-    /// Whether an entity of the scene is drawn: it's active and visible.
-    pub fn is_visible(&self, entity: &Entity) -> bool {
-        entity.visible && self.is_active(entity)
-    }
-
     pub fn new(name: &str) -> Result<Self, String> {
         let mut scene = Self {
             id: Uuid::new_v4(),
@@ -84,13 +77,6 @@ impl Scene {
         let entity = Entity::new(id, name)?;
         self.entities.insert(id, entity);
         Ok(id)
-    }
-
-    pub fn delete_entity(&mut self, id: Uuid) -> Result<bool, String> {
-        if Some(id) == self.default_camera {
-            return Err("Cannot delete default camera".to_string());
-        }
-        Ok(self.entities.shift_remove(&id).is_some())
     }
 
     pub fn list_entity(&self) -> Vec<(Uuid, &str)> {

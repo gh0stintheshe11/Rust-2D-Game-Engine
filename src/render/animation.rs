@@ -69,11 +69,15 @@ pub fn parse_frames(spec: &str) -> Result<Vec<u32>, String> {
 /// invalid `animation` value); those entities are left unchanged.
 pub fn advance_animations(scene: &mut Scene, dt: f32) -> Vec<String> {
     let mut problems = Vec::new();
-    for entity in scene.entities.values_mut() {
-        // Inactive entities stand still
-        if !entity.active {
+    for index in 0..scene.entities.len() {
+        // Inactive entities stand still (children of inactive parents too)
+        let active = scene
+            .entities
+            .get_index(index)
+            .is_some_and(|(_, entity)| scene.is_active(entity));
+        let Some((_, entity)) = scene.entities.get_index_mut(index).filter(|_| active) else {
             continue;
-        }
+        };
         let Some(spec) = entity
             .get_string("animation")
             .filter(|spec| !spec.trim().is_empty())

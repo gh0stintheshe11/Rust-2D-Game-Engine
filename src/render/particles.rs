@@ -10,7 +10,7 @@
 use super::text::parse_rgba;
 use super::{FULL_UV, Quad, RenderEngine, RenderQueueEntry, TextureInfo};
 use crate::logger::LOGGER;
-use crate::scene::{AttributeValue, Entity, Scene};
+use crate::scene::{AttributeValue, Entity, Scene, WorldTransform};
 use indexmap::IndexMap;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -346,6 +346,10 @@ impl ParticleSystem {
             let Some((settings, problems)) = ParticleSettings::of(entity) else {
                 continue;
             };
+            // Where the emitter is in the world (a child where its parents
+            // take it): worked out for emitters only, as this goes through
+            // every entity every frame
+            let world = scene.world_transform_of(entity);
             for problem in problems {
                 if self.reported.insert(problem.clone()) {
                     LOGGER.warning(problem);
@@ -357,15 +361,14 @@ impl ParticleSystem {
                 .or_insert_with(|| Group::new(settings.clone()));
             group.settings = settings;
             group.texture = entity.images.first().cloned();
-            group.z = entity.get_z();
+            group.z = world.z;
             group.emitting = true;
             group.pending += group.settings.rate * dt;
             let owed = group.pending.floor();
             group.pending -= owed;
             // (A saturating conversion: huge rates are capped)
             let count = (owed as usize).min(MAX_PARTICLES - alive);
-            let origin = (entity.get_x(), entity.get_y());
-            emit(group, origin, count, &mut self.rng);
+            emit(group, (world.x, world.y), count, &mut self.rng);
             alive += count;
         }
 
@@ -467,17 +470,21 @@ impl RenderEngine {
         self.particles.clear();
     }
 
-    /// The render queue entry of an emitter in the scene: its marker square
-    /// (see [`EMITTER_MARKER_SIZE`]) and its particles, if it has any.
-    pub(super) fn emitter_entry(&mut self, id: Uuid, entity: &Entity) -> RenderQueueEntry {
+    /// The render queue entry of an emitter in the scene, at `world`: its
+    /// marker square (see [`EMITTER_MARKER_SIZE`]) and its particles, if it
+    /// has any.
+    pub(super) fn emitter_entry(
+        &mut self,
+        id: Uuid,
+        entity: &Entity,
+        world: WorldTransform,
+    ) -> RenderQueueEntry {
         let image = match self.particles.groups.get(&id) {
             Some(group) => group.texture.clone(),
             None => entity.images.first().cloned(),
         };
         let texture_id = self.particle_texture(image);
-        let center = self
-            .camera
-            .world_to_screen((entity.get_x(), entity.get_y()));
+        let center = self.camera.world_to_screen((world.x, world.y));
         let half = EMITTER_MARKER_SIZE / 2.0;
         RenderQueueEntry {
             entity_id: id,
@@ -487,7 +494,7 @@ impl RenderEngine {
             uv: FULL_UV,
             tint: egui::Color32::WHITE,
             rotation: 0.0,
-            z: entity.get_z(),
+            z: world.z,
             quads: Some(self.particle_quads(id)),
         }
     }

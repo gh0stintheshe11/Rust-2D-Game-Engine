@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{ProjectManager, write_atomically};
+use crate::logger::LOGGER;
 use crate::scene::{Entity, SceneManager};
 
 /// Asset and script paths are stored **relative to the project root** (with
@@ -35,7 +36,8 @@ impl ProjectManager {
     }
 
     /// Load `scenes/scene_manager.json`; a project without one has no
-    /// scenes yet.
+    /// scenes yet. Parents that can't be (missing, or making a loop) are
+    /// dropped, reported as warnings.
     pub fn load_scene_hierarchy(project_path: &Path) -> Result<SceneManager, String> {
         let scene_file = project_path.join("scenes").join("scene_manager.json");
         if !scene_file.exists() {
@@ -48,6 +50,12 @@ impl ProjectManager {
             .map_err(|e| format!("Failed to parse scene hierarchy: {}", e))?;
 
         scene_manager.repair_ids();
+        // Parents missing or making loops (a hand-edited file): top-level
+        for scene in scene_manager.scenes.values_mut() {
+            for problem in scene.repair_hierarchy() {
+                LOGGER.warning(problem);
+            }
+        }
         // Resolve stored paths against this machine's project location
         map_entity_paths(&mut scene_manager, |path| resolve_path(path, project_path));
 

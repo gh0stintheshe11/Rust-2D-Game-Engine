@@ -9,8 +9,10 @@ gravity `(0, 50)` pulls entities down the screen.
 
 ## Bodies and entities
 
-`PhysicsEngine::add_entity(&Entity)` builds a body from the entity's
-attributes, read by name. An inactive entity's body is built disabled:
+`PhysicsEngine::add_entity(&Entity)` builds a body from the attributes of a
+top-level entity, read by name; `add_scene_entity(&Scene, &Entity)` (which
+`load_scene` uses) places a child where its parents take it (see
+[Children](#children)). An inactive entity's body is built disabled:
 `set_enabled(entity_id, enabled)` enables and disables it as the entity is
 activated and set aside (`is_enabled` reads it). A disabled body neither
 moves nor collides, as if it were gone; its colliders draw no outlines and
@@ -26,7 +28,7 @@ no query finds them.
 | `has_collision` | Boolean | true | Attach a collider |
 | `can_rotate` | Boolean | false | Dynamic bodies may rotate; their angle is written to `rotation` |
 | `rotation` | Float (degrees) | 0 | Initial angle |
-| `collider_width` / `collider_height` | Float | sprite size | Body size; otherwise the first image's pixel size (one frame's, for a sprite sheet with `frame_size`) times `scale` |
+| `collider_width` / `collider_height` | Float | sprite size | Body size; otherwise the first image's pixel size (one frame's, for a sprite sheet with `frame_size`) times `scale`: the entity's size, `scene::entity_size` |
 | `collider_shape` | String | `"rectangle"` | `"circle"` fits a circle inside the body size |
 | `density` / `friction` / `restitution` | Float | 1.0 / 0.5 / 0.0 | Collider material |
 | `is_sensor` | Boolean | false | A trigger zone: reports overlaps without pushing anything (see below) |
@@ -41,17 +43,44 @@ mass of 1 so gravity and forces still act on them.
 ### Origin convention
 
 An entity's `x`/`y` is the **top-left corner** of its sprite (what the
-renderer and the editor use). The rigid body's origin is the **center** of the
-body size, and the collider is centered on it, so bodies rotate around the
-sprite center exactly like the renderer rotates sprites. Write-back converts
-back: `x = center.x - width / 2`, `y = center.y - height / 2`.
+renderer and the editor use), in the world for a top-level entity. The rigid
+body's origin is the **center** of the body size, and the collider is
+centered on it, so bodies rotate around the sprite center exactly like the
+renderer rotates sprites. Write-back converts back: `x = center.x - width /
+2`, `y = center.y - height / 2`.
+
+### Children
+
+A child's body is made where the scene puts it in the world (see
+[scene.md](scene.md#parents-and-children)), and is enabled while the entity
+and its parents are active. What it does depends on its kind:
+
+- A **fixed or kinematic** child, or a tilemap under a parent, is
+  **carried**: it gets a position-based kinematic body which, before every
+  step, is given the place its parents take it to, and reaches it during
+  the step, pushing what's in the way like any moving body (a platform on
+  a moving ship carries the player). A kinematic child moves at its own
+  velocity relative to its parent (`set_velocity` / `set_angular_velocity`
+  set it, `get_velocity` / `get_angular_velocity` read it), its `x`/`y` and
+  `rotation` changing; a fixed one doesn't move by itself. A carried
+  tilemap doesn't turn.
+- A **dynamic** child moves on its own, in the world: its parent moving
+  doesn't take it along (a crate falling off a moving cart). After every
+  step its `x`/`y` (and `rotation`, when it turns) are written relative to
+  its parent, once its parent's are.
+
+`refresh_bodies(scene, ids)` brings bodies up to date after their entities
+changed parents or were activated or set aside: each enabled as the scene
+says, and made again, where it is and keeping its velocity, when it starts
+or stops being carried.
 
 ```mermaid
 graph TD
     A["Scene entities (attributes)"] -->|"load_scene / add_entity"| B["rapier PhysicsWorld"]
     C["step(&mut Scene)"] --> D["Drop bodies whose entity is gone"]
     D --> E["Apply impulses from apply_force / apply_torque"]
-    E --> F["Gravity fields"]
+    E --> K["Carried bodies: where their parents take them"]
+    K --> F["Gravity fields"]
     F --> G["rapier step"]
     G --> H["Write x / y / position / rotation back"]
 ```
@@ -65,8 +94,9 @@ The runtime calls, every rendered frame:
    (`force × frame_dt`), so a force applied every frame has the same effect at
    30, 60 or 144 fps, and a force applied in one frame is never lost.
 3. `step(&mut Scene)` zero or more times (fixed timestep, default 1/60 s).
-   Each step applies the pending impulses, applies gravity fields, simulates,
-   and writes the results into the scene. Fixed bodies are not written back.
+   Each step applies the pending impulses, gives carried bodies their
+   places, applies gravity fields, simulates, and writes the results into
+   the scene. Fixed and carried bodies are not written back.
 
 `cleanup()` removes every body and restores the default gravity, so changes a
 script made with `set_gravity` don't carry over into the next Play.
@@ -157,17 +187,19 @@ body of `exclude`. A size or radius that isn't positive finds nothing.
 ## Gravity fields
 
 Every `creates_gravity` entity attracts every dynamic `has_gravity` body
-towards its body center (or its `x`/`y` if it has no body) with acceleration
+towards its body center (or where it is in the world if it has no body) with acceleration
 `gravity_strength / distance²`, independent of the attracted body's mass.
 Distances below 10 px count as 10 px.
 
 ## Public API
 
-- **Lifecycle**: `new`, `add_entity`, `remove_entity`, `load_scene`,
-  `begin_frame`, `step`, `cleanup`, `update_tilemap_cells`, `update_tilemap`
+- **Lifecycle**: `new`, `add_entity`, `add_scene_entity`, `remove_entity`,
+  `load_scene`, `refresh_bodies`, `begin_frame`, `step`, `cleanup`,
+  `update_tilemap_cells`, `update_tilemap`
 - **World**: `set_gravity` / `get_gravity`, `set_time_step` / `get_time_step`
 - **Bodies**: `get_velocity` / `set_velocity`, `apply_force`, `apply_impulse`,
-  `set_position` (teleport, keeps velocity), `body_center` (the body's
+  `set_position` (teleport to a top-left corner in the world, keeps
+  velocity), `body_center` (the body's
   position: its collider's middle, which the camera follows), `get_angular_velocity` /
   `set_angular_velocity`, `apply_torque`, `drop_through_platforms`
 - **Queries**: `get_colliding_entities` (entities currently touching, or
@@ -205,3 +237,7 @@ let touching = physics.get_colliding_entities(player_id);
   ignored.
 - Changing a physics attribute while playing has no effect until the entity is
   re-added (`add_entity_to_physics_engine` in scripts).
+- A carried body goes where its parents were before the step: under a
+  parent that's a moving body itself, it trails it by a step (1/60 s).
+- A dynamic child isn't taken along by its parent, even when the parent is
+  teleported.

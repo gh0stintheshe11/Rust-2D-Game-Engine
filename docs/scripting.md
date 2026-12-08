@@ -241,7 +241,7 @@ Drawing and animation:
 | Function | Notes |
 |---|---|
 | `play_animation(scene_id, entity_id, frames [, options])` | Play frames of the entity's sprite sheet (it needs a `frame_size`, see [render.md](render.md)): `frames` like `"0-3"` or `"0,1,2,1"`. Options: `fps` (default 10), `loop` (default true), `restart`. Playing the animation that is already playing keeps it running, so it can be called every frame; other frames, or `restart = true`, start over. Creates the animation attributes the entity lacks; invalid frames or options raise an error |
-| `emit_particles(scene_id, entity_id, count [, x, y])` | A burst of `count` particles (at most 1,000) from a particle emitter (an entity with `particle_rate`, see [render.md](render.md#particles)), at its position or at `x`, `y`. The particles play out even if the emitter is removed right after. Errors for an entity that isn't an emitter |
+| `emit_particles(scene_id, entity_id, count [, x, y])` | A burst of `count` particles (at most 1,000) from a particle emitter (an entity with `particle_rate`, see [render.md](render.md#particles)), where it is in the world or at `x`, `y`. The particles play out even if the emitter is removed right after. Errors for an entity that isn't an emitter |
 | `draw_text(text, x, y [, options])` | Draw text over the game for the current frame; call it every frame, from `update`. Numbers are converted to text. `x`/`y` (the top of the text) and sizes are in the camera frame's pixels: (0, 0) is its top-left corner, the frame is the camera's `width` × `height`, and the text scales with it like the sprites. Options: `size` (font height, default 24), `color` (`"#rrggbb"` or `"#rrggbbaa"`, default white), `align` (`"left"`, `"center"` or `"right"` of `x`; default left). Text stays on screen while the game is paused or over |
 
 ```lua
@@ -362,10 +362,10 @@ Scenes and entities:
 | Function | Notes |
 |---|---|
 | `add_entity(scene_id, name)` | Returns the new entity's id |
-| `remove_entity(scene_id, entity_id)` | Also removes the entity's physics body; returns whether it existed |
+| `remove_entity(scene_id, entity_id)` | Removes the entity and everything under it, and their physics bodies; returns whether it existed. In the playing scene, their `on_destroy` hooks run first, parents first |
 | `create_physical_entity(scene_id, name, x, y, z)` | Entity with the Physics template attributes at the given position (no body until `add_entity_to_physics_engine`) |
-| `set_x` / `set_y` / `set_z(scene_id, entity_id, value)` | Entities with a physics body are teleported (velocity is kept) |
-| `set_position(scene_id, entity_id, x, y)` | Sets x and y, teleporting the body if any; z untouched |
+| `set_x` / `set_y` / `set_z(scene_id, entity_id, value)` | Entities with a physics body are teleported (velocity is kept). A child's are relative to its parent |
+| `set_position(scene_id, entity_id, x, y)` | Sets x and y (a child's relative to its parent), teleporting the body if any; z untouched |
 | `add_image(entity_id, path)` | Active scene |
 | `set_script(entity_id, path)` | Make `path` the only script of an entity of the playing scene, in place of those it runs; it starts next frame (with `init`). The scripts it replaces stop, with their timers and tweens |
 | `add_script(entity_id, path)` | Run `path` for an entity of the playing scene too, after its other scripts, from next frame on; a script it runs already raises an error |
@@ -377,9 +377,13 @@ Scenes and entities:
 | `find_entities(scene_id [, {tag = ..., name = ..., inactive = true}])` | Ids of the scene's entities with that tag and that name (both optional), in the scene's order; only active ones unless `inactive = true` |
 | `add_tag(entity_id, tag)` / `remove_tag(entity_id, tag)` | Tag or untag an entity of the playing scene (tags are also edited in the inspector); return whether it changed. A tag is 1 to 64 characters, without commas or spaces around it |
 | `has_tag(entity_id, tag)` / `get_tags(entity_id)` | Whether an entity has a tag; its tags, `{"enemy", ...}` |
-| `set_visible(entity_id, visible)` / `is_visible(entity_id)` | Hide or show an entity of the playing scene: a hidden one still plays (its scripts run, its body collides). `is_visible` says whether it's drawn: visible and active |
-| `set_active(entity_id, active)` / `is_active(entity_id)` | Set an entity aside or bring it back: an inactive entity isn't drawn, its body neither moves nor collides (nor is found by queries), its animations stand still and its emitters give off nothing, and its scripts' hooks don't run (its `init` waits until it's active); functions `send` calls on it run, and the timers its scripts made go on (so it can reactivate itself). For pools of bullets, doors, pickups that come back |
-| `spawn(scene_id, template, x, y)` | Copy a template entity to (x, y) and return the copy's id; see [Scenes and prefabs](#scenes-and-prefabs) |
+| `set_visible(entity_id, visible)` / `is_visible(entity_id)` | Hide or show an entity of the playing scene, and what's under it: a hidden one still plays (its scripts run, its body collides). `is_visible` says whether it's drawn: visible and active, and so are its parents |
+| `set_active(entity_id, active)` / `is_active(entity_id)` | Set an entity aside or bring it back, with everything under it (`is_active` says whether it and its parents are active): an inactive entity isn't drawn, its body neither moves nor collides (nor is found by queries), its animations stand still and its emitters give off nothing, and its scripts' hooks don't run (its `init` waits until it's active); functions `send` calls on it run, and the timers its scripts made go on (so it can reactivate itself). For pools of bullets, doors, pickups that come back |
+| `spawn(scene_id, template, x, y)` | Copy a template entity, with everything under it, to (x, y) and return the copy's id; see [Scenes and prefabs](#scenes-and-prefabs) |
+| `set_parent(entity_id, parent_id)` | Put an entity under another (`nil`: make it top-level), where it is; see [Parents and children](#parents-and-children) |
+| `get_parent(entity_id)` / `get_children(entity_id)` | The id of the entity it's under, or nil; the ids of those right under it, in the scene's order |
+| `get_world_position(entity_id)` / `set_world_position(entity_id, x, y)` | `x, y` of its top-left corner in the world; move it so it's there (its body too) |
+| `get_world_rotation(entity_id)` | Its rotation and its parents' together, in degrees |
 | `change_scene(scene [, options])` | Switch to another scene, given by name or id, once the current hooks finish, or with options through a transition; an unknown scene raises an error. See [Scenes and prefabs](#scenes-and-prefabs) |
 
 Attributes:
@@ -395,6 +399,32 @@ Attributes:
 
 Game flow: `end_game()` ends the game; the runtime freezes on the current frame
 in the `Ended` state.
+
+## Parents and children
+
+An entity can be put under another, its parent: in the editor's hierarchy,
+or with `set_parent(entity_id, parent_id)`. Its `x`, `y`, `rotation` and `z`
+are then relative to its parent's, so it moves, turns and is drawn with it:
+a hat on the player, a turret on a tank, a camera that follows the player
+(the camera entity under the player entity). It's active and visible only
+while its parent is, and `remove_entity` and `spawn` take everything under
+an entity along.
+
+```lua
+-- Picked up: the sword stays where it is, and goes with the player from
+-- now on; then it's put in the player's hand, 20 px right of its corner
+set_parent(sword_id, player_id)
+set_position(scene_id, sword_id, 20, 8)
+local x, y = get_world_position(sword_id) -- where that is in the world
+set_parent(sword_id, nil)                 -- dropped, where it is
+```
+
+`get_attribute(..., "x")`, `set_x` and `set_position` read and set an
+entity's own `x` / `y`; `get_world_position` and `set_world_position` work
+in the world. A fixed or kinematic child's physics body is carried by its
+parent (a kinematic one also moves at its own velocity relative to it); a
+dynamic child falls and bounces on its own, in the world (see
+[physics.md](physics.md#children)).
 
 ## Pausing and the time scale
 
@@ -463,7 +493,7 @@ get_camera(scene_id), "x")`) puts it where the camera is painted.
 
 | Function | Notes |
 |---|---|
-| `camera_follow(entity_id [, options])` | Keep the camera on an entity of the playing scene, from this frame on, until the scene changes, the entity is removed, or `camera_follow(nil)`. An entity with a physics body is followed by its middle, one without by its `x`/`y`. Options (world units): `offset_x`, `offset_y` (aim ahead of or above it), `smoothing` (how far behind the camera lags, in seconds: the time to get about two thirds of the way; 0, the default, locks it on), `deadzone_width`, `deadzone_height` (a box in the middle of the frame the entity moves in without the camera moving), `bounds = {x = ..., y = ..., width = ..., height = ...}` (an area the frame stays inside: the level), `snap = true` (jump there at once, whatever the smoothing) |
+| `camera_follow(entity_id [, options])` | Keep the camera on an entity of the playing scene, from this frame on, until the scene changes, the entity is removed, or `camera_follow(nil)`. An entity with a physics body is followed by its middle, one without by its top-left corner, where it is in the world. Options (world units): `offset_x`, `offset_y` (aim ahead of or above it), `smoothing` (how far behind the camera lags, in seconds: the time to get about two thirds of the way; 0, the default, locks it on), `deadzone_width`, `deadzone_height` (a box in the middle of the frame the entity moves in without the camera moving), `bounds = {x = ..., y = ..., width = ..., height = ...}` (an area the frame stays inside: the level), `snap = true` (jump there at once, whatever the smoothing) |
 | `camera_shake(strength, seconds)` | Shake the camera by up to `strength` world units on each axis, fading out over `seconds` (above 0). Shakes at once don't add up: the strongest counts |
 | `get_camera(scene_id)` | The scene's camera entity id, or nil |
 
@@ -514,9 +544,10 @@ change, another transition covers the new scene again from where it is. Text
 drawn by scripts is covered too.
 
 `spawn(scene_id, template, x, y)` copies an entity, with its attributes,
-images and script, puts the copy's top-left corner at (x, y) and returns its
-id. Copies in the playing scene get their physics body right away and run
-`init` on their first frame. `template` is `"Scene/Entity"`, or `"Entity"`,
+images and scripts and everything under it, puts the copy's top-left corner
+at (x, y) in the world (top-level) and returns its id. Copies in the playing
+scene get their physics bodies right away and run `init` on their first
+frame. `template` is `"Scene/Entity"`, or `"Entity"`,
 looked up in the scene `scene_id` first and then in the others. Templates are
 copied as they were when the game started, so changing or removing them while
 playing doesn't affect the copies.

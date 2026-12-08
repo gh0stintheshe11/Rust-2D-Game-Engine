@@ -44,7 +44,11 @@ An invalid binding fails the load with an error naming it.
   makes `dir` the current project. `load_project` / `save_project` handle
   `project.epm` alone; `save_project_full` saves both files.
 - `save_scene_hierarchy` / `load_scene_hierarchy` handle
-  `scenes/scene_manager.json`.
+  `scenes/scene_manager.json`. Loading repairs what a hand-edited file may
+  get wrong: ids that don't match their keys (`repair_ids`), and parents
+  that can't be (`Scene::repair_hierarchy`: a parent missing from the
+  scene, or a loop of parents, makes the entity top-level, reported as a
+  warning).
 - `set_project_path` / `get_project_path`: the current project, which script
   bindings resolve asset paths against (`resolve_asset_path`).
 - `is_valid_project_directory(dir)`: `project.epm` exists.

@@ -207,21 +207,26 @@ impl LuaScripting {
                     }
                 };
                 let manager = manager.borrow();
-                let entity = manager
-                    .get_scene(scene_uuid)
-                    .ok_or_else(|| {
-                        emit_particles_error(format!("scene '{}' not found", scene_uuid))
-                    })?
+                let scene = manager.get_scene(scene_uuid).ok_or_else(|| {
+                    emit_particles_error(format!("scene '{}' not found", scene_uuid))
+                })?;
+                let entity = scene
                     .get_entity(entity_uuid)
                     .map_err(emit_particles_error)?;
+                // Where the emitter is in the world (a child where its
+                // parents take it)
+                let world = scene.world_transform_of(entity);
+                let origin = origin.unwrap_or((world.x, world.y));
                 // (The float-to-int conversion saturates)
                 let count = count.clamp(0.0, MAX_BURST as f64) as u32;
-                let burst = ParticleBurst::from_entity(entity, count, origin).ok_or_else(|| {
-                    emit_particles_error(format!(
-                        "entity '{}' isn't a particle emitter (it has no particle_rate)",
-                        entity.name
-                    ))
-                })?;
+                let mut burst = ParticleBurst::from_entity(entity, count, Some(origin))
+                    .ok_or_else(|| {
+                        emit_particles_error(format!(
+                            "entity '{}' isn't a particle emitter (it has no particle_rate)",
+                            entity.name
+                        ))
+                    })?;
+                burst.z = world.z;
                 let mut bursts = bursts.borrow_mut();
                 // A runaway loop can't queue more than the particles allowed
                 if count > 0 && bursts.len() < MAX_PARTICLES {

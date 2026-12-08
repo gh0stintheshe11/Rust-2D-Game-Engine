@@ -203,22 +203,22 @@ impl LuaScripting {
             return;
         };
         // An entity with a body is followed by its middle; one without, by
-        // its x / y
+        // its top-left corner, where it is in the world
         let target = rig.following().and_then(|target| {
-            let entity = scene.get_entity(target).ok()?;
+            let world = scene.world_transform(target)?;
             Some(
                 physics
                     .borrow()
                     .body_center(target)
-                    .unwrap_or((entity.get_x(), entity.get_y())),
+                    .unwrap_or((world.x, world.y)),
             )
         });
-        let Ok(camera) = scene.get_entity_mut(camera_id) else {
+        let Some(camera) = scene.world_transform(camera_id) else {
             return;
         };
-        let now = (camera.get_x(), camera.get_y());
+        let now = (camera.x, camera.y);
         let (x, y) = rig.step(self.frame_dt, now, target, frame.world_size);
-        if (x, y) != now && camera.set_x(x).is_ok() && camera.set_y(y).is_ok() {
+        if (x, y) != now && scene.set_world_position(camera_id, x, y).is_ok() {
             physics.borrow_mut().set_position(camera_id, x, y);
         }
     }

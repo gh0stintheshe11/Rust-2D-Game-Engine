@@ -27,6 +27,8 @@ pub struct PopupManager {
     pub rename_target: Option<RenameTarget>,
     pub create_popup_active: bool,
     pub create_item_type: String,
+    /// The entity a new entity goes under (Add Child Entity), if any
+    pub create_parent: Option<Uuid>,
     pub manage_assets_entity: Option<(Uuid, Uuid)>,
     pub manage_assets_popup_active: bool,
     pub resource_selection: Option<(Uuid, Uuid)>,
@@ -56,6 +58,7 @@ impl PopupManager {
             rename_target: None,
             create_popup_active: false,
             create_item_type: "Scene".to_string(),
+            create_parent: None,
             manage_assets_entity: None,
             manage_assets_popup_active: false,
             resource_selection: None,
@@ -66,6 +69,17 @@ impl PopupManager {
             pending_delete: None,
             assets_changed: false,
         }
+    }
+
+    /// Open the create popup for a new entity under `parent` (of the
+    /// selected scene).
+    pub fn start_create_child(&mut self, parent: Uuid) {
+        self.create_popup_active = true;
+        self.create_parent = Some(parent);
+        if self.create_item_type == "Scene" {
+            self.create_item_type = "Entity".to_string();
+        }
+        self.error_message.clear();
     }
 
     pub fn start_rename(&mut self, target: RenameTarget, current_name: String) {
@@ -171,7 +185,16 @@ impl PopupManager {
             .resizable(false)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                ui.label("Select item to create:");
+                // A child entity: under which entity
+                let parent_name = self.create_parent.and_then(|parent| {
+                    let manager = gui_state.scene_manager.as_ref()?;
+                    let scene = manager.get_scene(gui_state.selected_scene()?)?;
+                    Some(scene.get_entity(parent).ok()?.name.clone())
+                });
+                match &parent_name {
+                    Some(name) => ui.label(format!("Select what to create under '{}':", name)),
+                    None => ui.label("Select item to create:"),
+                };
 
                 ui.vertical(|ui| {
                     let available_width = ui.available_width();
@@ -185,6 +208,10 @@ impl PopupManager {
                     ];
 
                     for (type_name, label) in all_item_types {
+                        // A scene isn't made under an entity
+                        if parent_name.is_some() && type_name == "Scene" {
+                            continue;
+                        }
                         let is_selected = self.create_item_type == type_name;
 
                         if ui
@@ -250,6 +277,7 @@ impl PopupManager {
 
     fn reset_create_popup(&mut self) {
         self.create_popup_active = false;
+        self.create_parent = None;
         self.create_item_name.clear();
         self.error_message.clear();
     }
@@ -328,6 +356,15 @@ impl PopupManager {
             _ => scene.create_entity(&name),
         };
 
+        // Under the entity it was made for, where it is (its own x / y are
+        // 0, 0)
+        let new_entity_id = new_entity_id.and_then(|entity_id| match self.create_parent {
+            Some(parent) if scene.entities.contains_key(&parent) => {
+                scene.attach(entity_id, Some(parent)).map(|()| entity_id)
+            }
+            _ => Ok(entity_id),
+        });
+
         match new_entity_id {
             Ok(entity_id) => {
                 gui_state.select_entity(scene_id, entity_id);
@@ -387,6 +424,15 @@ impl PopupManager {
             PendingDelete::Scene(_, name) => ("scene", name.clone()),
             PendingDelete::Entity(_, _, name) => ("entity", name.clone()),
         };
+        // An entity goes with everything under it
+        let under = match pending {
+            PendingDelete::Entity(scene_id, entity_id, _) => gui_state
+                .scene_manager
+                .as_ref()
+                .and_then(|manager| manager.get_scene(*scene_id))
+                .map_or(0, |scene| scene.subtree(*entity_id).len().saturating_sub(1)),
+            PendingDelete::Scene(..) => 0,
+        };
 
         let mut close = false;
         egui::Window::new("Confirm Delete")
@@ -395,7 +441,17 @@ impl PopupManager {
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                ui.label(format!("Delete {} '{}'?", kind, name));
+                match under {
+                    0 => ui.label(format!("Delete {} '{}'?", kind, name)),
+                    1 => ui.label(format!(
+                        "Delete {} '{}' and the entity under it?",
+                        kind, name
+                    )),
+                    count => ui.label(format!(
+                        "Delete {} '{}' and the {} entities under it?",
+                        kind, name, count
+                    )),
+                };
                 ui.weak("Edit > Undo (Ctrl+Z) brings it back.");
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {

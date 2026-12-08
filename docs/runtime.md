@@ -64,7 +64,7 @@ graph TD
 
 | Call | From → to | What happens |
 |---|---|---|
-| `run()` | Stopped → Playing | Activates the first scene if none is active, remembers the scenes' initial state, loads a fresh physics world (default gravity), starts a fresh Lua session, restores the project's input actions. Running from another state resets first |
+| `run()` | Stopped → Playing | Activates the first scene if none is active, remembers the scenes' initial state, forgets the image sizes read so far (`scene::forget_image_sizes`, so changed images are read again), loads a fresh physics world (default gravity), starts a fresh Lua session, restores the project's input actions. Running from another state resets first |
 | `pause()` / `resume()` | Playing ⇄ Paused | Simulation and audio freeze; the scene keeps rendering |
 | script calls `end_game()` | Playing → Ended | Sounds stop and the last frame stays visible |
 | `reset()` | any → Stopped | Physics, render caches and audio cleared; scenes restored to their initial state |

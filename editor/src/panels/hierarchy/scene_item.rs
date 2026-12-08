@@ -1,7 +1,7 @@
 use crate::panels::hierarchy::popup::RenameTarget;
 use crate::panels::hierarchy::{
     SceneHierarchy,
-    entity_item::{EntityDisplay, EntityItem},
+    entity_item::{DraggedEntity, EntityDisplay, EntityItem, highlight_drop_target},
 };
 use crate::state::{GuiState, ScenePanelSelectedItem};
 use egui::{Context, Ui};
@@ -50,6 +50,7 @@ impl SceneItem {
                                 .map(|path| (file_name(path), path.clone()))
                                 .collect(),
                             shown: scene.is_visible(entity),
+                            parent: entity.parent,
                         })
                         .collect();
                     entities.sort_by_key(|e| e.name.to_lowercase());
@@ -127,6 +128,13 @@ impl SceneItem {
             let response = ui.selectable_label(selected, label);
             if response.clicked() {
                 gui_state.select_scene(*scene_id);
+            }
+            // An entity of the scene dropped here becomes top-level
+            highlight_drop_target(ui, &response);
+            if let Some(dragged) = response.dnd_release_payload::<DraggedEntity>()
+                && dragged.scene_id == *scene_id
+            {
+                gui_state.reparent_entity(*scene_id, dragged.entity_id, None);
             }
 
             response.context_menu(|ui| {

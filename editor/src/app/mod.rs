@@ -226,7 +226,7 @@ impl EditorApp {
         }
 
         if let Some(text) = paste
-            && let Some(entity) =
+            && let Some(entities) =
                 crate::clipboard::from_clipboard_text(&text, &self.gui_state.project_path)
             && let Some(scene_id) = self.gui_state.selected_scene().or_else(|| {
                 self.gui_state
@@ -235,7 +235,7 @@ impl EditorApp {
                     .and_then(|manager| manager.active_scene)
             })
         {
-            self.gui_state.paste_entity(scene_id, entity);
+            self.gui_state.paste_entities(scene_id, entities, true);
         }
     }
 
@@ -1219,6 +1219,210 @@ mod tests {
         let output = frame_with(&mut app, &ctx, vec![]);
         assert!(entity(&app).tags.is_empty());
         assert!(label_rect(&output, "tags are at most 64 characters long").is_some());
+    }
+
+    #[test]
+    fn test_entities_are_put_under_others_in_the_scene_tree() {
+        let (_guard, ctx, mut app, _project) = app_with_project();
+        let (scene_id, body, hat) = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene_id = manager.active_scene.unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            let body = scene.create_entity("body").unwrap();
+            let hat = scene.create_entity("hat").unwrap();
+            scene
+                .get_entity_mut(body)
+                .unwrap()
+                .set_position(100.0, 100.0, 0.0)
+                .unwrap();
+            scene
+                .get_entity_mut(hat)
+                .unwrap()
+                .set_position(40.0, 60.0, 0.0)
+                .unwrap();
+            (scene_id, body, hat)
+        };
+        app.gui_state.commit_change();
+        let scene = |app: &EditorApp| {
+            let manager = app.gui_state.scene_manager.as_ref().unwrap();
+            manager.get_scene(scene_id).unwrap().clone()
+        };
+        let drag_label = |app: &mut EditorApp, from: &str, onto: egui::Pos2| {
+            let output = frame_with(app, &ctx, vec![]);
+            let from = label_rect(&output, from).expect("on screen").center();
+            drag(app, &ctx, from, onto - from, egui::Modifiers::NONE);
+        };
+
+        // Dropped on the body: under it, where it was in the world
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let body_label = label_rect(&output, "🖼 body").unwrap();
+        drag_label(&mut app, "🖼 hat", body_label.center());
+        let now = scene(&app);
+        assert_eq!(now.get_entity(hat).unwrap().parent, Some(body));
+        let world = now.world_transform(hat).unwrap();
+        assert_eq!((world.x, world.y), (40.0, 60.0));
+        let hat_entity = now.get_entity(hat).unwrap();
+        assert_eq!((hat_entity.get_x(), hat_entity.get_y()), (-60.0, -40.0));
+        // Shown under it, indented further than a top-level entity without
+        // anything under it (the arrow that opens the body takes the indent)
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let (body_label, hat_label, camera_label) = (
+            label_rect(&output, "🖼 body").unwrap(),
+            label_rect(&output, "🖼 hat").unwrap(),
+            label_rect(&output, "🖼 main_camera").unwrap(),
+        );
+        assert!(
+            hat_label.min.x > camera_label.min.x && hat_label.min.y > body_label.min.y,
+            "body {:?}, hat {:?}, camera {:?}",
+            body_label,
+            hat_label,
+            camera_label
+        );
+
+        // One undo step
+        app.gui_state.undo();
+        assert_eq!(scene(&app).get_entity(hat).unwrap().parent, None);
+        app.gui_state.redo();
+        assert_eq!(scene(&app).get_entity(hat).unwrap().parent, Some(body));
+
+        // Dropped on its scene: top-level again, still there
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let scene_label = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(shape) if shape.galley.text().ends_with("(active)") => {
+                    Some(shape.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .expect("the scene in the tree");
+        drag_label(&mut app, "🖼 hat", scene_label.center());
+        let now = scene(&app);
+        assert_eq!(now.get_entity(hat).unwrap().parent, None);
+        assert_eq!(
+            (
+                now.get_entity(hat).unwrap().get_x(),
+                now.get_entity(hat).unwrap().get_y()
+            ),
+            (40.0, 60.0)
+        );
+
+        // A child made from the body's menu is where the body is
+        let left = egui::PointerButton::Primary;
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let output = click_label(
+            &mut app,
+            &ctx,
+            &output,
+            "🖼 body",
+            egui::PointerButton::Secondary,
+        );
+        let output = click_label(&mut app, &ctx, &output, "Add Child Entity…", left);
+        assert!(label_rect(&output, "Select what to create under 'body':").is_some());
+        app.scene_hierarchy.popup_manager.create_item_name = "feather".to_string();
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "Create", left);
+        let now = scene(&app);
+        let feather = now
+            .entities
+            .values()
+            .find(|entity| entity.name == "feather")
+            .expect("made");
+        assert_eq!(feather.parent, Some(body));
+        let world = now.world_transform(feather.id).unwrap();
+        assert_eq!((world.x, world.y), (100.0, 100.0));
+
+        // Duplicated with what's under it; deleting asks about them too
+        app.gui_state.duplicate_entity(scene_id, body);
+        let now = scene(&app);
+        let feathers = now
+            .entities
+            .values()
+            .filter(|e| e.name == "feather")
+            .count();
+        assert_eq!(feathers, 2);
+        app.scene_hierarchy.popup_manager.pending_delete =
+            Some(PendingDelete::Entity(scene_id, body, "body".to_string()));
+        // (A new window is drawn from its second frame)
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(label_rect(&output, "Delete entity 'body' and the entity under it?").is_some());
+        let output = click_label(&mut app, &ctx, &output, "Delete", left);
+        drop(output);
+        let now = scene(&app);
+        assert!(now.get_entity(body).is_err() && now.get_entity(feather_id(&now)).is_ok());
+        assert_eq!(
+            now.entities
+                .values()
+                .filter(|e| e.name == "feather")
+                .count(),
+            1,
+            "the original's feather went with it"
+        );
+
+        fn feather_id(scene: &rust_2d_game_engine::scene::Scene) -> uuid::Uuid {
+            scene
+                .entities
+                .values()
+                .find(|entity| entity.name == "feather")
+                .unwrap()
+                .id
+        }
+    }
+
+    #[test]
+    fn test_a_child_is_dragged_in_the_world_in_the_viewport() {
+        let (_guard, ctx, mut app, project) = app_with_project();
+        let image = project.join("assets").join("images").join("box.png");
+        image::RgbaImage::new(40, 40).save(&image).unwrap();
+        let (scene_id, child) = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene_id = manager.active_scene.unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            let parent = scene.create_entity("cart").unwrap();
+            let child = scene.create_entity("box").unwrap();
+            scene
+                .get_entity_mut(parent)
+                .unwrap()
+                .set_position(64.0, 96.0, 0.0)
+                .unwrap();
+            let entity = scene.get_entity_mut(child).unwrap();
+            entity.set_position(64.0, 32.0, 0.0).unwrap();
+            entity.add_image(image).unwrap();
+            scene.attach(child, Some(parent)).unwrap();
+            (scene_id, child)
+        };
+        app.gui_state.commit_change();
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let sprite = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                    Some(mesh.calc_bounds())
+                }
+                _ => None,
+            })
+            .expect("the sprite is painted where the cart takes it");
+        let zoom = app.render_engine.camera.zoom;
+        drag(
+            &mut app,
+            &ctx,
+            sprite.center(),
+            egui::vec2(32.0 * zoom, 64.0 * zoom),
+            egui::Modifiers::NONE,
+        );
+        let manager = app.gui_state.scene_manager.as_ref().unwrap();
+        let scene = manager.get_scene(scene_id).unwrap();
+        let world = scene.world_transform(child).unwrap();
+        assert_eq!((world.x, world.y), (160.0, 192.0), "snapped in the world");
+        let entity = scene.get_entity(child).unwrap();
+        assert_eq!(
+            (entity.get_x(), entity.get_y()),
+            (96.0, 96.0),
+            "its own, from the cart"
+        );
     }
 
     #[test]

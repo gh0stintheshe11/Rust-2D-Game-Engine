@@ -14,7 +14,7 @@ tab) or the **script editor** (Editor tab).
 | Script editor | `app/script_editor.rs` | Lua editing, script buffer open/save |
 | Console | `app/console.rs` | Log view with level filter, Debug tab (build output), Clear |
 | Exit | `app/exit.rs` | Close interception and the unsaved-changes prompt |
-| Scene hierarchy | `panels/hierarchy/` | Scene/entity tree (an entity's images, sounds and scripts beneath it; a script opens on click), create/rename/delete popups, asset attach/detach (an entity runs each of its scripts, in order) |
+| Scene hierarchy | `panels/hierarchy/` | Scene/entity tree (an entity's images, sounds and scripts beneath it, then the entities under it; a script opens on click), dragging entities under others, create/rename/delete popups, asset attach/detach (an entity runs each of its scripts, in order) |
 | File browser | `panels/files.rs` | Project tree (rescanned every 2 s, ⟳ to refresh), file selection/deletion |
 | Inspector | `panels/inspector.rs` | An entity's Visible and Active switches and tags, attributes (edit/add/delete), file previews, snippet insertion |
 | Input actions | `panels/input_actions.rs` | The project's input actions and their bindings (Project → Input Actions) |
@@ -63,14 +63,27 @@ console.
   separated by commas (applied like a field: each trimmed, each once; an
   invalid one is refused with the reason shown, the field kept to fix).
 - Deleting a scene, entity or file asks for confirmation; deleting a file that
-  entities still use lists them.
+  entities still use lists them, and deleting an entity says how many
+  entities under it go too.
+- **Parents and children**: in the hierarchy, an entity dragged onto another
+  of its scene goes under it, and dropped on its scene becomes top-level,
+  where it is in the world either way (`Scene::set_parent`; one undo step;
+  what can't be, like an entity under itself, is reported in the console).
+  Entities are listed under their parent, each level by name; a search lists
+  the entities found without nesting. An entity's menu has **Add Child
+  Entity…** (the create popup, for an entity made under it at its place)
+  and, for a child, **Make Top-Level**. The inspector shows a child's parent
+  under its name (**Under** *name*, a link that selects it). See
+  [scene.md](scene.md#parents-and-children).
 - **Entities**: Ctrl+D duplicates the selected entity, Ctrl+C / Ctrl+V copy it
   to the system clipboard and paste it into the selected scene (or the active
-  one), and Delete or Backspace deletes it after confirmation. The entity's
-  context menu has Duplicate and Copy, the scene's has Paste Entity (the last
-  entity copied in this editor). A copy keeps the name, attributes and assets
-  and gets a new id; when it would exactly cover an entity of the same name,
-  it moves 16 px right and down, so repeated duplicates cascade. The clipboard
+  one), and Delete or Backspace deletes it after confirmation, each with
+  everything under it. The entity's context menu has Duplicate and Copy, the
+  scene's has Paste Entity (the last entity copied in this editor). A copy
+  keeps the name, attributes and assets and gets a new id; a duplicate goes
+  under the same parent, a paste is top-level. When a copy would exactly
+  cover an entity of the same name and parent, it moves 16 px right and
+  down, so repeated duplicates cascade. The clipboard
   holds JSON with project-relative paths (see [project.md](project.md)), so
   entities can be pasted into another project that has the same assets. The
   shortcuts apply when no text field has focus and the game isn't playing.
@@ -137,7 +150,8 @@ it plays.
   click empty space to deselect. Hidden and inactive entities show faded
   (`RenderEngine::set_show_hidden`), and can be picked; their names are
   faded in the hierarchy too.
-- **Left-drag**: move the entity under the press point; one undo step. Its
+- **Left-drag**: move the entity under the press point (a child where it is
+  in the world, its own `x` / `y` set to match); one undo step. Its
   position snaps to the grid (View → Grid → Snap to Grid); holding Shift
   inverts snapping.
 - **Right-drag / Alt+drag**: pan. **Scroll**: zoom towards the cursor.

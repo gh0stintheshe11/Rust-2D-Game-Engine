@@ -167,10 +167,20 @@ impl LuaScripting {
         let get_tile_cell = self.lua.create_function(
             move |_, (scene_id, entity_id, x, y): (String, String, f32, f32)| {
                 let mut manager = manager.borrow_mut();
-                let entity = tilemap_entity(&mut manager, "get_tile_cell", &scene_id, &entity_id)?;
-                let origin = (entity.get_x(), entity.get_y());
+                tilemap_entity(&mut manager, "get_tile_cell", &scene_id, &entity_id)?;
+                // Checked just now
+                let scene = manager.get_scene(parse_uuid(&scene_id, "scene")?);
+                let entity_uuid = parse_uuid(&entity_id, "entity")?;
+                let Some((entity, scene)) =
+                    scene.and_then(|scene| Some((scene.entities.get(&entity_uuid)?, scene)))
+                else {
+                    return Ok((0, 0));
+                };
+                // Where the map is in the world (under a parent, where it
+                // takes it)
+                let world = scene.world_transform_of(entity);
                 let map = entity.tilemap.as_ref().expect("checked by tilemap_entity");
-                Ok(map.cell_at(origin, (x, y)))
+                Ok(map.cell_at((world.x, world.y), (x, y)))
             },
         )?;
         globals.set("get_tile_cell", get_tile_cell)?;

@@ -59,6 +59,11 @@ pub struct Entity {
     /// 1 to [`MAX_TAG_CHARS`] characters, without commas.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// The entity this one belongs to, in the same scene: its `x`, `y`,
+    /// `rotation` and `z` are relative to its parent's, and it's active and
+    /// visible only while its parent is (see `Scene::set_parent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Uuid>,
     /// A grid of tiles drawn at the entity's position, instead of a sprite.
     /// Boxed: most entities have none, and entities stay small (they're
     /// visited every frame).
@@ -79,6 +84,7 @@ impl Entity {
             visible: true,
             active: true,
             tags: Vec::new(),
+            parent: None,
             tilemap: None,
         };
 

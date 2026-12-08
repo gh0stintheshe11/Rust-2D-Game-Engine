@@ -86,7 +86,7 @@ impl ScriptedEntities {
         let mut instances = Vec::with_capacity(scene.entities.len());
         for (id, entity) in &scene.entities {
             // Inactive entities' scripts wait (their init too)
-            if !scene.is_active(entity) {
+            if entity.scripts.is_empty() || !scene.is_active(entity) {
                 continue;
             }
             for path in &entity.scripts {
@@ -179,6 +179,25 @@ pub(crate) fn playing_entity<'a>(
         .and_then(|scene| scene.get_entity_mut(entity_uuid).ok())
         .ok_or_else(|| error(format!("entity {} isn't in the playing scene", entity_uuid)))?;
     Ok((scene_id, entity))
+}
+
+/// The playing scene and the id of an entity of it, for a binding about
+/// that entity: errors name `function`, like [`playing_entity`]'s.
+pub(crate) fn playing_scene<'a>(
+    manager: &'a mut SceneManager,
+    function: &str,
+    entity_id: &str,
+) -> mlua::Result<(&'a mut Scene, Uuid)> {
+    let entity_uuid = parse_uuid(entity_id, "entity")?;
+    let error = |message: String| mlua::Error::external(format!("{}: {}", function, message));
+    let scene_id = manager
+        .active_scene
+        .ok_or_else(|| error("no scene is playing".to_string()))?;
+    let scene = manager
+        .get_scene_mut(scene_id)
+        .filter(|scene| scene.entities.contains_key(&entity_uuid))
+        .ok_or_else(|| error(format!("entity {} isn't in the playing scene", entity_uuid)))?;
+    Ok((scene, entity_uuid))
 }
 
 pub(crate) fn parse_uuid(value: &str, what: &str) -> Result<Uuid, mlua::Error> {

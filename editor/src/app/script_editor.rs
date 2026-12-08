@@ -280,7 +280,37 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
             (
                 "is_active",
                 "is_active(entity_id)",
-                "Whether it takes part in the game",
+                "Whether it takes part in the game: it's active, and so are its parents",
+            ),
+            (
+                "set_parent",
+                "set_parent(entity_id, player_id)",
+                "Put an entity under another (nil: top-level), where it is; it then moves, turns, shows and goes with it",
+            ),
+            (
+                "get_parent",
+                "get_parent(entity_id)",
+                "Id of the entity it's under, or nil",
+            ),
+            (
+                "get_children",
+                "for _, id in ipairs(get_children(entity_id)) do end",
+                "Ids of the entities right under it, in the scene's order",
+            ),
+            (
+                "get_world_position",
+                "local x, y = get_world_position(entity_id)",
+                "Where its top-left corner is in the world (a child's x / y are relative to its parent)",
+            ),
+            (
+                "set_world_position",
+                "set_world_position(entity_id, x, y)",
+                "Move it so its top-left corner is there in the world, its body too",
+            ),
+            (
+                "get_world_rotation",
+                "get_world_rotation(entity_id)",
+                "Its rotation and its parents' together, in degrees",
             ),
             (
                 "spawn",
