@@ -74,6 +74,13 @@ pub struct EditorApp {
 }
 
 impl EditorApp {
+    /// Draw the scene view and the game with the GPU renderer into the
+    /// window's wgpu target (see `RenderEngine::set_gpu`).
+    pub fn set_gpu(&mut self, target: Option<rust_2d_game_engine::render::GpuTarget>) {
+        self.render_engine.set_gpu(target);
+        self.game_runtime.set_gpu(target);
+    }
+
     pub fn new(ctx: &egui::Context) -> Self {
         // Remove shadows for all popups/windows, for both themes (done once
         // here instead of mutating visuals every frame)

@@ -311,12 +311,27 @@ impl EditorApp {
         }
         let render_queue = self.render_engine.render(active_scene);
 
-        let ctx = ui.ctx().clone();
-        rust_2d_game_engine::render::paint_sprites(
+        // Lights, blend modes, shaders and post-processing as the game
+        // shows them (on the GPU renderer)
+        let effects = self
+            .render_engine
+            .scene_effects(active_scene, &render_queue);
+        let zoom = self.render_engine.camera.zoom;
+        let frame_scale = rust_2d_game_engine::render::camera_frame(active_scene)
+            .map_or(zoom, |frame| {
+                zoom * frame.world_size.0 / frame.size.0.max(f32::MIN_POSITIVE)
+            });
+        let time = ui.input(|i| i.time) as f32;
+        self.render_engine.paint_scene(
             ui.painter(),
-            content_rect.min,
-            &render_queue,
-            |id| self.render_engine.egui_texture_id(&ctx, id),
+            &rust_2d_game_engine::render::SceneDraw {
+                queue: &render_queue,
+                origin: content_rect.min,
+                clip: content_rect,
+                effects: &effects,
+                frame_scale,
+                time,
+            },
         );
 
         // Emitters aren't drawn themselves: a marker shows where they are

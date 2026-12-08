@@ -167,10 +167,14 @@ user's data folder, the editor the project's `saves/` folder), and
   The editor shows play mode through its own pan/zoom camera and draws the
   game camera's frame as a red rectangle.
 
-Sprites, then what scripts drew in the world this frame, then what they
-drew over the game (text, rectangles, lines, circles, images and buttons,
-laid out in the camera frame; see [render.md](render.md#text-and-game-ui)),
-then a scene transition under way are clipped to the visible area.
+Sprites (with `paint_scene`: on the GPU renderer, once `set_gpu` gave the
+window's target, lit and post-processed as the scene's camera says; see
+[render.md](render.md#effects-and-the-gpu-renderer)), then what scripts
+drew in the world this frame, then what they drew over the game (text,
+shapes, images and widgets, laid out in the camera frame; see
+[render.md](render.md#text-and-game-ui)), then a scene transition under
+way are clipped to the visible area. Shaders' `time` is the render clock
+(`RenderEngine::clock`), the game's time.
 `update` hands the frame's egui context to the scripts first
 (`LuaScripting::set_egui_context`): `measure_text` lays text out with its
 fonts.

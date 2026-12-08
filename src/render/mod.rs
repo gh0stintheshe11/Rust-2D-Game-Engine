@@ -1,9 +1,12 @@
-//! Sprite rendering with egui: camera, texture caches and the render queue.
+//! Sprite rendering: camera, texture caches, the render queue, and the
+//! painters.
 //!
 //! Rendering is split in two: [`RenderEngine::render`] turns a scene into a
-//! z-sorted queue of draw commands in viewport-relative screen space, and the
-//! caller paints them with [`paint_sprites`] using the GPU textures
-//! [`RenderEngine::egui_texture_id`] gives.
+//! z-sorted queue of draw commands in viewport-relative screen space, and
+//! [`RenderEngine::paint_scene`] paints them: with the GPU renderer (wgpu,
+//! see [`GpuTarget`]) when the window gave one, which draws blend modes, the
+//! game's shaders, lights and post-processing; otherwise with egui
+//! ([`paint_sprites`]), which draws sprites and what blending it can.
 
 use crate::fast_hash::{FastMap, FastSet};
 use crate::logger::LOGGER;
@@ -11,19 +14,30 @@ use crate::physics::{ColliderOutline, ColliderShape, ROUNDED_CORNER_FRACTION};
 use crate::scene::{Entity, ParentCache, Scene, Tilemap, WorldTransform};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use uuid::Uuid;
 
 mod animation;
 mod camera;
+mod effects;
 mod fonts;
+mod gpu;
 mod hud;
 mod particles;
+pub mod shaders;
 mod text;
 mod transition;
 
 pub use animation::{DEFAULT_ANIMATION_FPS, advance_animations, parse_frames};
 pub use camera::{Camera, CameraFollow, CameraRig, MAX_CAMERA_SHAKES};
+pub use effects::{
+    AMBIENT_LIGHT, BLEND_ATTRIBUTE, BLEND_MODES, BlendMode, DEFAULT_BLOOM_THRESHOLD, LIGHT_COLOR,
+    LIGHT_INTENSITY, LIGHT_RADIUS, Light, Lighting, POST_BLOOM, POST_BLOOM_THRESHOLD,
+    POST_BRIGHTNESS, POST_CONTRAST, POST_PARAMS, POST_PIXELATE, POST_SATURATION, POST_SHADER,
+    POST_VIGNETTE, PostEffect, SHADER_ATTRIBUTE, SHADER_PARAMS, SpriteShader,
+};
 pub use fonts::GameFonts;
+pub use gpu::GpuTarget;
 pub use hud::{
     HudButton, HudCircle, HudClip, HudImage, HudItem, HudLabel, HudLine, HudRect, HudTextField,
     TEXT_FIELD_PADDING, paint_hud,
@@ -56,6 +70,49 @@ pub struct RenderQueueEntry {
     /// `screen_pos` and `screen_size` then cover the whole map, or the
     /// emitter's marker (see [`EMITTER_MARKER_SIZE`]).
     pub quads: Option<Vec<Quad>>,
+    /// How it blends with what's under it (its `blend` attribute).
+    pub blend: BlendMode,
+    /// A shader of the game's it's drawn with (its `shader` attribute), on
+    /// the GPU renderer. (Boxed: most entries have none, and the queue is
+    /// sorted, its entries moved, every frame.)
+    pub shader: Option<Box<SpriteShader>>,
+}
+
+/// A scene's lighting and post-processing (see
+/// [`RenderEngine::scene_effects`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SceneEffects {
+    pub lighting: Option<Lighting>,
+    pub post: Vec<PostEffect>,
+}
+
+/// What [`RenderEngine::paint_scene`] paints, and where.
+pub struct SceneDraw<'a> {
+    /// The render queue; its positions are from `origin`.
+    pub queue: &'a [RenderQueueEntry],
+    /// The screen position of the viewport's top-left corner.
+    pub origin: egui::Pos2,
+    /// Where the scene shows on screen: it's painted into this, and cut
+    /// to it.
+    pub clip: egui::Rect,
+    pub effects: &'a SceneEffects,
+    /// Screen points per camera frame pixel: the size of `post_pixelate`'s
+    /// pixels.
+    pub frame_scale: f32,
+    /// Seconds the game has played: shaders' `time`.
+    pub time: f32,
+}
+
+/// A color as the egui painter can blend it: additive light has no
+/// opacity (premultiplied), so it only adds; the other modes blend as
+/// alpha.
+fn egui_blend(color: egui::Color32, blend: BlendMode) -> egui::Color32 {
+    match blend {
+        BlendMode::Add => {
+            egui::Color32::from_rgba_premultiplied(color.r(), color.g(), color.b(), 0)
+        }
+        _ => color,
+    }
 }
 
 /// How opaque hidden and inactive entities are drawn while editing (see
@@ -235,13 +292,19 @@ pub fn paint_sprites(
                 mesh,
                 entry.screen_rect(origin),
                 entry.uv,
-                entry.tint,
+                egui_blend(entry.tint, entry.blend),
                 entry.rotation,
             ),
             Some(quads) => {
                 for quad in quads {
                     let rect = quad.rect.translate(origin.to_vec2());
-                    add_quad(mesh, rect, quad.uv, quad.color, 0.0);
+                    add_quad(
+                        mesh,
+                        rect,
+                        quad.uv,
+                        egui_blend(quad.color, entry.blend),
+                        0.0,
+                    );
                 }
             }
         }
@@ -544,8 +607,12 @@ pub struct RenderEngine {
     egui_textures: FastMap<Uuid, egui::TextureHandle>,
     // Images that failed to load; not retried until the cache is cleared
     failed_textures: FastSet<Uuid>,
-    // Invalid `tint` values already reported
-    reported_tints: HashSet<String>,
+    // Invalid values (`tint`, `blend`, ...) already reported
+    reported: HashSet<String>,
+    // The GPU renderer's state, when there's one to draw with
+    gpu: Option<gpu::GpuState>,
+    // Shader files by the paths entities give
+    shader_paths: FastMap<String, Arc<Path>>,
     // Texture ids of image paths: hashing a path into its id every frame,
     // for every sprite, would cost more than drawing it
     texture_ids: FastMap<PathBuf, Uuid>,
@@ -578,7 +645,9 @@ impl RenderEngine {
             texture_cache: FastMap::default(),
             egui_textures: FastMap::default(),
             failed_textures: FastSet::default(),
-            reported_tints: HashSet::new(),
+            reported: HashSet::new(),
+            gpu: None,
+            shader_paths: FastMap::default(),
             texture_ids: FastMap::default(),
             grid_size: DEFAULT_GRID_SIZE,
             show_hidden: false,
@@ -769,7 +838,10 @@ impl RenderEngine {
             && screen_pos.0 + width >= 0.0
             && screen_pos.1 <= self.viewport_size.1
             && screen_pos.1 + height >= 0.0;
-        on_screen.then(|| RenderQueueEntry {
+        if !on_screen {
+            return None;
+        }
+        Some(RenderQueueEntry {
             entity_id,
             texture_id,
             screen_pos,
@@ -779,6 +851,8 @@ impl RenderEngine {
             rotation,
             z: world.z,
             quads: None,
+            blend: self.blend_mode(entity),
+            shader: self.sprite_shader(entity),
         })
     }
 
@@ -855,6 +929,8 @@ impl RenderEngine {
             rotation: 0.0,
             z: world.z,
             quads: Some(tiles),
+            blend: self.blend_mode(entity),
+            shader: self.sprite_shader(entity),
         })
     }
 
@@ -864,7 +940,7 @@ impl RenderEngine {
     fn sprite_tint(&mut self, entity: &Entity) -> egui::Color32 {
         let tint = match entity.get_string("tint") {
             Some(text) => parse_color(text).unwrap_or_else(|e| {
-                if self.reported_tints.insert(text.to_string()) {
+                if self.reported.insert(text.to_string()) {
                     LOGGER.warning(format!("Entity '{}': {}", entity.name, e));
                 }
                 egui::Color32::WHITE
@@ -875,6 +951,146 @@ impl RenderEngine {
             Some(opacity) if opacity.is_finite() => tint.gamma_multiply(opacity.clamp(0.0, 1.0)),
             _ => tint,
         }
+    }
+
+    /// An entity's blend mode; an invalid `blend` is reported once and
+    /// ignored.
+    fn blend_mode(&mut self, entity: &Entity) -> BlendMode {
+        effects::blend_of(entity).unwrap_or_else(|problem| {
+            let message = format!("Entity '{}': {}", entity.name, problem);
+            if self.reported.insert(message.clone()) {
+                LOGGER.warning(message);
+            }
+            BlendMode::Alpha
+        })
+    }
+
+    /// A path entities give (project-relative), as a file.
+    fn asset(&mut self, path: &str) -> Arc<Path> {
+        if let Some(file) = self.shader_paths.get(path) {
+            return Arc::clone(file);
+        }
+        let file: Arc<Path> = Arc::from(crate::project::ProjectManager::resolve_asset_path(path));
+        self.shader_paths
+            .insert(path.to_string(), Arc::clone(&file));
+        file
+    }
+
+    /// An entity's shader (its `shader` attribute) and the numbers it's
+    /// given.
+    fn sprite_shader(&mut self, entity: &Entity) -> Option<Box<SpriteShader>> {
+        let path = entity
+            .get_string(SHADER_ATTRIBUTE)
+            .filter(|path| !path.trim().is_empty())?;
+        Some(Box::new(SpriteShader {
+            path: self.asset(path),
+            params: effects::params(entity, &SHADER_PARAMS),
+        }))
+    }
+
+    /// Draw with the GPU renderer, into egui's wgpu target (the window's;
+    /// the editor and exported games give it), or with egui's painter
+    /// (`None`, the default: tests, headless).
+    pub fn set_gpu(&mut self, target: Option<GpuTarget>) {
+        self.gpu = target.map(gpu::GpuState::new);
+    }
+
+    /// Whether [`paint_scene`](Self::paint_scene) draws with the GPU
+    /// renderer.
+    pub fn has_gpu(&self) -> bool {
+        self.gpu.is_some()
+    }
+
+    /// Seconds the render clock has run (see
+    /// [`advance_tile_animations`](Self::advance_tile_animations)): tile
+    /// animations' time, and shaders'.
+    pub fn clock(&self) -> f32 {
+        self.tile_clock
+    }
+
+    /// A scene's lighting (its camera's `ambient_light`, and its entities
+    /// with a `light_radius`, each at the center of its sprite or at its
+    /// position) and post-processing (its camera's `post_...` attributes),
+    /// on screen as `queue` (the scene's render queue) is. Nothing without
+    /// the GPU renderer, the only one drawing them.
+    pub fn scene_effects(&mut self, scene: &Scene, queue: &[RenderQueueEntry]) -> SceneEffects {
+        let Some(camera) = (self.gpu.is_some())
+            .then_some(scene.default_camera)
+            .flatten()
+            .and_then(|id| scene.get_entity(id).ok())
+        else {
+            return SceneEffects::default();
+        };
+        let post = effects::post_effects(camera, |path| self.asset(path));
+        let ambient = match camera.get_string(AMBIENT_LIGHT) {
+            Some(text) => match parse_color(text) {
+                Ok(color) => Some(effects::rgb(color)),
+                Err(problem) => {
+                    let message =
+                        format!("Camera '{}': {}: {}", camera.name, AMBIENT_LIGHT, problem);
+                    if self.reported.insert(message.clone()) {
+                        LOGGER.warning(message);
+                    }
+                    None
+                }
+            },
+            None => None,
+        };
+        let lighting = ambient.map(|ambient| {
+            let mut parents = ParentCache::default();
+            let mut lights = Vec::new();
+            for entity in scene.entities.values() {
+                let Some(radius) =
+                    effects::finite(entity, LIGHT_RADIUS).filter(|radius| *radius > 0.0)
+                else {
+                    continue;
+                };
+                if !scene.is_visible_cached(entity, &mut parents) {
+                    continue;
+                }
+                let color = entity
+                    .get_string(LIGHT_COLOR)
+                    .and_then(|text| parse_color(text).ok())
+                    .map_or([1.0; 3], effects::rgb);
+                let intensity = effects::finite(entity, LIGHT_INTENSITY)
+                    .unwrap_or(1.0)
+                    .max(0.0);
+                let sprite = queue
+                    .iter()
+                    .find(|entry| entry.entity_id == entity.id && entry.quads.is_none());
+                let center = match sprite {
+                    Some(entry) => (
+                        entry.screen_pos.0 + entry.screen_size.0 / 2.0,
+                        entry.screen_pos.1 + entry.screen_size.1 / 2.0,
+                    ),
+                    None => {
+                        let world = scene.world_transform_cached(entity, &mut parents);
+                        self.camera.world_to_screen((world.x, world.y))
+                    }
+                };
+                lights.push(Light {
+                    center,
+                    radius: radius * self.camera.zoom,
+                    color: color.map(|channel| channel * intensity),
+                });
+            }
+            Lighting { ambient, lights }
+        });
+        SceneEffects { lighting, post }
+    }
+
+    /// Paint a scene's render queue: with the GPU renderer when there's one
+    /// (blend modes, the game's shaders, lights, post-processing; see
+    /// [`set_gpu`](Self::set_gpu)), else with egui's painter, which draws
+    /// additive blending and leaves the other effects out.
+    pub fn paint_scene(&mut self, painter: &egui::Painter, draw: &SceneDraw<'_>) {
+        if self.paint_on_gpu(painter, draw) {
+            return;
+        }
+        let ctx = painter.ctx().clone();
+        paint_sprites(painter, draw.origin, draw.queue, |id| {
+            self.egui_texture_id(&ctx, id)
+        });
     }
 
     /// Project world-space collider outlines into viewport space, dropping
@@ -981,6 +1197,9 @@ impl RenderEngine {
         self.texture_cache.remove(&texture_id);
         self.egui_textures.remove(&texture_id);
         self.failed_textures.remove(&texture_id);
+        if let Some(gpu) = &mut self.gpu {
+            gpu.sent.remove(&texture_id);
+        }
     }
 
     /// Forget all decoded images and GPU textures; they are reloaded from
@@ -990,6 +1209,10 @@ impl RenderEngine {
         self.egui_textures.clear();
         self.failed_textures.clear();
         self.texture_ids.clear();
+        self.shader_paths.clear();
+        if let Some(gpu) = &mut self.gpu {
+            gpu.sent.clear();
+        }
     }
 
     /// Bytes of decoded image data held in the cache.

@@ -1,10 +1,13 @@
 # Rendering (`src/render/`)
 
-Sprite rendering on top of the **egui painter**. `RenderEngine::render(scene)`
-turns a scene into a z-sorted queue of draw commands in viewport-relative
-screen space; callers paint them with `paint_sprites`, using the GPU textures
-`egui_texture_id` gives. Both the editor viewport and the runtime work this
-way.
+`RenderEngine::render(scene)` turns a scene into a z-sorted queue of draw
+commands in viewport-relative screen space, and `paint_scene` paints them:
+with the **GPU renderer** (wgpu, through an egui-wgpu paint callback) when
+the window gave one, which also draws blend modes, the game's shaders, 2D
+lights and post-processing (see [Effects](#effects-and-the-gpu-renderer));
+otherwise with the **egui painter** (`paint_sprites`, using the GPU
+textures `egui_texture_id` gives), as in tests and headless runs. The
+editor's viewport and the runtime both paint this way.
 
 ## Key pieces
 
@@ -12,8 +15,9 @@ way.
 |---|---|
 | `Camera` | `position` = world point at the viewport's top-left, `zoom` = screen pixels per world unit; `world_to_screen` and its inverse `screen_to_world` |
 | `RenderEngine` | Owns a `Camera`, the viewport size, and caches of decoded images and GPU textures keyed by file path (`path_to_uuid`); `get_grid_lines` draws the editor grid, whose cell size `set_grid_size` sets (`DEFAULT_GRID_SIZE`, 32) |
-| `RenderQueueEntry` | One sprite: entity, texture, screen position and size (`screen_rect`), texture rectangle, tint, rotation (radians), z; or a tilemap's or emitter's textured `quads` |
-| `paint_sprites` | Paints queue entries in order as few meshes as possible: consecutive entries with the same texture share one mesh, which egui draws in one call |
+| `RenderQueueEntry` | One sprite: entity, texture, screen position and size (`screen_rect`), texture rectangle, tint, rotation (radians), z, `blend` mode and `shader`; or a tilemap's or emitter's textured `quads` |
+| `paint_scene(painter, SceneDraw)` | Paints a render queue where the scene shows (`clip`), with the GPU renderer when `set_gpu` gave one, else with `paint_sprites`; `scene_effects(scene, queue)` gives the lighting and post-processing it draws |
+| `paint_sprites` | Paints queue entries in order as few meshes as possible: consecutive entries with the same texture share one mesh, which egui draws in one call; additive sprites lose their opacity (premultiplied, they only add), the other blend modes draw as alpha |
 | `paint_sprite` | Paints a single textured rect, rotated around its center if needed |
 | `game_view(scene, viewport_size)` | Fits the scene's default camera into a viewport (see below) |
 | `CameraRig` | Moves a camera every frame: following an entity, shaking (see [below](#following-shaking-and-transitions)) |
@@ -37,8 +41,9 @@ graph TD
     S[Scene entities] -->|"first image, x/y/z, sprite attributes"| R["render()"]
     R -->|"decode once per path"| TC["decoded RGBA cache"]
     R -->|"cull to viewport, sort by z"| Q[render queue]
-    Q --> P["caller: paint_sprites()"]
-    P -->|"egui_texture_id(): upload once"| GT["GPU textures"]
+    Q --> P["paint_scene()"]
+    P -->|"set_gpu: a paint callback"| G["GPU renderer (wgpu)"]
+    P -->|"no GPU: paint_sprites()"| E["egui meshes"]
 ```
 
 - An entity's sprite is its **first** image; `x`/`y` is the sprite's top-left
@@ -54,6 +59,8 @@ graph TD
   | `flip_x` / `flip_y` | Boolean | Mirrors the image horizontally / vertically (e.g. a character facing left) |
   | `opacity` | Float | 1 is opaque, 0 invisible; values outside 0–1 are clamped |
   | `tint` | String | `"#rrggbb"` or `"#rrggbbaa"`: multiplies the image's colors (white leaves it unchanged); an invalid value is reported once and ignored |
+  | `blend` | String | How it combines with what's under it: `"alpha"` (the default), `"add"`, `"multiply"` or `"screen"` (see [Effects](#effects-and-the-gpu-renderer)); tilemaps and particles take it too |
+  | `shader` | String | A WGSL file of the project the GPU renderer draws it with, given `shader_param1` to `shader_param4` (Floats) |
 
   A value of another type is ignored. Scripts change them with
   `set_attribute` once the entity has them (added in the Inspector, or with
@@ -271,6 +278,90 @@ starts.
 `parse_color("#rrggbb")` / `parse_color("#rrggbbaa")` reads the color strings
 scripts use.
 
+## Effects and the GPU renderer
+
+The GPU renderer draws what the egui painter can't. Everything is set with
+attributes, so the inspector's Add Feature presets, scenes and scripts
+(`set_attribute`) all reach it.
+
+**Blend modes** (`blend`, `BlendMode`, `BLEND_MODES`): `alpha` covers what's
+under as far as the sprite is opaque; `add` adds its light (glows, fire,
+lasers); `multiply` darkens what's under by its colors (shadows, tinted
+glass); `screen` lightens it, never past white. An unknown name is reported
+once and drawn as alpha. A particle emitter's particles blend as the
+emitter says, also after the emitter is gone.
+
+**Lights**: the camera's `ambient_light` (`"#rrggbb"`) turns lighting on.
+Everything drawn is then multiplied by a light map: the ambient color plus
+each light, a disc fading out (quadratically) from its middle. A light is
+an entity with `light_radius` above 0 (world units), `light_color` (white
+by default) and `light_intensity` (1 by default; above 1 lights past white),
+at the middle of its sprite, or at its position without one. Hidden or
+inactive lights don't shine. Without `ambient_light`, lights do nothing.
+
+**Post-processing**, the camera's attributes, applied in this order to the
+whole frame:
+
+| Attributes | Effect |
+|---|---|
+| `post_pixelate` | Pixels this many camera frame pixels wide (above 1) |
+| `post_bloom`, `post_bloom_threshold` | What's brighter than the threshold (0 to 1, default 0.7) is blurred (at half resolution) and added, times `post_bloom` |
+| `post_brightness`, `post_contrast`, `post_saturation` | Brightness added (0 keeps it); contrast and saturation multiplied (1 keeps them; saturation 0 is grayscale) |
+| `post_shader`, `post_param1` to `post_param4` | A WGSL file of the project run over the frame |
+| `post_vignette` | The edges darkened, 0 to 1 |
+
+**The game's shaders** are WGSL files of the project. A sprite shader
+defines `fn fragment(input: SpriteInput) -> vec4<f32>`, the color of each of
+the sprite's pixels (premultiplied alpha): `input` has `uv` (where in the
+image), `color` (the tint and opacity, premultiplied), `params`
+(`shader_param1` to `4`), `position` (where on the sprite, (0, 0) to (1,
+1)) and `time` (seconds of the render clock), and `sprite_texture(uv)`
+reads the image. A post shader defines `fn post(input: PostInput) ->
+vec4<f32>`: `input` has `uv`, `params`, `resolution` (in pixels) and
+`time`, and `screen_texture(uv)` reads the frame so far.
+
+```wgsl
+// A sprite that waves
+fn fragment(input: SpriteInput) -> vec4<f32> {
+    let shift = sin(input.time * 4.0 + input.uv.y * 20.0) * input.params.x;
+    return sprite_texture(input.uv + vec2<f32>(shift, 0.0)) * input.color;
+}
+```
+
+The engine puts its own code after the file's (WGSL declarations may come
+in any order), so errors' line numbers are the file's. `shaders` checks a
+shader with naga, wgpu's shader compiler, before wgpu sees it (wgpu panics
+on an invalid one); an invalid or missing file is reported in the console
+once per change, and its sprites drawn with the engine's shader (a post
+shader is skipped). Files are checked for changes every half second, so a
+shader edited while the game runs reloads.
+
+**How the GPU renderer works** (`gpu`): the window's eframe gives
+`GpuTarget::of(creation)` (the surface's format; multisampling and depth as
+eframe's defaults), which the editor and the player hand to their render
+engines (`set_gpu`, `GameRuntime::set_gpu`). Each frame, `paint_scene`
+builds a `GpuFrame` on the CPU: sprite instances (position, size,
+rotation, texture rectangle, color, shader numbers) in batches of the same
+texture, blend mode and shader, the lights, the post passes, and the
+images and shaders the GPU doesn't have yet (each image is sent once,
+premultiplied, again after `unload_texture` or `clear_cache`). It adds an
+egui-wgpu paint callback over the scene's place; the callback's `prepare`
+uploads what's new and draws offscreen: the sprites into a target of their
+own (`Rgba16Float`, so colors lit past white survive), the lights into a
+light map, which the scene is multiplied by, then each post pass from one
+target into the other. `paint` draws the result into egui's pass with
+premultiplied alpha, so what egui drew before shows where nothing is.
+Colors stay gamma-encoded, as egui keeps them, so sprites look the same as
+on the egui painter. What lives on the GPU (pipelines, images, targets) is
+kept in egui-wgpu's callback resources: the editor's and the game's render
+engines share the images, and each has its own targets. Shaders' and
+pipelines' validation errors from wgpu are caught (`push_error_scope`) and
+reported instead of panicking.
+
+`FRAME_BENCH_GPU=1 cargo bench --bench frame` measures the GPU renderer's
+CPU side (building its frame) instead of the egui painter's: 2000 sprites
+take about 0.19 ms either way, 2000 particles 0.18 ms instead of 0.29.
+
 ## Pixel art
 
 `set_pixel_art(true)` draws images with nearest filtering, so pixels stay
@@ -290,6 +381,19 @@ disk.
 ## Known limitations
 
 - The camera entity's `rotation` attribute is not applied.
+- Without the GPU renderer (the egui painter: tests, headless), sprites
+  draw `multiply` and `screen` as alpha, without their shaders, lights or
+  post-processing.
+- What scripts draw (text, widgets, shapes, in the world too) and the
+  editor's overlays are drawn by egui over the GPU renderer's frame: they
+  aren't lit, blended or post-processed. In the editor's scene view,
+  post-processing covers the whole view, not the camera's frame.
+- Lights are discs fading out from their middle: no shadows, normal maps,
+  light shapes or sprites that light themselves (unlit). Lighting needs the
+  camera's `ambient_light`.
+- A game's shader gets four numbers and the render clock, not textures of
+  its own; sprites drawn with one shader are batched together only when
+  they're next to each other in z order.
 - The camera rig follows an entity's physics body by its middle, but an
   entity without a body by its `x`/`y` (top-left corner): give the offset
   then. Bounds and dead zones are rectangles.

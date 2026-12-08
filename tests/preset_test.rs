@@ -175,3 +175,60 @@ fn test_sprite_and_animation_presets_are_read() {
     assert_eq!(queue[0].tint, egui::Color32::WHITE, "white, fully opaque");
     assert_eq!(queue[0].rotation, 0.0);
 }
+
+#[test]
+fn test_effect_presets_do_what_they_say() {
+    use rust_2d_game_engine::render::{BlendMode, GpuTarget, PostEffect};
+
+    let mut scene = Scene::new("effects").unwrap();
+    let image = tempfile::Builder::new()
+        .suffix(".png")
+        .tempfile()
+        .unwrap()
+        .into_temp_path();
+    image::RgbaImage::new(4, 4).save(&image).unwrap();
+    let lamp = with_presets(&mut scene, (10.0, 10.0), &["Blend mode", "Light", "Shader"]);
+    scene
+        .get_entity_mut(lamp)
+        .unwrap()
+        .add_image(image.to_path_buf())
+        .unwrap();
+    let camera = scene.default_camera.unwrap();
+    let camera = scene.get_entity_mut(camera).unwrap();
+    for name in [
+        "Ambient light",
+        "Bloom",
+        "Color grading",
+        "Pixelate",
+        "Vignette",
+        "Post shader",
+    ] {
+        camera.apply_preset(&preset(name));
+    }
+
+    let mut renderer = RenderEngine::new();
+    renderer.update_viewport_size(800.0, 600.0);
+    renderer.set_gpu(Some(GpuTarget::new(
+        eframe::wgpu::TextureFormat::Bgra8Unorm,
+    )));
+    let queue = renderer.render(&scene);
+    let entry = queue.iter().find(|entry| entry.entity_id == lamp).unwrap();
+    assert_eq!(entry.blend, BlendMode::Add);
+    assert!(entry.shader.is_some());
+    let effects = renderer.scene_effects(&scene, &queue);
+    let lighting = effects.lighting.unwrap();
+    assert_eq!(lighting.lights.len(), 1);
+    assert!(lighting.ambient.iter().all(|channel| *channel > 0.0));
+    let kinds: Vec<&str> = effects
+        .post
+        .iter()
+        .map(|effect| match effect {
+            PostEffect::Pixelate { .. } => "pixelate",
+            PostEffect::Bloom { .. } => "bloom",
+            PostEffect::Color { .. } => "color",
+            PostEffect::Shader { .. } => "shader",
+            PostEffect::Vignette { .. } => "vignette",
+        })
+        .collect();
+    assert_eq!(kinds, ["pixelate", "bloom", "color", "shader", "vignette"]);
+}

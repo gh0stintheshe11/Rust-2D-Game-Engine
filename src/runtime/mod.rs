@@ -616,6 +616,7 @@ impl GameRuntime {
         self.render_engine
             .update_viewport_size(viewport_rect.width(), viewport_rect.height());
         let render_queue = self.render_engine.render(scene);
+        let effects = self.render_engine.scene_effects(scene, &render_queue);
         let frame = crate::render::camera_frame(scene);
         drop(manager);
 
@@ -623,9 +624,23 @@ impl GameRuntime {
         // handles rotated sprites correctly
         let painter = ui.painter().with_clip_rect(clip_rect);
         let ctx = ui.ctx().clone();
-        crate::render::paint_sprites(&painter, viewport_rect.min, &render_queue, |id| {
-            self.render_engine.egui_texture_id(&ctx, id)
+        let camera = self.render_engine.camera;
+        // Screen points per camera frame pixel
+        let frame_scale = frame.map_or(camera.zoom, |frame| {
+            camera.zoom * frame.world_size.0 / frame.size.0.max(f32::MIN_POSITIVE)
         });
+        let time = self.render_engine.clock();
+        self.render_engine.paint_scene(
+            &painter,
+            &crate::render::SceneDraw {
+                queue: &render_queue,
+                origin: viewport_rect.min,
+                clip: clip_rect,
+                effects: &effects,
+                frame_scale,
+                time,
+            },
+        );
 
         // What scripts drew in the world, over the sprites, moving and
         // zooming with them: world units map to the screen like sprites'
@@ -702,6 +717,12 @@ impl GameRuntime {
 
     pub fn set_camera_mode(&mut self, mode: CameraMode) {
         self.camera_mode = mode;
+    }
+
+    /// Draw with the GPU renderer into egui's wgpu target, or with egui's
+    /// painter (`None`, the default); see [`RenderEngine::set_gpu`].
+    pub fn set_gpu(&mut self, target: Option<crate::render::GpuTarget>) {
+        self.render_engine.set_gpu(target);
     }
 
     /// Draw the game's images for pixel art (see

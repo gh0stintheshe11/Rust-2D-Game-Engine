@@ -114,7 +114,11 @@ fn run_in(project_dir: PathBuf, title: &str) -> eframe::Result<()> {
     eframe::run_native(
         title,
         native_options,
-        Box::new(move |_cc| Ok(Box::new(PlayerApp { runtime, error }))),
+        Box::new(move |creation| {
+            let mut runtime = runtime;
+            runtime.set_gpu(crate::render::GpuTarget::of(creation));
+            Ok(Box::new(PlayerApp { runtime, error }))
+        }),
     )
 }
 

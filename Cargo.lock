@@ -4183,6 +4183,7 @@ dependencies = [
 name = "rust-2d-game-engine"
 version = "0.8.0"
 dependencies = [
+ "bytemuck",
  "chrono",
  "eframe",
  "egui",

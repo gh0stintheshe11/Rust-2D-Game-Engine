@@ -785,3 +785,168 @@ fn test_game_fonts_draw_text_from_project_files() {
         families
     );
 }
+
+#[test]
+fn test_blend_modes_and_shaders_reach_the_render_queue() {
+    use rust_2d_game_engine::render::{BlendMode, SceneDraw, SceneEffects};
+
+    let mut renderer = RenderEngine::new();
+    renderer.update_viewport_size(800.0, 600.0);
+    let mut scene = Scene::new("blend").unwrap();
+    let image = temp_png(4, 4);
+    let glow = sprite(&mut scene, "glow", image.to_path_buf(), (0.0, 0.0, 0.0));
+    let shaded = sprite(&mut scene, "shaded", image.to_path_buf(), (10.0, 0.0, 1.0));
+    let wrong = sprite(&mut scene, "wrong", image.to_path_buf(), (20.0, 0.0, 2.0));
+    for (id, name, value) in [
+        (glow, "blend", AttributeValue::String("add".into())),
+        (
+            shaded,
+            "shader",
+            AttributeValue::String("shaders/wave.wgsl".into()),
+        ),
+        (shaded, "shader_param2", AttributeValue::Float(0.5)),
+        (wrong, "blend", AttributeValue::String("glow".into())),
+    ] {
+        let entity = scene.get_entity_mut(id).unwrap();
+        entity.set_or_create_attribute(name, value).unwrap();
+    }
+    let queue = renderer.render(&scene);
+    let entry = |id: Uuid| queue.iter().find(|entry| entry.entity_id == id).unwrap();
+    assert_eq!(entry(glow).blend, BlendMode::Add);
+    assert_eq!(entry(wrong).blend, BlendMode::Alpha, "an unknown mode");
+    let shader = entry(shaded).shader.clone().unwrap();
+    assert!(
+        shader.path.ends_with("shaders/wave.wgsl"),
+        "{:?}",
+        shader.path
+    );
+    assert_eq!(shader.params, [0.0, 0.5, 0.0, 0.0]);
+    assert!(entry(glow).shader.is_none());
+
+    // Painted by egui, an additive sprite has no opacity (premultiplied, it
+    // only adds)
+    let ctx = egui::Context::default();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let draw = SceneDraw {
+            queue: &queue,
+            origin: egui::Pos2::ZERO,
+            clip: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)),
+            effects: &SceneEffects::default(),
+            frame_scale: 1.0,
+            time: 0.0,
+        };
+        renderer.paint_scene(ui.painter(), &draw);
+    });
+    output.textures_delta.clear();
+    let alphas: Vec<u8> = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Mesh(mesh) => Some(mesh.vertices.iter().map(|v| v.color.a())),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(alphas, [[0; 4], [255; 4], [255; 4]].concat());
+}
+
+#[test]
+fn test_the_gpu_renderer_gets_lights_and_post_effects() {
+    use rust_2d_game_engine::render::{GpuTarget, Light, PostEffect, SceneDraw};
+
+    let mut renderer = RenderEngine::new();
+    renderer.update_viewport_size(800.0, 600.0);
+    let mut scene = Scene::new("lights").unwrap();
+    let image = temp_png(4, 4);
+    // A lamp on a sprite (lit from its middle), and a torch without one
+    let lamp = sprite(&mut scene, "lamp", image.to_path_buf(), (100.0, 50.0, 0.0));
+    let torch = scene.create_entity("torch").unwrap();
+    scene
+        .get_entity_mut(torch)
+        .unwrap()
+        .set_position(300.0, 200.0, 0.0)
+        .unwrap();
+    let camera = scene.default_camera.unwrap();
+    for (id, name, value) in [
+        (lamp, "light_radius", AttributeValue::Float(30.0)),
+        (
+            lamp,
+            "light_color",
+            AttributeValue::String("#ff0000".into()),
+        ),
+        (lamp, "light_intensity", AttributeValue::Float(2.0)),
+        (torch, "light_radius", AttributeValue::Integer(10)),
+        (
+            camera,
+            "ambient_light",
+            AttributeValue::String("#333333".into()),
+        ),
+        (camera, "post_saturation", AttributeValue::Float(0.0)),
+        (camera, "post_vignette", AttributeValue::Float(0.5)),
+    ] {
+        let entity = scene.get_entity_mut(id).unwrap();
+        entity.set_or_create_attribute(name, value).unwrap();
+    }
+    let queue = renderer.render(&scene);
+    assert_eq!(
+        renderer.scene_effects(&scene, &queue),
+        Default::default(),
+        "only the GPU renderer draws them"
+    );
+
+    let format = eframe::wgpu::TextureFormat::Bgra8Unorm;
+    renderer.set_gpu(Some(GpuTarget::new(format)));
+    assert!(renderer.has_gpu());
+    let effects = renderer.scene_effects(&scene, &queue);
+    let lighting = effects.lighting.clone().unwrap();
+    assert_eq!(lighting.ambient, [0.2; 3]);
+    assert_eq!(
+        lighting.lights,
+        vec![
+            Light {
+                center: (102.0, 52.0),
+                radius: 30.0,
+                color: [2.0, 0.0, 0.0],
+            },
+            Light {
+                center: (300.0, 200.0),
+                radius: 10.0,
+                color: [1.0; 3],
+            },
+        ]
+    );
+    assert_eq!(
+        effects.post,
+        vec![
+            PostEffect::Color {
+                brightness: 0.0,
+                contrast: 1.0,
+                saturation: 0.0
+            },
+            PostEffect::Vignette { strength: 0.5 },
+        ]
+    );
+
+    // Painted, the scene goes to egui as a paint callback over its place
+    let ctx = egui::Context::default();
+    let clip = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(400.0, 300.0));
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let draw = SceneDraw {
+            queue: &queue,
+            origin: egui::pos2(10.0, 20.0),
+            clip,
+            effects: &effects,
+            frame_scale: 1.0,
+            time: 0.0,
+        };
+        renderer.paint_scene(ui.painter(), &draw);
+    });
+    output.textures_delta.clear();
+    match &output.shapes[..] {
+        [shape] => match &shape.shape {
+            egui::Shape::Callback(callback) => assert_eq!(callback.rect, clip),
+            other => panic!("a paint callback: {:?}", other),
+        },
+        other => panic!("one shape: {:?}", other),
+    }
+}

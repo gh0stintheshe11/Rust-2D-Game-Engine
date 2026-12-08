@@ -87,7 +87,8 @@ impl Entity {
 /// don't have to be looked up.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AttributePreset {
-    /// The feature area: "Physics", "Sprite", "Animation" or "Effects".
+    /// The feature area: "Physics", "Sprite", "Animation", "Effects" or
+    /// "Camera" (the scene's camera's).
     pub group: &'static str,
     pub name: &'static str,
     /// One line on what the attributes do.
@@ -288,6 +289,13 @@ pub fn attribute_presets() -> Vec<AttributePreset> {
             vec![("tint", text("#ffffff"))],
         ),
         preset(
+            "Sprite",
+            "Blend mode",
+            "How the sprite (or tilemap, or particles) combines with what's under it: \
+             \"alpha\", \"add\" (glows, fire), \"multiply\" (shadows) or \"screen\"",
+            vec![("blend", text("add"))],
+        ),
+        preset(
             "Animation",
             "Sprite sheet",
             "Shows one frame of a grid of frame_size cells",
@@ -310,6 +318,80 @@ pub fn attribute_presets() -> Vec<AttributePreset> {
             "Particles",
             "Gives off particles (sparks, smoke, dust, rain); its image, if any, is their texture",
             crate::render::ParticleSettings::default().attributes(),
+        ),
+        preset(
+            "Effects",
+            "Light",
+            "Lights what's around it, light_radius world units far, once the camera has an \
+             ambient light",
+            vec![
+                ("light_radius", Float(200.0)),
+                ("light_color", text("#ffe8c0")),
+                ("light_intensity", Float(1.0)),
+            ],
+        ),
+        preset(
+            "Effects",
+            "Shader",
+            "Draws the sprite with a WGSL file of the project that defines \
+             fn fragment(input: SpriteInput) -> vec4<f32>, given shader_param1 to 4",
+            vec![
+                ("shader", text("assets/shaders/sprite.wgsl")),
+                ("shader_param1", Float(0.0)),
+                ("shader_param2", Float(0.0)),
+                ("shader_param3", Float(0.0)),
+                ("shader_param4", Float(0.0)),
+            ],
+        ),
+        preset(
+            "Camera",
+            "Ambient light",
+            "Lights the scene: what no light reaches is dark as this color",
+            vec![("ambient_light", text("#303848"))],
+        ),
+        preset(
+            "Camera",
+            "Bloom",
+            "Bright parts glow: what's brighter than the threshold (0 to 1) is blurred and added",
+            vec![
+                ("post_bloom", Float(0.6)),
+                ("post_bloom_threshold", Float(0.7)),
+            ],
+        ),
+        preset(
+            "Camera",
+            "Color grading",
+            "Brightness added, contrast and saturation multiplied (saturation 0: grayscale)",
+            vec![
+                ("post_brightness", Float(0.0)),
+                ("post_contrast", Float(1.1)),
+                ("post_saturation", Float(1.2)),
+            ],
+        ),
+        preset(
+            "Camera",
+            "Pixelate",
+            "Big pixels, post_pixelate camera pixels wide",
+            vec![("post_pixelate", Float(4.0))],
+        ),
+        preset(
+            "Camera",
+            "Vignette",
+            "Darkens the frame's edges, 0 to 1",
+            vec![("post_vignette", Float(0.4))],
+        ),
+        preset(
+            "Camera",
+            "Post shader",
+            "Runs a WGSL file of the project over the whole frame, defining \
+             fn post(input: PostInput) -> vec4<f32>, given post_param1 to 4",
+            vec![
+                ("post_shader", text("assets/shaders/post.wgsl")),
+                ("post_param1", Float(0.0)),
+                ("post_param2", Float(0.0)),
+                ("post_param3", Float(0.0)),
+                ("post_param4", Float(0.0)),
+            ],
         ),
     ]
 }

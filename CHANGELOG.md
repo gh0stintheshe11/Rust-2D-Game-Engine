@@ -181,6 +181,23 @@ versions may contain breaking changes).
   outline, font, sizes in layouts) unless their own options say otherwise.
   The frame bench has a `ui_widgets` scenario: 100 widgets cost about
   0.13 ms of scripts and 0.08 ms of painting a frame.
+- A GPU renderer (wgpu, through egui-wgpu's paint callbacks) draws scenes
+  in the editor and in exported games, with effects set by attributes:
+  sprites, tilemaps and particles blend with what's under them as `blend`
+  says (`alpha`, `add` for glows, `multiply` for shadows, `screen`); a
+  `shader` attribute draws a sprite with a WGSL file of the project
+  (`fn fragment(input: SpriteInput) -> vec4<f32>`, given four numbers and
+  the time), checked before the GPU sees it, errors reported with the
+  file's line, and reloaded when the file changes; entities with a
+  `light_radius` (`light_color`, `light_intensity`) light the scene once
+  its camera has an `ambient_light`; and the camera's `post_...`
+  attributes post-process the frame: pixelate, bloom, brightness, contrast
+  and saturation, a post shader of the game's (`fn post(input:
+  PostInput)`), vignette. The inspector's Add Feature menu has presets for
+  them (Sprite > Blend mode, Effects > Light and Shader, a Camera group).
+  Without a GPU (tests, headless) the egui painter draws as before, and
+  additive blending. `FRAME_BENCH_GPU=1` makes the frame bench measure the
+  GPU renderer's CPU side: 2000 particles take 0.18 ms instead of 0.29.
 
 ### Changed
 
@@ -229,6 +246,13 @@ versions may contain breaking changes).
   `InputHandler::key_presses` counts a key's presses with its repeats, and
   `set_game_scroll` / `get_scroll_screen_delta` carry the wheel's scroll in
   camera frame pixels.
+- Scenes are painted with `RenderEngine::paint_scene` (a `SceneDraw`: the
+  render queue, where it shows, its `scene_effects`), on the GPU renderer
+  once `set_gpu` (or `GameRuntime::set_gpu`) gave it the window's
+  `GpuTarget`. `RenderQueueEntry` has `blend` and `shader` fields, and
+  `ParticleBurst` a `blend` field (breaking for Rust code making them).
+  Reading blend modes and shaders costs the egui painter about 10 ns per
+  sprite: 2000 sprites take 0.19 ms instead of 0.17.
 - `Scene::delete_entity` deletes everything under the entity too, and
   refuses an entity the default camera is under.
 - `Scene::is_active` and `Scene::is_visible` also ask the entity's parents.

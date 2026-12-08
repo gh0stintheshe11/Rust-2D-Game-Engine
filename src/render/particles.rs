@@ -7,6 +7,7 @@
 //! and its first image, if it has one, is the particles' texture; the
 //! emitter itself isn't drawn.
 
+use super::effects::{BlendMode, blend_of};
 use super::text::parse_rgba;
 use super::{FULL_UV, Quad, RenderEngine, RenderQueueEntry, TextureInfo};
 use crate::logger::LOGGER;
@@ -232,6 +233,8 @@ pub struct ParticleBurst {
     pub settings: ParticleSettings,
     /// The emitter's image; `None` for the built-in dot
     pub texture: Option<PathBuf>,
+    /// How the particles blend with what's under them
+    pub blend: BlendMode,
     pub z: f32,
     /// Where the particles start (plus the settings' `area`)
     pub origin: (f32, f32),
@@ -247,6 +250,7 @@ impl ParticleBurst {
             emitter: entity.id,
             settings,
             texture: entity.images.first().cloned(),
+            blend: blend_of(entity).unwrap_or_default(),
             z: entity.get_z(),
             origin: origin.unwrap_or((entity.get_x(), entity.get_y())),
             count: count.min(MAX_BURST),
@@ -268,6 +272,7 @@ struct Particle {
 struct Group {
     settings: ParticleSettings,
     texture: Option<PathBuf>,
+    blend: BlendMode,
     z: f32,
     particles: Vec<Particle>,
     /// What the rate owes, below one particle
@@ -281,6 +286,7 @@ impl Group {
         Self {
             settings,
             texture: None,
+            blend: BlendMode::Alpha,
             z: 0.0,
             particles: Vec::new(),
             pending: 0.0,
@@ -361,6 +367,7 @@ impl ParticleSystem {
                 .or_insert_with(|| Group::new(settings.clone()));
             group.settings = settings;
             group.texture = entity.images.first().cloned();
+            group.blend = blend_of(entity).unwrap_or_default();
             group.z = world.z;
             group.emitting = true;
             group.pending += group.settings.rate * dt;
@@ -382,6 +389,7 @@ impl ParticleSystem {
                 // The emitter is gone: the burst knows what it was like
                 group.settings = burst.settings;
                 group.texture = burst.texture;
+                group.blend = burst.blend;
                 group.z = burst.z;
             }
             emit(group, burst.origin, count, &mut self.rng);
@@ -479,9 +487,12 @@ impl RenderEngine {
         entity: &Entity,
         world: WorldTransform,
     ) -> RenderQueueEntry {
-        let image = match self.particles.groups.get(&id) {
-            Some(group) => group.texture.clone(),
-            None => entity.images.first().cloned(),
+        let (image, blend) = match self.particles.groups.get(&id) {
+            Some(group) => (group.texture.clone(), group.blend),
+            None => (
+                entity.images.first().cloned(),
+                blend_of(entity).unwrap_or_default(),
+            ),
         };
         let texture_id = self.particle_texture(image);
         let center = self.camera.world_to_screen((world.x, world.y));
@@ -496,22 +507,24 @@ impl RenderEngine {
             rotation: 0.0,
             z: world.z,
             quads: Some(self.particle_quads(id)),
+            blend,
+            shader: None,
         }
     }
 
     /// The render queue entries of particles whose emitter isn't in
     /// `scene` (it was removed after a burst, say).
     pub(super) fn orphan_particle_entries(&mut self, scene: &Scene) -> Vec<RenderQueueEntry> {
-        let orphans: Vec<(Uuid, Option<PathBuf>, f32)> = self
+        let orphans: Vec<(Uuid, Option<PathBuf>, BlendMode, f32)> = self
             .particles
             .groups
             .iter()
             .filter(|(id, _)| !scene.entities.contains_key(*id))
-            .map(|(id, group)| (*id, group.texture.clone(), group.z))
+            .map(|(id, group)| (*id, group.texture.clone(), group.blend, group.z))
             .collect();
         orphans
             .into_iter()
-            .map(|(id, image, z)| RenderQueueEntry {
+            .map(|(id, image, blend, z)| RenderQueueEntry {
                 entity_id: id,
                 texture_id: self.particle_texture(image),
                 screen_pos: (0.0, 0.0),
@@ -521,6 +534,8 @@ impl RenderEngine {
                 rotation: 0.0,
                 z,
                 quads: Some(self.particle_quads(id)),
+                blend,
+                shader: None,
             })
             .collect()
     }

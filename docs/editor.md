@@ -176,9 +176,15 @@ Save failures are reported in the console.
   body, trigger zone, collision layers, collider size, circle and rounded
   colliders, gravity scale, gravity field, and joints: hinge, slider, rope,
   spring, weld and a joint motor), sprites (scale, rotation, mirror,
-  opacity, tint), animation (sprite sheet, animation) and effects
-  (particles). Attributes the entity has keep their values; presets it has
+  opacity, tint, blend mode), animation (sprite sheet, animation), effects
+  (particles, light, shader) and, for the camera, lighting and
+  post-processing (ambient light, bloom, color grading, pixelate, vignette,
+  post shader). Attributes the entity has keep their values; presets it has
   entirely are greyed out (see [scene.md](scene.md)).
+- **Effects in the viewport**: the scene view draws with the GPU renderer
+  as the game does (blend modes, shaders, lights, post-processing; see
+  [render.md](render.md#effects-and-the-gpu-renderer)), its shaders' time
+  the editor's clock.
 - **Joints**: the viewport draws every entity's joint where it goes when
   the game plays (`physics::planned_joint`), in magenta: a hinge or a
   slider as a ring around its point, a weld as a square, a rope as a line

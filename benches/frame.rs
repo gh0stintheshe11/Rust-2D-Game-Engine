@@ -10,6 +10,11 @@
 //! animations); "paint" is `GameRuntime::paint` into an egui frame plus
 //! tessellating its shapes into meshes, the CPU side of drawing. At 60 fps a
 //! frame has 16.7 ms for both, and for the GPU.
+//!
+//! With `FRAME_BENCH_GPU=1`, "paint" is the GPU renderer's CPU side instead
+//! (building the frame wgpu draws: instances, batches, lights, passes),
+//! which is what the editor and exported games run; the GPU's own work isn't
+//! measured.
 
 use rust_2d_game_engine::audio::AudioEngine;
 use rust_2d_game_engine::input::InputHandler;
@@ -409,6 +414,11 @@ fn run(scenario: &Scenario, assets: &Assets, count: usize) -> Timings {
         60,
     );
     runtime.set_camera_mode(CameraMode::Game);
+    if std::env::var_os("FRAME_BENCH_GPU").is_some() {
+        runtime.set_gpu(Some(rust_2d_game_engine::render::GpuTarget::new(
+            eframe::wgpu::TextureFormat::Bgra8Unorm,
+        )));
+    }
     runtime.run().unwrap();
 
     let ctx = egui::Context::default();

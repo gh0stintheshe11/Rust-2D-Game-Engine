@@ -23,6 +23,10 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Rust 2D Game Engine",
         options,
-        Box::new(|cc| Ok(Box::new(EditorApp::new(&cc.egui_ctx)))),
+        Box::new(|cc| {
+            let mut app = EditorApp::new(&cc.egui_ctx);
+            app.set_gpu(rust_2d_game_engine::render::GpuTarget::of(cc));
+            Ok(Box::new(app))
+        }),
     )
 }
