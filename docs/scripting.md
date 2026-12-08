@@ -621,10 +621,10 @@ for live error reporting.
   later one wins.
 - Timers fire at most once a frame, and on the frame's time: `after(0.01,
   ...)` waits for the next frame.
-- Prefabs are templates for `spawn` only: the editor has no prefab
-  instances (entities in a scene that follow their template's later
-  changes), and a template can't contain another template (nested
-  prefabs).
+- `spawn` copies a template as it was when the game started; prefab
+  instances placed in the editor (see
+  [editor.md](editor.md#prefab-instances)) are ordinary entities while
+  the game plays.
 - `script_state` is shared by all scripts; key collisions are the script
   author's problem.
 - `self` is set in the running instance's own file only: a function of

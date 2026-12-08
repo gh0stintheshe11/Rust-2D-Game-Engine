@@ -139,6 +139,16 @@ versions may contain breaking changes).
   `Tilemap::paint_terrain`, `fill_rect_terrain` and `flood_fill_terrain`,
   with `Terrain`, `TerrainTile` and `TileNeighbors`. Scene files keep a
   tilemap's terrains.
+- Prefab instances: an entity copied and pasted into a scene with Paste as
+  Instance is a copy of it, and everything under it, that follows it. Change
+  the template and its instances change too, except what was changed on
+  each, which the editor tells apart by itself (moving one, typing in the
+  inspector, painting its tilemap); entities added under the template come
+  to its instances, and those taken away go. The hierarchy marks instances
+  with 🔗; the inspector selects the template, unlinks the instance, and
+  lists what it changed, each with ↺ to follow the template again. Scene
+  files keep the links (`Entity::prefab`, a `PrefabLink`); the game sees
+  ordinary entities.
 - Text fields: `text_field(id, x, y, width, height, {text = name})` draws a
   box the player types into, returning its text, whether Enter (or gamepad
   A) submitted it, and whether it has the focus. It joins the buttons'

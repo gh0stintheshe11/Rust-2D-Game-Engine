@@ -5,6 +5,7 @@ mod clipboard;
 mod menu_bar;
 mod menus;
 mod panels;
+mod prefabs;
 mod project;
 mod state;
 

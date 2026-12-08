@@ -52,6 +52,7 @@ impl SceneItem {
                                 .collect(),
                             shown: scene.is_visible(entity),
                             parent: entity.parent,
+                            instance: entity.prefab.as_deref().is_some_and(|link| link.root),
                         })
                         .collect();
                     entities.sort_by_key(|e| e.name.to_lowercase());
@@ -171,6 +172,22 @@ impl SceneItem {
                     .clicked()
                 {
                     gui_state.paste_copied_entity(*scene_id);
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(
+                        !gui_state.copied_templates.is_empty(),
+                        egui::Button::new("Paste as Instance"),
+                    )
+                    .on_hover_text(
+                        "A copy that follows the entity copied (its template): change the \
+                         template, and its instances change too, but for what you change on \
+                         an instance",
+                    )
+                    .on_disabled_hover_text("Copy an entity first (its menu, or Ctrl+C)")
+                    .clicked()
+                {
+                    gui_state.paste_instances(*scene_id);
                     ui.close();
                 }
                 if ui

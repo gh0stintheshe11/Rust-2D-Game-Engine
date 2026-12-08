@@ -23,7 +23,7 @@ mod tilemap;
 
 pub use archetype::{AttributePreset, PHYSICS_ATTRIBUTES, attribute_presets};
 pub use attribute::{Attribute, AttributeType, AttributeValue};
-pub use entity::{Entity, MAX_TAG_CHARS, PhysicsProperties, validate_tag};
+pub use entity::{Entity, MAX_TAG_CHARS, PhysicsProperties, PrefabLink, validate_tag};
 pub use hierarchy::{MAX_HIERARCHY_DEPTH, ParentCache, WorldTransform, with_new_ids};
 pub use manager::SceneManager;
 pub use size::{entity_size, forget_image_sizes, image_size};

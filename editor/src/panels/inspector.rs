@@ -423,6 +423,7 @@ impl Inspector {
                 }
             });
         }
+        self.show_prefab_link(ui, scene_id, entity_id, gui_state);
         let Some(entity) = gui_state
             .scene_manager
             .as_mut()
@@ -537,6 +538,97 @@ impl Inspector {
         ui.label("Sounds:");
         for path in &entity.sounds {
             ui.label(path.to_string_lossy());
+        }
+    }
+
+    /// An instance's link to its template: what it's an instance of (to
+    /// select it), unlinking it (its root), and what it changed itself,
+    /// each to follow the template again.
+    fn show_prefab_link(
+        &mut self,
+        ui: &mut egui::Ui,
+        scene_id: Uuid,
+        entity_id: Uuid,
+        gui_state: &mut GuiState,
+    ) {
+        let Some(manager) = gui_state.scene_manager.as_ref() else {
+            return;
+        };
+        let Some(link) = manager
+            .get_scene(scene_id)
+            .and_then(|scene| scene.entities.get(&entity_id))
+            .and_then(|entity| entity.prefab.as_deref())
+            .cloned()
+        else {
+            return;
+        };
+        let template = manager.get_scene(link.scene).and_then(|scene| {
+            let entity = scene.entities.get(&link.entity)?;
+            Some((entity.name.clone(), scene.name.clone()))
+        });
+        enum Action {
+            SelectTemplate,
+            Unlink,
+            Revert(String),
+        }
+        let mut action = None;
+        ui.horizontal_wrapped(|ui| {
+            match &template {
+                Some((name, scene)) if link.root => {
+                    ui.label(format!("🔗 Instance of '{}' ({})", name, scene));
+                }
+                Some((name, _)) => {
+                    ui.label(format!("🔗 Part of an instance, following '{}'", name));
+                }
+                None => {
+                    ui.colored_label(egui::Color32::YELLOW, "🔗 Its template is gone");
+                }
+            }
+            if template.is_some()
+                && ui
+                    .small_button("Select Template")
+                    .on_hover_text("The entity it follows")
+                    .clicked()
+            {
+                action = Some(Action::SelectTemplate);
+            }
+            if link.root
+                && ui
+                    .small_button("Unlink")
+                    .on_hover_text("Make it ordinary entities, which no longer follow the template")
+                    .clicked()
+            {
+                action = Some(Action::Unlink);
+            }
+        });
+        let changed: Vec<&String> = link
+            .overrides
+            .iter()
+            .filter(|name| !(link.root && crate::prefabs::ROOT_OVERRIDES.contains(&name.as_str())))
+            .collect();
+        if !changed.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("Changed here:").on_hover_text(
+                    "What it keeps its own instead of following the template; ↺ follows the \
+                     template again",
+                );
+                for name in changed {
+                    ui.label(name.as_str());
+                    if ui
+                        .small_button("↺")
+                        .on_hover_text(format!("Follow the template's {} again", name))
+                        .clicked()
+                    {
+                        action = Some(Action::Revert(name.clone()));
+                    }
+                }
+            });
+        }
+        match action {
+            Some(Action::SelectTemplate) => gui_state.select_entity(link.scene, link.entity),
+            Some(Action::Unlink) => gui_state.unlink_instance(scene_id, entity_id),
+            Some(Action::Revert(name)) => gui_state.revert_override(scene_id, entity_id, &name),
+            None => {}
         }
     }
 

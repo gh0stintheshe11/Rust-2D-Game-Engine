@@ -22,6 +22,7 @@ tab) or the **script editor** (Editor tab).
 | Menus | `menu_bar.rs`, `menus/` | File, Edit (undo/redo), View, Import, Project (input actions, build, clear save data) |
 | State | `state.rs` | Shared state: open project, selection (several entities at once), undo history, requests; duplicating, copying and pasting entities |
 | Clipboard | `clipboard.rs` | Entities as clipboard text, for pasting between windows and projects |
+| Prefabs | `prefabs.rs` | Prefab instances: placing them, keeping them like their templates (`PrefabSync`), unlinking them, reverting what they changed |
 | Project operations | `project/` | Scaffolding, asset import, builds (see [project.md](project.md)) |
 
 ## How the panels cooperate
@@ -46,9 +47,10 @@ and the app shell handles requests after drawing the frame:
 
 Every completed change (create/rename/delete of scenes and entities, attribute
 edits, asset attach/detach, viewport drags, Set Active) goes through
-`GuiState::commit_change`: the project is **saved** and an **undo step** is
-recorded, unless nothing actually changed. Save failures are reported in the
-console.
+`GuiState::commit_change`: prefab instances are brought up to date with
+their templates (see [Prefab instances](#prefab-instances)), the project is
+**saved** and an **undo step** is recorded, unless nothing actually changed.
+Save failures are reported in the console.
 
 - Undo: Ctrl+Z (Cmd+Z on macOS). Redo: Ctrl+Y or Ctrl+Shift+Z. They apply
   when no text field has focus, or through the Edit menu. The history keeps 50
@@ -207,6 +209,39 @@ icon (one of the project's images) and pixel art. Changes are saved to
 builds. The editor draws images as the game will: with pixel art,
 unsmoothed, in the viewport and while playing.
 
+## Prefab instances
+
+Any entity can be a **template** (a prefab), often one designed in a scene
+that never plays, like "prefabs". Copied (its menu, or Ctrl+C), it's pasted
+into a scene as an **instance** with the scene's Paste as Instance: a copy of
+it and everything under it, where it is in the world, which follows it
+(`prefabs::instance_of`, `GuiState::paste_instances`). Each entity of the
+instance is linked to the template entity it copies (`Entity::prefab`, a
+`PrefabLink`).
+
+Whenever the scenes change (`commit_change`), `PrefabSync::sync` brings the
+instances up to date: each attribute and property (`name`, `images`,
+`sounds`, `scripts`, `tags`, `tilemap`, `visible`, `active`) of an entity
+of an instance takes its template's, except those it overrides. What an
+instance changes itself becomes an override: the sync compares it with the
+template as it was at the last sync (kept in memory, and taken again when a
+project is opened and on undo and redo, when the instances are up to date),
+so moving an instance in the viewport, painting its tilemap or typing in
+the inspector all count. An instance's root keeps its own `x`, `y` and
+`position` from the start. Entities added under a template come to its
+instances, under the copies of their parents; those taken away go (with
+what's under them); entities put under an instance by hand stay its own,
+and so do instances placed inside it. An instance of an instance follows
+it, and through it its template, a round of the sync later (at most 8).
+
+The hierarchy marks instances' roots with 🔗. The inspector says what an
+entity is an instance of (or part of), with **Select Template** and, on the
+root, **Unlink** (ordinary entities from then on, one undo step), and lists
+what it changed, each with ↺ to follow the template again (it takes the
+template's at once). An instance whose template was deleted stays as it is,
+the inspector saying so. Instances are whole copies in the scene files, so
+the game, `spawn` and exported games see ordinary entities.
+
 ## Viewport (Viewer tab)
 
 - **Left-click**: select the topmost entity under the cursor (a gold
@@ -288,6 +323,13 @@ a window.
   map, turned or mirrored. Terrains match tiles to their eight neighbors
   only (no transitions from one terrain to another), and among tiles that
   fit as well a new cell gets the lowest numbered (no random variations).
+- Prefab instances follow their template when a change is committed (a
+  drag of the template, once it's dropped), not while it's being made. An
+  override covers a whole attribute or property (all of an instance's
+  images, not one). A template's children come to its instances at the end
+  of the instance's own; the order of children isn't kept in step.
+  Instances can't be placed by dragging a template into the viewport.
+  Pasted into another project, an instance's template is gone there.
 - Grid settings (snapping, size) aren't saved: every session starts with
   snapping on and 32 px cells.
 - `rfd` file dialogs block the UI while open.

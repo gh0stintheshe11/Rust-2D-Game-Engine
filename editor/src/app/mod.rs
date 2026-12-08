@@ -2599,6 +2599,130 @@ mod tests {
     }
 
     #[test]
+    fn test_prefab_instances_follow_their_template() {
+        use rust_2d_game_engine::scene::AttributeValue;
+
+        let (_guard, ctx, mut app, _project) = app_with_project();
+        let left = egui::PointerButton::Primary;
+        // A "prefabs" scene with an enemy, its speed 100
+        let (main, prefabs, enemy) = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let main = manager.active_scene.unwrap();
+            let prefabs = manager.create_scene("prefabs").unwrap();
+            let scene = manager.get_scene_mut(prefabs).unwrap();
+            let enemy = scene.create_entity("enemy").unwrap();
+            scene
+                .get_entity_mut(enemy)
+                .unwrap()
+                .set_or_create_attribute("speed", AttributeValue::Float(100.0))
+                .unwrap();
+            (main, prefabs, enemy)
+        };
+        app.gui_state.commit_change();
+        let main_name = app
+            .gui_state
+            .scene_manager
+            .as_ref()
+            .unwrap()
+            .get_scene(main)
+            .unwrap()
+            .name
+            .clone();
+        let speed = |app: &EditorApp, scene: uuid::Uuid, id: uuid::Uuid| {
+            let manager = app.gui_state.scene_manager.as_ref().unwrap();
+            let entity = manager.get_scene(scene).unwrap().get_entity(id).unwrap();
+            entity.get_float("speed").unwrap()
+        };
+
+        // Copied, then pasted as an instance from the scene's menu
+        app.gui_state.copy_entity(prefabs, enemy).unwrap();
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let output = click_label(
+            &mut app,
+            &ctx,
+            &output,
+            &format!("{} (active)", main_name),
+            egui::PointerButton::Secondary,
+        );
+        let output = click_label(&mut app, &ctx, &output, "Paste as Instance", left);
+        let crate::state::SelectedItem::Entity(scene, instance) = app.gui_state.selected_item
+        else {
+            panic!("the instance is selected");
+        };
+        assert_eq!(scene, main);
+        drop(output);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(label_rect(&output, "🔗 Instance of 'enemy' (prefabs)").is_some());
+        assert!(
+            label_rect(&output, "🖼 🔗 enemy").is_some(),
+            "marked in the tree"
+        );
+
+        // The template changes: the instance follows
+        {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let entity = manager
+                .get_scene_mut(prefabs)
+                .unwrap()
+                .get_entity_mut(enemy)
+                .unwrap();
+            entity
+                .set_or_create_attribute("speed", AttributeValue::Float(150.0))
+                .unwrap();
+        }
+        app.gui_state.commit_change();
+        assert_eq!(speed(&app, main, instance), 150.0);
+
+        // Changed on the instance, it's listed; ↺ follows the template again
+        {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let entity = manager
+                .get_scene_mut(main)
+                .unwrap()
+                .get_entity_mut(instance)
+                .unwrap();
+            entity
+                .set_or_create_attribute("speed", AttributeValue::Float(400.0))
+                .unwrap();
+        }
+        app.gui_state.commit_change();
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(label_rect(&output, "Changed here:").is_some());
+        click_label(&mut app, &ctx, &output, "↺", left);
+        assert_eq!(speed(&app, main, instance), 150.0);
+
+        // Unlinked, it's ordinary entities; undone, an instance again
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "Unlink", left);
+        let link = |app: &EditorApp| {
+            let manager = app.gui_state.scene_manager.as_ref().unwrap();
+            let entity = manager
+                .get_scene(main)
+                .unwrap()
+                .get_entity(instance)
+                .unwrap();
+            entity.prefab.is_some()
+        };
+        assert!(!link(&app));
+        app.gui_state.undo();
+        assert!(link(&app));
+        // ...still following: the undo isn't taken for its own change
+        {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let entity = manager
+                .get_scene_mut(prefabs)
+                .unwrap()
+                .get_entity_mut(enemy)
+                .unwrap();
+            entity
+                .set_or_create_attribute("speed", AttributeValue::Float(90.0))
+                .unwrap();
+        }
+        app.gui_state.commit_change();
+        assert_eq!(speed(&app, main, instance), 90.0);
+    }
+
+    #[test]
     fn test_joints_are_drawn_where_they_go() {
         use rust_2d_game_engine::scene::AttributeValue::{Float, String as Text};
 

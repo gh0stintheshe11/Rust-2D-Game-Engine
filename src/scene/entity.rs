@@ -1,8 +1,29 @@
 use super::{Attribute, AttributeType, AttributeValue, Tilemap};
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
+
+/// What an entity placed as an instance of a template entity (a prefab) is
+/// linked to. The editor keeps it like its template whenever the scenes
+/// change, except what it changed itself (`overrides`); the game sees an
+/// ordinary entity.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PrefabLink {
+    /// The template's scene
+    pub scene: Uuid,
+    /// The template entity it follows
+    pub entity: Uuid,
+    /// The top of the instance: the copy of the template itself, rather
+    /// than of something under it
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub root: bool,
+    /// What it keeps its own: attributes by name, and `name`, `images`,
+    /// `sounds`, `scripts`, `tags`, `tilemap`, `visible` and `active`
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub overrides: BTreeSet<String>,
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PhysicsProperties {
@@ -69,6 +90,10 @@ pub struct Entity {
     /// visited every frame).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tilemap: Option<Box<Tilemap>>,
+    /// The template it's an instance of, in the editor (see
+    /// [`PrefabLink`]). Boxed, like the tilemap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefab: Option<Box<PrefabLink>>,
 }
 
 impl Entity {
@@ -86,6 +111,7 @@ impl Entity {
             tags: Vec::new(),
             parent: None,
             tilemap: None,
+            prefab: None,
         };
 
         // Core position attributes that cannot be deleted
@@ -653,6 +679,10 @@ pub fn validate_tag(tag: &str) -> Result<(), String> {
 
 fn yes() -> bool {
     true
+}
+
+fn is_no(value: &bool) -> bool {
+    !*value
 }
 
 fn is_yes(value: &bool) -> bool {

@@ -19,6 +19,8 @@ pub struct EntityDisplay {
     pub shown: bool,
     /// The entity it's under, if any
     pub parent: Option<Uuid>,
+    /// The root of an instance of a template (marked 🔗)
+    pub instance: bool,
 }
 
 /// Entities dragged in the tree, the one dragged or, when it's selected,
@@ -176,7 +178,8 @@ impl EntityItem {
             entity_name
         };
 
-        let mut label = egui::RichText::new(format!("🖼 {}", display_name));
+        let link = if entity.instance { "🔗 " } else { "" };
+        let mut label = egui::RichText::new(format!("🖼 {}{}", link, display_name));
         if !entity.shown {
             label = label.weak();
         }

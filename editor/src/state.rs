@@ -396,6 +396,12 @@ pub struct GuiState {
     /// menu item (Ctrl+V pastes from the system clipboard). Text, not an
     /// entity, so pasting into another project resolves its paths there.
     pub copied_entity: Option<String>,
+    /// The entities last copied, by scene and id, for Paste as Instance:
+    /// their instances follow them
+    pub copied_templates: Vec<(Uuid, Uuid)>,
+
+    /// Keeps prefab instances like their templates (see `prefabs`)
+    pub prefab_sync: crate::prefabs::PrefabSync,
 }
 
 impl Default for GuiState {
@@ -446,6 +452,8 @@ impl GuiState {
 
             undo_stack: UndoStack::new(),
             copied_entity: None,
+            copied_templates: Vec::new(),
+            prefab_sync: crate::prefabs::PrefabSync::default(),
         }
     }
 
@@ -455,7 +463,9 @@ impl GuiState {
         self.project_path = PathBuf::from(&loaded.metadata.project_path);
         self.project_metadata = Some(loaded.metadata);
         self.undo_stack.reset(&loaded.scene_manager);
+        self.prefab_sync.reset(&loaded.scene_manager);
         self.scene_manager = Some(loaded.scene_manager);
+        self.copied_templates.clear();
         self.project_open = true;
         self.project_generation += 1;
         self.clear_selection();
@@ -473,9 +483,13 @@ impl GuiState {
             .inspect_err(|e| LOGGER.error(format!("Saving the project failed: {}", e)))
     }
 
-    /// Finish an edit: save the project and record an undo step. Every
-    /// completed editor mutation goes through here.
+    /// Finish an edit: bring prefab instances up to date with their
+    /// templates, save the project and record an undo step. Every completed
+    /// editor mutation goes through here.
     pub fn commit_change(&mut self) {
+        if let Some(scene_manager) = self.scene_manager.as_mut() {
+            self.prefab_sync.sync(scene_manager);
+        }
         let _ = self.save_project();
         if let Some(scene_manager) = &self.scene_manager {
             self.undo_stack.commit(scene_manager);
@@ -499,6 +513,8 @@ impl GuiState {
     }
 
     fn restore(&mut self, state: SceneManager) {
+        // Instances were up to date in every state committed
+        self.prefab_sync.reset(&state);
         self.scene_manager = Some(state);
         // The selection may point at something that no longer exists
         self.clear_selection();
@@ -614,7 +630,53 @@ impl GuiState {
         let text = crate::clipboard::to_clipboard_text(&entities, &self.project_path);
         LOGGER.info(format!("Copied '{}'", first.name));
         self.copied_entity = Some(text.clone());
+        self.copied_templates = vec![(scene_id, entity_id)];
         Some(text)
+    }
+
+    /// Paste instances of the entities last copied into a scene, top-level:
+    /// copies that follow them (see [`crate::prefabs`]), where they are in
+    /// the world. One undo step; returns the last one's id.
+    pub fn paste_instances(&mut self, scene_id: Uuid) -> Option<Uuid> {
+        let manager = self.scene_manager.as_ref()?;
+        let entities: Vec<Entity> = self
+            .copied_templates
+            .iter()
+            .filter_map(|(scene, id)| crate::prefabs::instance_of(manager, *scene, *id))
+            .flatten()
+            .collect();
+        if entities.is_empty() {
+            LOGGER.warning("The entities copied are gone: copy the template again");
+            return None;
+        }
+        self.paste_entities(scene_id, entities, true)
+    }
+
+    /// Make an instance (by its root) ordinary entities, which no longer
+    /// follow its template. One undo step.
+    pub fn unlink_instance(&mut self, scene_id: Uuid, root: Uuid) {
+        let unlinked = self
+            .scene_manager
+            .as_mut()
+            .and_then(|manager| manager.get_scene_mut(scene_id))
+            .is_some_and(|scene| crate::prefabs::unlink(scene, root));
+        if unlinked {
+            LOGGER.info("Unlinked the instance from its template");
+            self.commit_change();
+        }
+    }
+
+    /// Have an entity of an instance follow its template's `property`
+    /// again (an attribute's name, or one of [`crate::prefabs::PROPERTIES`]).
+    /// One undo step.
+    pub fn revert_override(&mut self, scene_id: Uuid, entity_id: Uuid, property: &str) {
+        let reverted = self
+            .scene_manager
+            .as_mut()
+            .is_some_and(|manager| crate::prefabs::revert(manager, scene_id, entity_id, property));
+        if reverted {
+            self.commit_change();
+        }
     }
 
     /// Paste the entity last copied in this editor into a scene, top-level.
@@ -648,6 +710,7 @@ impl GuiState {
             count => format!("Copied {} entities", count),
         });
         self.copied_entity = Some(text.clone());
+        self.copied_templates = roots.iter().map(|root| (scene_id, *root)).collect();
         Some(text)
     }
 

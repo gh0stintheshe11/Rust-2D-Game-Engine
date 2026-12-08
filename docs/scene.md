@@ -39,7 +39,8 @@ graph TD
 |---|---|
 | `SceneManager` | Scenes (keyed by their id), cross-scene shared entities, the active scene |
 | `Scene` | Entities and shared-entity references; creates a `main_camera` entity on construction (`default_camera`) |
-| `Entity` | `id`, `name`, `attributes`, `images`, `sounds`, `scripts` (run in order, each as an instance of its own; see [scripting.md](scripting.md#instances-and-self)), `visible`, `active`, `tags`, `parent` (see below) |
+| `Entity` | `id`, `name`, `attributes`, `images`, `sounds`, `scripts` (run in order, each as an instance of its own; see [scripting.md](scripting.md#instances-and-self)), `visible`, `active`, `tags`, `parent` (see below), `tilemap`, `prefab` |
+| `PrefabLink` | An entity's link to the template it's an instance of, in the editor: the template's `scene` and `entity`, whether it's the instance's `root`, and its `overrides` (what it keeps its own: attributes by name, `name`, `images`, `sounds`, `scripts`, `tags`, `tilemap`, `visible`, `active`). Scene files store it as `"prefab"` when set; the game ignores it (see [editor.md](editor.md#prefab-instances)) |
 | `WorldTransform` | Where an entity is in the world, or its own transform relative to its parent: `x`, `y`, `rotation` (degrees), `z` |
 | `ParentCache` | Parents worked out once, for a pass over many entities |
 | `Attribute` | `{id, name, data_type, value}` |
