@@ -193,6 +193,71 @@ pub fn attribute_presets() -> Vec<AttributePreset> {
             ],
         ),
         preset(
+            "Physics",
+            "Hinge joint",
+            "Turns around its middle (or joint_x, joint_y from its top-left), held to the \
+             world or to the entity joint_to names: doors, wheels, pendulums",
+            vec![("joint", text("hinge")), ("joint_to", text(""))],
+        ),
+        preset(
+            "Physics",
+            "Slider joint",
+            "Moves along joint_angle (0 to the right, 90 down), from joint_min to joint_max \
+             of where it starts, without turning: lifts, pistons",
+            vec![
+                ("joint", text("slider")),
+                ("joint_to", text("")),
+                ("joint_angle", Float(90.0)),
+                ("joint_min", Float(-100.0)),
+                ("joint_max", Float(0.0)),
+            ],
+        ),
+        preset(
+            "Physics",
+            "Rope",
+            "Never farther than its length (joint_length, or as placed) from its other end, \
+             joint_to_x, joint_to_y away: on the entity joint_to names, or in the world",
+            vec![
+                ("joint", text("rope")),
+                ("joint_to", text("")),
+                ("joint_to_x", Float(0.0)),
+                ("joint_to_y", Float(-100.0)),
+            ],
+        ),
+        preset(
+            "Physics",
+            "Spring",
+            "Pulled back toward its length (joint_length, or as placed) from its other end, \
+             joint_to_x, joint_to_y away, bouncing (joint_stiffness, joint_damping)",
+            vec![
+                ("joint", text("spring")),
+                ("joint_to", text("")),
+                ("joint_to_x", Float(0.0)),
+                ("joint_to_y", Float(-100.0)),
+                (
+                    "joint_stiffness",
+                    Float(crate::physics::DEFAULT_SPRING_STIFFNESS),
+                ),
+                (
+                    "joint_damping",
+                    Float(crate::physics::DEFAULT_SPRING_DAMPING),
+                ),
+            ],
+        ),
+        preset(
+            "Physics",
+            "Weld",
+            "Glued, where they are, to the entity joint_to names",
+            vec![("joint", text("weld")), ("joint_to", text(""))],
+        ),
+        preset(
+            "Physics",
+            "Joint motor",
+            "Turns its hinge at joint_motor_speed degrees per second (moves its slider, \
+             units per second); scripts change it with set_joint_motor",
+            vec![("joint_motor_speed", Float(90.0))],
+        ),
+        preset(
             "Sprite",
             "Scale",
             "Multiplies the sprite's size (and its body's)",

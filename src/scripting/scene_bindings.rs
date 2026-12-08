@@ -708,6 +708,8 @@ impl LuaScripting {
                     for copy in ids.iter().filter_map(|id| scene.entities.get(id)) {
                         physics.add_scene_entity(scene, copy);
                     }
+                    // Once all have bodies: the copies join among themselves
+                    physics.connect_joints(scene, &ids);
                 }
                 Ok(id.to_string())
             },

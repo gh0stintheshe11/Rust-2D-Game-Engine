@@ -166,12 +166,18 @@ console.
   redrawing as long as particles are alive.
 - **Presets**: the inspector's Add Feature menu adds the attributes an engine
   feature needs, with working values: physics (physics, static or kinematic
-  body, trigger zone, collision layers, collider size, circle collider,
-  gravity scale, gravity field), sprites (scale, rotation, mirror, opacity,
-  tint), animation (sprite sheet, animation) and effects (particles).
-  Attributes the entity has
-  keep their values; presets it has entirely are greyed out (see
-  [scene.md](scene.md)).
+  body, trigger zone, collision layers, collider size, circle and rounded
+  colliders, gravity scale, gravity field, and joints: hinge, slider, rope,
+  spring, weld and a joint motor), sprites (scale, rotation, mirror,
+  opacity, tint), animation (sprite sheet, animation) and effects
+  (particles). Attributes the entity has keep their values; presets it has
+  entirely are greyed out (see [scene.md](scene.md)).
+- **Joints**: the viewport draws every entity's joint where it goes when
+  the game plays (`physics::planned_joint`), in magenta: a hinge or a
+  slider as a ring around its point, a weld as a square, a rope as a line
+  to its other end and a spring as a dashed one, with a dotted line to the
+  middle of the entity it's joined to (see
+  [physics.md](physics.md#joints)).
 
 Edits made while the game is playing change the editor's scenes, not the
 running game (Play gives the game its own copy). Undo works while playing.

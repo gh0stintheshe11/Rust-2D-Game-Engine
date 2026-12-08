@@ -20,7 +20,7 @@ fn seconds_arg(function: &str, seconds: f32) -> mlua::Result<f32> {
     check_seconds(seconds).map_err(|e| mlua::Error::external(format!("{}: {}", function, e)))
 }
 
-fn option_error(function: &str, message: String) -> mlua::Error {
+pub(super) fn option_error(function: &str, message: String) -> mlua::Error {
     mlua::Error::external(format!("{}: {}", function, message))
 }
 
@@ -29,7 +29,7 @@ fn option_error(function: &str, message: String) -> mlua::Error {
 ///
 /// This runs before any engine state is borrowed: reading a table can run
 /// Lua code through metamethods.
-fn options(function: &str, table: Option<Table>) -> mlua::Result<Vec<(String, Value)>> {
+pub(super) fn options(function: &str, table: Option<Table>) -> mlua::Result<Vec<(String, Value)>> {
     let mut pairs = Vec::new();
     let Some(table) = table else {
         return Ok(pairs);
@@ -47,7 +47,7 @@ fn options(function: &str, table: Option<Table>) -> mlua::Result<Vec<(String, Va
     Ok(pairs)
 }
 
-fn number_option(function: &str, key: &str, value: Value) -> mlua::Result<f32> {
+pub(super) fn number_option(function: &str, key: &str, value: Value) -> mlua::Result<f32> {
     match value {
         Value::Number(number) => Ok(number as f32),
         Value::Integer(number) => Ok(number as f32),
@@ -58,7 +58,7 @@ fn number_option(function: &str, key: &str, value: Value) -> mlua::Result<f32> {
     }
 }
 
-fn bool_option(function: &str, key: &str, value: Value) -> mlua::Result<bool> {
+pub(super) fn bool_option(function: &str, key: &str, value: Value) -> mlua::Result<bool> {
     match value {
         Value::Boolean(value) => Ok(value),
         other => Err(option_error(

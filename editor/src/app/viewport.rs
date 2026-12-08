@@ -348,6 +348,31 @@ impl EditorApp {
             }
         }
 
+        // Joints, where they go when the game plays, a dotted line to the
+        // entity each is joined to
+        let camera = self.render_engine.camera;
+        let on_screen = |(x, y): (f32, f32)| {
+            let (x, y) = camera.world_to_screen((x, y));
+            content_rect.min + egui::vec2(x, y)
+        };
+        for entity in active_scene.entities.values() {
+            let Some((joint, joined)) =
+                rust_2d_game_engine::physics::planned_joint(active_scene, entity)
+            else {
+                continue;
+            };
+            let ends = joint.ends.map(on_screen);
+            rust_2d_game_engine::render::paint_joint_outline(ui.painter(), joint.kind, ends);
+            if let Some(joined) = joined {
+                ui.painter().extend(egui::Shape::dotted_line(
+                    &[ends[1], on_screen(joined)],
+                    rust_2d_game_engine::render::JOINT_OUTLINE_COLOR,
+                    6.0,
+                    1.0,
+                ));
+            }
+        }
+
         // Then draw the game camera bounds
         let Some(scene_manager) = &self.gui_state.scene_manager else {
             return;

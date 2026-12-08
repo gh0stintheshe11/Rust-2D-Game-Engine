@@ -227,6 +227,60 @@ towards its body center (or where it is in the world if it has no body) with acc
 `gravity_strength / distance²`, independent of the attracted body's mass.
 Distances below 10 px count as 10 px.
 
+## Joints
+
+A **joint** holds an entity's body to another's, or to a fixed point in the
+world (`joints.rs`): a **hinge** turns around a point (doors, wheels,
+pendulums), a **slider** moves along a direction without turning (lifts,
+pistons), a **rope** is never longer than its length, a **spring** pulls
+back toward its length, bouncing, and a **weld** glues the bodies where they
+are. An entity's attributes make one when the scene starts (`load_scene`)
+or the entity is spawned:
+
+| Attribute | Type | Default | Meaning |
+|---|---|---|---|
+| `joint` | String | | `"hinge"`, `"slider"`, `"rope"`, `"spring"` or `"weld"` |
+| `joint_to` | String | `""` | The entity it's joined to, by name; empty: the world |
+| `joint_x`, `joint_y` | Float | its middle | Where the joint is on the entity, from its top-left corner as if it weren't turned |
+| `joint_to_x`, `joint_to_y` | Float | 0 | A rope's or a spring's other end, from this end along the world's axes; the other kinds' ends meet |
+| `joint_length` | Float | as placed | A rope's longest length, a spring's rest length |
+| `joint_min`, `joint_max` | Float | none | How far a hinge turns (degrees) or a slider moves from where it starts; either can be left out |
+| `joint_angle` | Float | 0 | A slider's direction: 0 to the right, 90 down |
+| `joint_motor_speed` | Float | none | A motor turning a hinge (degrees per second) or moving a slider (units per second); 0 holds it |
+| `joint_motor_force` | Float | unlimited | The most torque or force the motor uses |
+| `joint_stiffness`, `joint_damping` | Float | 40, 2 | A spring's pull per unit stretched and its calming, whatever the bodies weigh |
+| `joint_collide` | Bool | false | Whether the joined bodies collide with each other |
+
+Angles turn clockwise on screen, like `rotation`. A joint is made where the
+bodies are placed: a hinge starts at 0°, a weld keeps the bodies turned as
+they are, the other end of a rope or a spring is fixed to the other body
+(or the world) where `joint_to_x`/`joint_to_y` put it, and their length is
+the distance between their ends unless `joint_length` says otherwise.
+`joint_to` is looked up above the entity first (its parent, theirs), then
+among the entities under its topmost parent, then in the whole scene, never
+the entity itself: the copies of a prefab, its wheels hinged to its "cart",
+join among themselves. Joints that can't be made (an unknown kind, no
+entity of that name, one without a body, numbers that aren't finite) are
+reported in the console once and left out.
+
+A motor drives its joint toward its speed within a few steps, as far as its
+force allows: forces are in the physics' units, where a body's mass is its
+area times its `density`, so a 32 × 32 wheel needs a torque of about 10⁶
+to speed up by a turn per second squared. Under a load it falls behind by
+about the load's acceleration divided by 1000 (a lift against a gravity of
+1500 by 1.5 units per second).
+
+`add_joint(entity, other, &JointSpec)` makes one from code (`JointSpec`
+holds the settings above; `None` joins to the world) and returns its id;
+`remove_joint`, `set_joint_motor`, `entity_joint` (the joint an entity's
+attributes made), `joint_ends` (its two ends in the world) and
+`joint_outlines` (every joint, for debug drawing) go with it, and scripts
+have them too. Joints to the world hold to one fixed body without colliders,
+which `rigid_body_count` doesn't count. A body's joints go with it: removing
+the body removes them, and `refresh_bodies` makes those of the attributes
+again. `planned_joint(scene, entity)` gives where an entity's joint goes as
+the scene is laid out, for the editor.
+
 ## Public API
 
 - **Lifecycle**: `new`, `add_entity`, `add_scene_entity`, `remove_entity`,
@@ -240,6 +294,10 @@ Distances below 10 px count as 10 px.
   `set_angular_velocity`, `apply_torque`, `set_gravity_scale` (a body's,
   while playing: its attribute stays), `drop_through_platforms` (whether
   the body falls through any)
+- **Joints**: `add_joint`, `remove_joint`, `set_joint_motor`,
+  `entity_joint`, `joint_ends`, `joint_outlines`, `connect_joints` (the
+  joints of entities' attributes, for entities added together, like spawned
+  copies); `planned_joint` and `joint_target` free functions
 - **Queries**: `get_colliding_entities` (entities currently touching, or
   overlapping when either is a sensor), `raycast`, `query_point`,
   `query_rect`, `query_circle`, `set_enabled` / `is_enabled`, `collider_outlines` (debug
@@ -265,8 +323,15 @@ let touching = physics.get_colliding_entities(player_id);
 - Attributes are read by name with linear lookups when a body is created and
   when results are written back.
 - Gravity fields are O(sources × bodies) per step.
-- Joints, continuous collision detection settings and shape casts are not
-  exposed; raycasts can exclude one entity only.
+- Continuous collision detection settings and shape casts are not exposed;
+  raycasts can exclude one entity only.
+- An entity's attributes make one joint; more come from scripts
+  (`add_joint`). Joints hold bodies, not tilemaps' single tiles; a body made
+  again by `add_entity_to_physics_engine` loses its joints, and joints made
+  by scripts aren't made again when bodies are. Rapier's joints stretch a
+  little under heavy loads and long chains sag (impulse joints, solved a
+  few times a step), and joint settings can't change while playing except
+  a motor's (`set_joint_motor`).
 - `raycast` doesn't see bodies added since the last `step`.
 - Changing how a tile of the tileset collides (`set_tile_collision`), or a
   tilemap's first tile of a kind, rebuilds its colliders whole, and on a map
@@ -289,4 +354,4 @@ let touching = physics.get_colliding_entities(player_id);
 - A carried body goes where its parents were before the step: under a
   parent that's a moving body itself, it trails it by a step (1/60 s).
 - A dynamic child isn't taken along by its parent, even when the parent is
-  teleported.
+  teleported; a joint holds it to its parent (see [Joints](#joints)).

@@ -161,6 +161,10 @@ Physics:
 | `query_rect(x, y, width, height [, options])` | Ids of the entities whose colliders overlap the rectangle (x, y: its top-left corner), nearest to its middle first; options as for `query_point` |
 | `query_circle(x, y, radius [, options])` | Ids of the entities whose colliders overlap the circle, nearest to its center first: an explosion's blast, what an enemy sees; options as for `query_point` |
 | `set_gravity(x, y)` | Global gravity (+y is down; default `(0, 50)`, restored on every Play) |
+| `add_joint(entity_id, other_id, kind [, options])` | Join the entity's body to `other_id`'s (nil: a fixed point in the world) where they are, and return the joint's id: `kind` is `"hinge"`, `"slider"`, `"rope"`, `"spring"` or `"weld"` (see [physics.md](physics.md#joints)). Options, like the `joint_*` attributes: `x`, `y` (where on the entity, from its top-left; its middle by default), `to_x`, `to_y` (a rope's or spring's other end, from this end), `length`, `min`, `max` (a hinge's degrees, a slider's distance), `angle` (a slider's direction), `motor_speed`, `motor_force`, `stiffness`, `damping`, `collide`. Unknown options, an entity without a body, or one joined to itself raise errors. A grappling hook: `add_joint(player, nil, "rope", {to_x = hook_x - x, to_y = hook_y - y})` |
+| `remove_joint(joint_id)` | Take a joint away (cut the rope); returns whether there was one |
+| `set_joint_motor(joint_id, speed [, force])` | Drive a hinge (degrees per second, clockwise for a positive speed) or a slider (units per second); 0 holds it still, `force` caps it. Returns whether the joint exists; for a rope, a spring or a weld it raises an error |
+| `get_joint(entity_id)` | The id of the joint the entity's `joint` attributes made, or nil: a wheel's axle to drive, a rope to cut |
 | `set_gravity_scale(entity_id, scale)` | How strongly gravity pulls the entity's body while it plays: 1 as usual, 0 not at all (a character standing on a slope), 2 twice as much; its `gravity_scale` attribute stays. Returns whether the entity has a body |
 
 ```lua

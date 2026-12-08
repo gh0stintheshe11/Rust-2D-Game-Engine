@@ -2316,6 +2316,96 @@ mod session_tests {
     }
 
     #[test]
+    fn test_joint_bindings() {
+        use rust_2d_game_engine::scene::{AttributeValue, PhysicsProperties};
+
+        let session = setup("joint_bindings");
+        let (plank, ball, plain) = {
+            let mut manager = session.scene_manager.borrow_mut();
+            let scene = manager.get_scene_mut(session.scene_id).unwrap();
+            let mut add = |name: &str, at: (f32, f32)| {
+                let id = scene
+                    .create_physical_entity(
+                        name,
+                        (at.0, at.1, 0.0),
+                        PhysicsProperties {
+                            is_movable: true,
+                            has_collision: true,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                let entity = scene.get_entity_mut(id).unwrap();
+                for size in ["collider_width", "collider_height"] {
+                    entity
+                        .set_or_create_attribute(size, AttributeValue::Float(20.0))
+                        .unwrap();
+                }
+                session.physics.borrow_mut().add_entity(entity);
+                id
+            };
+            let plank = add("plank", (0.0, 0.0));
+            let ball = add("ball", (0.0, 100.0));
+            (plank, ball, scene.create_entity("plain").unwrap())
+        };
+        let lua = session.lua.lua();
+        let globals = lua.globals();
+        globals.set("PLANK", plank.to_string()).unwrap();
+        globals.set("BALL", ball.to_string()).unwrap();
+        globals.set("PLAIN", plain.to_string()).unwrap();
+
+        let results: String = lua
+            .load(
+                r#"
+                local shown = {}
+                local function note(value) shown[#shown + 1] = tostring(value) end
+                local hinge = add_joint(PLANK, nil, "hinge", {x = 0, y = 10, min = 0, max = 45})
+                local rope = add_joint(BALL, PLANK, "rope", {to_y = -50, collide = true})
+                note(math.type(hinge))
+                note(hinge ~= rope)
+                note(set_joint_motor(hinge, 90))
+                note(set_joint_motor(hinge, 90, 1000))
+                note(get_joint(BALL))
+                note(remove_joint(rope))
+                note(remove_joint(rope))
+                note(set_joint_motor(rope, 1))
+                return table.concat(shown, " ")
+                "#,
+            )
+            .eval()
+            .unwrap();
+        assert_eq!(results, "integer true true true nil true false false");
+
+        let errors: Vec<String> = lua
+            .load(
+                r#"
+                local function message(...) return tostring(select(2, pcall(...))) end
+                local rope = add_joint(BALL, nil, "rope")
+                return {
+                    message(add_joint, PLANK, nil, "glue"),
+                    message(add_joint, PLANK, nil, "rope", {lenght = 5}),
+                    message(add_joint, PLAIN, nil, "hinge"),
+                    message(add_joint, PLANK, PLANK, "weld"),
+                    message(add_joint, PLANK, nil, "hinge", {min = 10, max = 0}),
+                    message(set_joint_motor, rope, 5),
+                }
+                "#,
+            )
+            .eval()
+            .unwrap();
+        for (error, expected) in errors.iter().zip([
+            "unknown joint \"glue\"",
+            "unknown option 'lenght'",
+            "no physics body",
+            "itself",
+            "limits",
+            "a rope has no motor",
+        ]) {
+            assert!(error.contains(expected), "{}", error);
+        }
+    }
+
+    #[test]
     fn test_emit_particles() {
         use rust_2d_game_engine::render::{MAX_BURST, ParticleSettings};
 

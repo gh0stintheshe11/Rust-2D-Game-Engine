@@ -139,6 +139,14 @@ versions may contain breaking changes).
   `Tilemap::paint_terrain`, `fill_rect_terrain` and `flood_fill_terrain`,
   with `Terrain`, `TerrainTile` and `TileNeighbors`. Scene files keep a
   tilemap's terrains.
+- Joints: a body can be held to another, or to a point in the world, by a
+  hinge (doors, wheels, pendulums), a slider (lifts), a rope, a spring or a
+  weld, with angle or distance limits and motors. Entities get one from
+  their `joint` attributes (presets in the inspector, `joint_to` naming the
+  other entity, so a prefab's copies join among themselves); scripts add,
+  remove and drive them (`add_joint`, `remove_joint`, `set_joint_motor`,
+  `get_joint`). The editor draws where each goes, and the collider debug
+  view the joints of the running game.
 
 ### Changed
 

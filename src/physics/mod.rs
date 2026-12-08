@@ -16,6 +16,13 @@ use rapier2d::prelude::*;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+mod joints;
+
+pub use joints::{
+    DEFAULT_SPRING_DAMPING, DEFAULT_SPRING_STIFFNESS, JointKind, JointOutline, JointSpec,
+    joint_target, planned_joint,
+};
+
 /// Global gravity of a new world (and after [`PhysicsEngine::cleanup`]).
 pub const DEFAULT_GRAVITY: (f32, f32) = (0.0, 50.0);
 
@@ -339,6 +346,15 @@ pub struct PhysicsEngine {
     /// Invalid attribute values already reported, so entities added again
     /// and again (spawned copies) don't flood the console.
     reported_problems: HashSet<String>,
+    /// Joints, by id (see `joints.rs`)
+    joints: HashMap<u64, joints::JointRecord>,
+    /// The joint each entity's `joint` attributes made
+    attribute_joints: HashMap<Uuid, u64>,
+    /// The last joint id given
+    next_joint: u64,
+    /// A fixed body without colliders at the world's origin, which joints
+    /// hold bodies to the world with
+    world_anchor: Option<RigidBodyHandle>,
 }
 
 impl Default for PhysicsEngine {
@@ -361,6 +377,10 @@ impl PhysicsEngine {
             pending_impulses: HashMap::new(),
             dropping: HashSet::new(),
             reported_problems: HashSet::new(),
+            joints: HashMap::new(),
+            attribute_joints: HashMap::new(),
+            next_joint: 0,
+            world_anchor: None,
         }
     }
 
@@ -429,6 +449,7 @@ impl PhysicsEngine {
     /// too, and made again, where it is and keeping its velocity, when it
     /// starts or stops being carried (a fixed entity put under another).
     pub fn refresh_bodies(&mut self, scene: &Scene, ids: &[Uuid]) {
+        let mut made_again = false;
         for id in ids {
             let (Some(entity), Some(info)) = (scene.entities.get(id), self.bodies.get(id)) else {
                 continue;
@@ -440,12 +461,19 @@ impl PhysicsEngine {
             let velocity = self.get_velocity(*id);
             let spin = self.get_angular_velocity(*id);
             self.add_scene_entity(scene, entity);
+            made_again = true;
             if let Some(velocity) = velocity {
                 self.set_velocity(*id, velocity);
             }
             if let Some(spin) = spin {
                 self.set_angular_velocity(*id, spin);
             }
+        }
+        // A body made again lost its joints: those its attributes and the
+        // others' make come back
+        if made_again {
+            let all: Vec<Uuid> = scene.entities.keys().copied().collect();
+            self.connect_joints(scene, &all);
         }
     }
 
@@ -551,8 +579,9 @@ impl PhysicsEngine {
         self.carried.remove(&entity_id);
         if let Some(info) = self.bodies.remove(&entity_id) {
             self.dropping.remove(&info.body);
-            // Also removes the attached collider
+            // Also removes the attached collider and joints
             self.world.remove_body(info.body);
+            self.forget_joints(entity_id);
         }
     }
 
@@ -614,11 +643,15 @@ impl PhysicsEngine {
     }
 
     /// Mirror every qualifying entity of the scene into the physics world
-    /// (see [`add_scene_entity`](Self::add_scene_entity)).
+    /// (see [`add_scene_entity`](Self::add_scene_entity)), then join the
+    /// bodies their `joint` attributes join (see
+    /// [`connect_joints`](Self::connect_joints)).
     pub fn load_scene(&mut self, scene: &Scene) {
         for entity in scene.entities.values() {
             self.add_scene_entity(scene, entity);
         }
+        let ids: Vec<Uuid> = scene.entities.keys().copied().collect();
+        self.connect_joints(scene, &ids);
     }
 
     /// Start a rendered frame lasting `frame_dt` seconds. Forces applied
@@ -791,6 +824,9 @@ impl PhysicsEngine {
         self.pending_impulses.clear();
         self.dropping.clear();
         self.reported_problems.clear();
+        self.joints.clear();
+        self.attribute_joints.clear();
+        self.world_anchor = None;
         self.world = new_world(
             Vector::new(DEFAULT_GRAVITY.0, DEFAULT_GRAVITY.1),
             self.time_step,
@@ -1506,8 +1542,10 @@ impl PhysicsEngine {
 
     /// Total number of rigid bodies in the physics world (including any no
     /// longer mapped to an entity - useful to detect leaks).
+    /// How many bodies the entities have (the body joints hold things to
+    /// the world with isn't counted).
     pub fn rigid_body_count(&self) -> usize {
-        self.world.bodies.len()
+        self.world.bodies.len() - usize::from(self.world_anchor.is_some())
     }
 
     pub fn has_rigid_body(&self, entity_id: Uuid) -> bool {

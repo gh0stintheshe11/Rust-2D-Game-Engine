@@ -682,3 +682,59 @@ fn test_spawn_and_remove_take_everything_under_an_entity() {
         .iter()
         .all(|id| scene.get_entity(*id).is_err())));
 }
+
+#[test]
+fn test_spawned_copies_join_among_themselves() {
+    let mut manager = SceneManager::new();
+    let main = manager.create_scene("main").unwrap();
+    let prefabs = manager.create_scene("prefabs").unwrap();
+    manager.set_active_scene(main).unwrap();
+    let library = manager.get_scene_mut(prefabs).unwrap();
+    let moving = PhysicsProperties {
+        is_movable: true,
+        has_collision: true,
+        can_rotate: true,
+        ..Default::default()
+    };
+    // A cart with a wheel under it, hinged to "cart"
+    let cart = body(library, "cart", (0.0, 0.0), (60.0, 20.0), moving.clone());
+    let wheel = body(library, "wheel", (20.0, 20.0), (20.0, 20.0), moving);
+    attach(library, wheel, cart);
+    let entity = library.get_entity_mut(wheel).unwrap();
+    for (name, value) in [("joint", "hinge"), ("joint_to", "cart")] {
+        entity
+            .set_or_create_attribute(name, AttributeValue::String(value.to_string()))
+            .unwrap();
+    }
+    let mut runtime = play(manager);
+
+    let mut wheels = Vec::new();
+    for x in [100.0, 400.0] {
+        let copy: String = eval(
+            &runtime,
+            &format!("spawn('{}', 'prefabs/cart', {}, 100)", main, x),
+        );
+        let copy = Uuid::parse_str(&copy).unwrap();
+        let wheel = playing(&runtime, |scene| scene.subtree(copy)[1]);
+        let joint: Option<u64> = eval(&runtime, &format!("get_joint('{}')", wheel));
+        let ends = runtime.physics_engine().joint_ends(joint.unwrap()).unwrap();
+        // Hinged at its middle, under its own cart's
+        for end in ends {
+            assert!(
+                (end.0 - (x + 30.0)).abs() < 0.01 && (end.1 - 130.0).abs() < 0.01,
+                "{:?}",
+                ends
+            );
+        }
+        wheels.push((copy, wheel));
+    }
+    // Pushed, the first cart takes its wheel along, not the other's
+    exec(
+        &runtime,
+        &format!("set_velocity('{}', 120, 0)", wheels[0].0),
+    );
+    frames(&mut runtime, 30);
+    let wheel_x = |wheel| playing(&runtime, |scene| world(scene, wheel).x);
+    assert!(wheel_x(wheels[0].1) > 140.0, "{}", wheel_x(wheels[0].1));
+    assert!((wheel_x(wheels[1].1) - 420.0).abs() < 0.5);
+}

@@ -657,9 +657,18 @@ impl GameRuntime {
         }
 
         if self.show_colliders {
-            let outlines = self.physics_engine.borrow().collider_outlines();
+            let physics = self.physics_engine.borrow();
+            let outlines = physics.collider_outlines();
             for outline in self.render_engine.render_colliders(&outlines) {
                 crate::render::paint_collider_outline(&painter, &outline, viewport_rect.min);
+            }
+            let camera = self.render_engine.camera;
+            for joint in physics.joint_outlines() {
+                let ends = joint.ends.map(|end| {
+                    let (x, y) = camera.world_to_screen(end);
+                    viewport_rect.min + egui::vec2(x, y)
+                });
+                crate::render::paint_joint_outline(&painter, joint.kind, ends);
             }
         }
     }

@@ -4,9 +4,47 @@ use std::rc::Rc;
 use mlua::{Table, Value};
 use uuid::Uuid;
 
+use super::audio_bindings::{bool_option, number_option, option_error, options};
 use super::{LuaScripting, parse_uuid};
-use crate::physics::{PhysicsEngine, QueryOptions};
+use crate::physics::{JointKind, JointSpec, PhysicsEngine, QueryOptions};
 use crate::scene::SceneManager;
+
+/// `add_joint`'s settings for a joint of `kind`: its options table read
+/// (see `JointSpec`). Read before anything is borrowed: reading a table can
+/// run Lua code.
+fn joint_options(kind: JointKind, table: Option<Table>) -> mlua::Result<JointSpec> {
+    const F: &str = "add_joint";
+    let mut spec = JointSpec::new(kind);
+    for (key, value) in options(F, table)? {
+        let number = |value| number_option(F, &key, value);
+        match key.as_str() {
+            "x" => spec.anchor[0] = Some(number(value)?),
+            "y" => spec.anchor[1] = Some(number(value)?),
+            "to_x" => spec.offset.0 = number(value)?,
+            "to_y" => spec.offset.1 = number(value)?,
+            "length" => spec.length = Some(number(value)?),
+            "min" => spec.limits[0] = Some(number(value)?),
+            "max" => spec.limits[1] = Some(number(value)?),
+            "angle" => spec.angle = number(value)?,
+            "motor_speed" => spec.motor_speed = Some(number(value)?),
+            "motor_force" => spec.motor_force = Some(number(value)?),
+            "stiffness" => spec.stiffness = number(value)?,
+            "damping" => spec.damping = number(value)?,
+            "collide" => spec.collide = bool_option(F, &key, value)?,
+            unknown => {
+                return Err(option_error(
+                    F,
+                    format!(
+                        "unknown option '{}' (expected x, y, to_x, to_y, length, min, max, \
+                         angle, motor_speed, motor_force, stiffness, damping, collide)",
+                        unknown
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(spec)
+}
 
 /// The options of `query_point`, `query_rect` and `query_circle`: what the
 /// physics query looks at, and the tag found entities must have. Read before
@@ -225,6 +263,65 @@ impl LuaScripting {
                     Ok(physics.borrow_mut().set_gravity_scale(uuid, scale))
                 })?;
         globals.set("set_gravity_scale", set_gravity_scale)?;
+
+        // add_joint(entity_id, other_id, kind [, options]) -> the joint's id:
+        // the entity's body joined to the other's (nil: the world) where they
+        // are, by a hinge, a slider, a rope, a spring or a weld
+        let physics = Rc::clone(physics_engine);
+        let add_joint = self.lua.create_function(
+            move |_,
+                  (entity_id, other_id, kind, options): (
+                String,
+                Option<String>,
+                String,
+                Option<Table>,
+            )| {
+                let entity = parse_uuid(&entity_id, "entity")?;
+                let other = other_id.map(|id| parse_uuid(&id, "entity")).transpose()?;
+                let kind = JointKind::from_name(&kind).ok_or_else(|| {
+                    mlua::Error::external(format!(
+                        "add_joint: unknown joint {:?} (hinge, slider, rope, spring or weld)",
+                        kind
+                    ))
+                })?;
+                let spec = joint_options(kind, options)?;
+                physics
+                    .borrow_mut()
+                    .add_joint(entity, other, &spec)
+                    .map_err(|e| mlua::Error::external(format!("add_joint: {}", e)))
+            },
+        )?;
+        globals.set("add_joint", add_joint)?;
+
+        // remove_joint(joint_id) -> whether there was one (cut the rope)
+        let physics = Rc::clone(physics_engine);
+        let remove_joint = self
+            .lua
+            .create_function(move |_, joint: u64| Ok(physics.borrow_mut().remove_joint(joint)))?;
+        globals.set("remove_joint", remove_joint)?;
+
+        // set_joint_motor(joint_id, speed [, force]) -> whether the joint
+        // exists: a hinge's motor in degrees per second, a slider's in world
+        // units per second; 0 holds it still
+        let physics = Rc::clone(physics_engine);
+        let set_joint_motor = self.lua.create_function(
+            move |_, (joint, speed, force): (u64, f32, Option<f32>)| {
+                physics
+                    .borrow_mut()
+                    .set_joint_motor(joint, speed, force)
+                    .map_err(|e| mlua::Error::external(format!("set_joint_motor: {}", e)))
+            },
+        )?;
+        globals.set("set_joint_motor", set_joint_motor)?;
+
+        // get_joint(entity_id) -> the id of the joint the entity's `joint`
+        // attributes made, or nil
+        let physics = Rc::clone(physics_engine);
+        let get_joint = self.lua.create_function(move |_, entity_id: String| {
+            let entity = parse_uuid(&entity_id, "entity")?;
+            Ok(physics.borrow().entity_joint(entity))
+        })?;
+        globals.set("get_joint", get_joint)?;
 
         // set_gravity(x, y): change the global gravity (screen space: +y is down)
         let physics = Rc::clone(physics_engine);

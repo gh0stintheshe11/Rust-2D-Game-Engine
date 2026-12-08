@@ -2599,6 +2599,58 @@ mod tests {
     }
 
     #[test]
+    fn test_joints_are_drawn_where_they_go() {
+        use rust_2d_game_engine::scene::AttributeValue::{Float, String as Text};
+
+        let (_guard, ctx, mut app, _project) = app_with_project();
+        {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene_id = manager.active_scene.unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            let id = scene.create_entity("lamp").unwrap();
+            let entity = scene.get_entity_mut(id).unwrap();
+            entity.set_position(200.0, 150.0, 0.0).unwrap();
+            for (name, value) in [
+                ("collider_width", Float(20.0)),
+                ("collider_height", Float(20.0)),
+                ("joint", Text("rope".to_string())),
+                ("joint_to_y", Float(-100.0)),
+            ] {
+                entity.set_or_create_attribute(name, value).unwrap();
+            }
+        }
+        app.gui_state.commit_change();
+        // (Once the main window has faded in)
+        for _ in 0..20 {
+            frame_with(&mut app, &ctx, vec![]);
+        }
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let ends: Vec<egui::Pos2> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Circle(circle)
+                    if circle.fill == rust_2d_game_engine::render::JOINT_OUTLINE_COLOR =>
+                {
+                    Some(circle.center)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ends.len(), 2, "the rope's two ends");
+        // The lamp's middle, and 100 above it
+        let camera = app.render_engine.camera;
+        let lamp = camera.world_to_screen((210.0, 160.0));
+        let hook = camera.world_to_screen((210.0, 60.0));
+        let drawn = ends[0] - ends[1];
+        assert!(
+            (drawn.x - (lamp.0 - hook.0)).abs() < 0.5 && (drawn.y - (lamp.1 - hook.1)).abs() < 0.5,
+            "{:?}",
+            ends
+        );
+    }
+
+    #[test]
     fn test_particle_emitters_have_a_marker_and_preview_when_selected() {
         use crate::state::SelectedItem;
         use rust_2d_game_engine::scene::attribute_presets;

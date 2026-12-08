@@ -203,6 +203,26 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
                 "How strongly gravity pulls this body: 1 as usual, 0 not at all",
             ),
             (
+                "add_joint",
+                "add_joint(entity_id, other_id, \"rope\", {to_y = -100})",
+                "Join the entity's body to another's (nil: the world) by a hinge, slider, rope, spring or weld; returns the joint's id",
+            ),
+            (
+                "remove_joint",
+                "remove_joint(joint_id)",
+                "Take a joint away (cut the rope); returns whether there was one",
+            ),
+            (
+                "set_joint_motor",
+                "set_joint_motor(joint_id, 90)",
+                "Drive a hinge (degrees per second) or a slider (units per second); 0 holds it still",
+            ),
+            (
+                "get_joint",
+                "get_joint(entity_id)",
+                "Id of the joint the entity's joint attributes made, or nil",
+            ),
+            (
                 "add_entity_to_physics_engine",
                 "add_entity_to_physics_engine(entity_id)",
                 "(Re)build the entity's physics body from its attributes",

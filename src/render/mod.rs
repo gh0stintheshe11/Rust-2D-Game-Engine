@@ -304,6 +304,43 @@ pub const SENSOR_OUTLINE_COLOR: egui::Color32 = egui::Color32::GREEN;
 /// Color of one-way platforms' outlines: their top edge.
 pub const ONE_WAY_OUTLINE_COLOR: egui::Color32 = egui::Color32::from_rgb(0, 200, 255);
 
+/// Color of joints' outlines: their ends and what's between them.
+pub const JOINT_OUTLINE_COLOR: egui::Color32 = egui::Color32::from_rgb(235, 90, 235);
+
+/// Paint a joint, its ends given on screen (the end on its entity first): a
+/// rope or a spring as a line between its ends (dashed for a spring), a
+/// hinge or a slider as a ring around its point, a weld as a square.
+pub fn paint_joint_outline(
+    painter: &egui::Painter,
+    kind: crate::physics::JointKind,
+    ends: [egui::Pos2; 2],
+) {
+    use crate::physics::JointKind;
+    let stroke = egui::Stroke::new(1.5, JOINT_OUTLINE_COLOR);
+    match kind {
+        JointKind::Rope => {
+            painter.line_segment(ends, stroke);
+        }
+        JointKind::Spring => {
+            painter.extend(egui::Shape::dashed_line(&ends, stroke, 6.0, 3.0));
+        }
+        JointKind::Hinge | JointKind::Slider => {
+            painter.circle_stroke(ends[0], 5.0, stroke);
+        }
+        JointKind::Weld => {
+            painter.rect_stroke(
+                egui::Rect::from_center_size(ends[0], egui::vec2(8.0, 8.0)),
+                0.0,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+        }
+    }
+    for end in ends {
+        painter.circle_filled(end, 2.0, JOINT_OUTLINE_COLOR);
+    }
+}
+
 /// Paint a collider outline given in viewport-relative screen space (see
 /// [`RenderEngine::render_colliders`]); `origin` is the viewport's top-left.
 /// Solid circles are red and solid rectangles (rounded or not) and slopes

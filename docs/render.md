@@ -19,6 +19,7 @@ way.
 | `CameraRig` | Moves a camera every frame: following an entity, shaking (see [below](#following-shaking-and-transitions)) |
 | `Transition` | A scene transition: a color covering the camera frame (fade or wipe), and how much it covers when |
 | `render_colliders` / `paint_collider_outline` | Debug outlines of physics colliders, rotated with their bodies: circles red, rectangles (rounded or not) and slopes' polygons blue, sensors (trigger zones) green, one-way platforms the top edge in cyan |
+| `paint_joint_outline` | A joint's outline, its ends given on screen, in `JOINT_OUTLINE_COLOR` (magenta): a rope's line, a spring's dashed line, a ring around a hinge's or a slider's point, a square on a weld's; the runtime draws the physics' joints (`joint_outlines`) with the collider outlines, and the editor's viewport the joints entities will make |
 
 ## Sprites
 
