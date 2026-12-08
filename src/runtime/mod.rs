@@ -246,6 +246,8 @@ impl GameRuntime {
     /// [`set_gamepads`](Self::set_gamepads)). Scripts see the pointer in
     /// game coordinates, through the camera that paints this frame.
     pub fn update(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, viewport_rect: Rect) {
+        // measure_text lays text out with this frame's fonts
+        self.lua_scripting.set_egui_context(ctx);
         // Click-only, so it can't take keyboard focus; widgets added later
         // in the frame (like the editor's play buttons) are on top of it
         let surface = ui.interact(
@@ -562,9 +564,9 @@ impl GameRuntime {
     }
 
     /// Paint the active scene into `viewport_rect`, through the current
-    /// [`CameraMode`]: sprites, then what scripts drew over the game this
-    /// frame (text, rectangles, images, buttons), then collider outlines
-    /// when enabled with
+    /// [`CameraMode`]: sprites, what scripts drew in the world this frame,
+    /// then what they drew over the game (text, rectangles, lines,
+    /// circles, images, buttons), then collider outlines when enabled with
     /// [`set_show_colliders`](Self::set_show_colliders).
     pub fn paint(&mut self, ui: &mut egui::Ui, viewport_rect: Rect) {
         let manager = self.scene_manager.borrow();
@@ -600,6 +602,25 @@ impl GameRuntime {
                 .map(|texture| texture.id())
         });
 
+        // What scripts drew in the world, over the sprites, moving and
+        // zooming with them: world units map to the screen like sprites'
+        let fonts = self.lua_scripting.fonts();
+        let world = self.lua_scripting.world_drawings();
+        if !world.is_empty() {
+            let camera = self.render_engine.camera;
+            let origin = camera.world_to_screen((0.0, 0.0));
+            let render_engine = &mut self.render_engine;
+            crate::render::paint_hud(
+                &painter,
+                &world,
+                viewport_rect.min + egui::vec2(origin.0, origin.1),
+                camera.zoom,
+                |path| render_engine.image_texture(&ctx, path),
+                |path| fonts.borrow_mut().family(&ctx, path),
+            );
+        }
+        drop(world);
+
         // The camera frame on screen, wherever it is: what scripts drew is
         // laid out in its pixels and scales with it, and transitions cover it
         let camera = self.render_engine.camera;
@@ -619,9 +640,14 @@ impl GameRuntime {
         {
             let hud_painter = ui.painter().with_clip_rect(frame_rect.intersect(clip_rect));
             let render_engine = &mut self.render_engine;
-            crate::render::paint_hud(&hud_painter, &hud, frame_rect.min, scale, |path| {
-                render_engine.image_texture(&ctx, path)
-            });
+            crate::render::paint_hud(
+                &hud_painter,
+                &hud,
+                frame_rect.min,
+                scale,
+                |path| render_engine.image_texture(&ctx, path),
+                |path| fonts.borrow_mut().family(&ctx, path),
+            );
         }
         drop(hud);
 

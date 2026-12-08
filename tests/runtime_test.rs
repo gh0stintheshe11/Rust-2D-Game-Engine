@@ -1756,3 +1756,122 @@ fn test_time_scale_slows_and_pauses_the_game() {
         "every run starts at 1"
     );
 }
+
+#[test]
+fn test_scripts_draw_in_the_world_and_measure_text() {
+    use rust_2d_game_engine::render::{HudItem, game_view};
+
+    let (mut manager, box_id) = falling_box_scene();
+    {
+        // A camera of the window's size at zoom 2, centered on (0, 0)
+        let scene = manager.get_active_scene_mut().unwrap();
+        let camera = scene.default_camera.unwrap();
+        let camera = scene.get_entity_mut(camera).unwrap();
+        camera.set_camera_size(800.0, 600.0).unwrap();
+        camera.set_camera_zoom(2.0).unwrap();
+    }
+    let _script = with_script(
+        &mut manager,
+        box_id,
+        r##"
+        function update(scene_id, entity_id)
+            local state = script_state.state
+            state.w, state.h = measure_text("Hello", {size = 24})
+            state.w2 = measure_text("Hello", {size = 48})
+            state.wide = measure_text("Hello, world")
+            draw_circle(100, 50, 10, {world = true, color = "#ff0000"})
+            draw_line(0, 0, 10, 0, {world = true, width = 1})
+            draw_text("label", 100, 40, {world = true, align = "center"})
+            draw_rect(0, 0, 10, 10)
+        end
+        "##,
+    );
+    let mut runtime = runtime(manager);
+    runtime.set_camera_mode(CameraMode::Game);
+    runtime.run().unwrap();
+    // Text can't be measured before the game is drawn
+    let early = lua_string(&runtime, "tostring(select(2, pcall(measure_text, 'x')))");
+    assert!(early.contains("no window"), "{}", early);
+
+    let ctx = egui::Context::default();
+    let mut shapes = Vec::new();
+    for _ in 0..2 {
+        let input = egui::RawInput {
+            screen_rect: Some(GAME_VIEW),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            runtime.update(&ctx, ui, GAME_VIEW);
+        });
+        output.textures_delta.clear();
+        shapes = output
+            .shapes
+            .into_iter()
+            .map(|clipped| clipped.shape)
+            .collect();
+    }
+
+    // Measured: twice the size is about twice as wide
+    let (w, h, w2, wide) = (
+        lua_number(&runtime, "script_state.state.w"),
+        lua_number(&runtime, "script_state.state.h"),
+        lua_number(&runtime, "script_state.state.w2"),
+        lua_number(&runtime, "script_state.state.wide"),
+    );
+    assert!(w > 20.0 && h > 15.0 && wide > w, "{} x {}, {}", w, h, wide);
+    assert!((w2 / w - 2.0).abs() < 0.2, "{} then {}", w, w2);
+
+    // The world's drawings apart from the frame's
+    let world = runtime.scripting().world_drawings().clone();
+    assert!(matches!(
+        &world[..],
+        [HudItem::Circle(_), HudItem::Line(_), HudItem::Text(_)]
+    ));
+    assert!(matches!(&runtime.scripting().hud()[..], [HudItem::Rect(_)]));
+
+    // ...painted where the camera shows that place, zoomed with it
+    let view = {
+        let manager = runtime.get_scene_manager();
+        game_view(manager.get_active_scene().unwrap(), (800.0, 600.0)).unwrap()
+    };
+    let expected = view.camera.world_to_screen((100.0, 50.0));
+    let circle = shapes
+        .iter()
+        .find_map(|shape| match shape {
+            egui::Shape::Circle(circle) if circle.fill == egui::Color32::RED => Some(circle),
+            _ => None,
+        })
+        .expect("the circle is painted");
+    assert!(
+        (circle.center - egui::pos2(expected.0, expected.1)).length() < 0.01,
+        "{:?} isn't at {:?}",
+        circle.center,
+        expected
+    );
+    assert_eq!(circle.radius, 10.0 * view.camera.zoom);
+
+    let wrong = lua_string(
+        &runtime,
+        "tostring(select(2, pcall(measure_text, 'x', {color = '#fff'})))",
+    );
+    assert!(wrong.contains("expected size or font"), "{}", wrong);
+    for (code, expected) in [
+        ("draw_line(0, 0, 0/0, 1)", "finite"),
+        (
+            "draw_line(0, 0, 1, 1, {width = 0})",
+            "width must be above 0",
+        ),
+        ("draw_circle(0, 0, -1)", "at least 0"),
+        (
+            "draw_rect(0, 0, 1, 1, {world = 1})",
+            "world has the wrong type",
+        ),
+    ] {
+        let error = lua_string(
+            &runtime,
+            &format!("tostring(select(2, pcall(function() {} end)))", code),
+        );
+        assert!(error.contains(expected), "{}: {}", code, error);
+    }
+}

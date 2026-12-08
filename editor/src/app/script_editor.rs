@@ -462,7 +462,12 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
             (
                 "draw_text",
                 "draw_text(\"Score: \" .. score, 10, 10)",
-                "Text over the game for this frame: call it every frame (in update)",
+                "Text over the game for this frame: call it every frame (in update); options size, color, align, font (a .ttf / .otf of the project), world (true: placed in the world, a label over an enemy)",
+            ),
+            (
+                "measure_text",
+                "local width, height = measure_text(\"Score: \" .. score, {size = 24})",
+                "How big draw_text draws a text: to center it, or fit a box to it; options size, font",
             ),
             (
                 "emit_particles",
@@ -497,17 +502,27 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
             (
                 "button with options",
                 "button(\"Quit\", 540, 380, 200, 60, {size = 26, background = \"#5a2a2acc\"})",
-                "size, color (label), background, hover, pressed, radius, outline, outline_width, focus, default (focused first), focusable, id",
+                "size, color (label), background, hover, pressed, radius, outline, outline_width, focus, default (focused first), focusable, id, font",
             ),
             (
                 "draw_rect",
                 "draw_rect(10, 10, 200, 24, {color = \"#00000080\", radius = 6})",
-                "A rectangle this frame: panels, health bars; options color, radius, outline, outline_width",
+                "A rectangle this frame: panels, health bars; options color, radius, outline, outline_width, world",
+            ),
+            (
+                "draw_line",
+                "draw_line(x1, y1, x2, y2, {color = \"#ff0000\", width = 2, world = true})",
+                "A line this frame: aim lines, paths; options color, width, world",
+            ),
+            (
+                "draw_circle",
+                "draw_circle(x, y, 40, {color = \"#00000000\", outline = \"#ffffff\", world = true})",
+                "A circle centered on x, y this frame: ranges, targets; options color, outline, outline_width, world",
             ),
             (
                 "draw_image",
                 "draw_image(\"assets/images/heart.png\", 10, 40, {width = 32})",
-                "An image this frame: icons, lives; options width, height, color, opacity",
+                "An image this frame: icons, lives; options width, height, color, opacity, world",
             ),
         ],
     ),

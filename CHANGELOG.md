@@ -77,11 +77,23 @@ versions may contain breaking changes).
   unsmoothed, crisp at any scale (`RenderEngine::set_pixel_art`; the editor
   draws them so too). Exported games open as they say
   (`ProjectMetadata::display`, `DisplaySettings`).
+- Games' own fonts: `draw_text` and `button` take a `font` option, a `.ttf`
+  or `.otf` file of the project, which falls back on the default font for
+  characters it lacks (`render::GameFonts`). `measure_text(text, {size,
+  font})` gives how big a text is drawn, to center it or fit a box to it.
+- Drawing in the world: `draw_text`, `draw_rect`, `draw_image` and the new
+  `draw_line` and `draw_circle` take `world = true`, which places them in
+  world units, moving and zooming with the sprites: labels and health bars
+  over enemies, aim lines, ranges. They're drawn over the sprites, under
+  what's drawn over the game (`LuaScripting::world_drawings`, `HudLine`,
+  `HudCircle`).
 
 ### Changed
 
-- `ProjectMetadata` has a `display` field (breaking for Rust code making
-  one).
+- `ProjectMetadata` has a `display` field; `HudText` and `HudButton` a
+  `font` field; `paint_hud` and `paint_texts` take a function giving the
+  font family of a font file (breaking for Rust code making or painting
+  them).
 - `Scene::delete_entity` deletes everything under the entity too, and
   refuses an entity the default camera is under.
 - `Scene::is_active` and `Scene::is_visible` also ask the entity's parents.

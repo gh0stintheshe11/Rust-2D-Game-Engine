@@ -1,6 +1,6 @@
-//! Bindings drawing game UI over the game for the current frame:
-//! rectangles, images and buttons, in the camera frame's pixels like
-//! `draw_text`.
+//! Bindings drawing for the current frame: rectangles, lines, circles,
+//! images and buttons, over the game in the camera frame's pixels like
+//! `draw_text`, or (all but buttons) in the world with `world = true`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use mlua::{Table, Value};
 use super::LuaScripting;
 use crate::input::InputHandler;
 use crate::project::ProjectManager;
-use crate::render::{HudButton, HudImage, HudItem, HudRect, parse_color};
+use crate::render::{HudButton, HudCircle, HudImage, HudItem, HudLine, HudRect, parse_color};
 
 /// What a button looks like unless its options say otherwise.
 const BUTTON_TEXT_SIZE: f32 = 22.0;
@@ -145,7 +145,29 @@ fn number(function: &str, key: &str, value: &Value, positive: bool) -> mlua::Res
     }
 }
 
+/// Where drawing bindings put what they draw: over the game, or in the
+/// world.
+struct Drawings {
+    frame: Rc<RefCell<Vec<HudItem>>>,
+    world: Rc<RefCell<Vec<HudItem>>>,
+}
+
+impl Drawings {
+    fn push(&self, world: bool, item: HudItem) {
+        let list = if world { &self.world } else { &self.frame };
+        list.borrow_mut().push(item);
+    }
+}
+
 impl LuaScripting {
+    /// The lists drawing bindings fill (see [`Drawings`]).
+    fn drawings(&self) -> Drawings {
+        Drawings {
+            frame: Rc::clone(&self.hud),
+            world: Rc::clone(&self.world_hud),
+        }
+    }
+
     pub(crate) fn register_ui_bindings(
         &mut self,
         input_handler: &Rc<RefCell<InputHandler>>,
@@ -153,9 +175,9 @@ impl LuaScripting {
         let globals = self.lua.globals();
 
         // draw_rect(x, y, width, height [, {color = "#ffffff", radius = 0,
-        // outline = color, outline_width = 2}]): a filled rectangle over the
-        // game for the current frame (panels, health bars)
-        let hud = Rc::clone(&self.hud);
+        // outline = color, outline_width = 2, world = false}]): a filled
+        // rectangle for the current frame (panels, health bars)
+        let drawings = self.drawings();
         let draw_rect = self.lua.create_function(
             move |_, (x, y, width, height, options): (f32, f32, f32, f32, Option<Table>)| {
                 const NAME: &str = "draw_rect";
@@ -168,10 +190,11 @@ impl LuaScripting {
                     outline: (Color32::TRANSPARENT, 0.0),
                 };
                 let mut outline_width = None;
+                let mut world = false;
                 read_options(
                     NAME,
                     options.as_ref(),
-                    &["color", "radius", "outline", "outline_width"],
+                    &["color", "radius", "outline", "outline_width", "world"],
                     |key, value| {
                         Ok(match key {
                             "color" => color(NAME, &value)?.map(|c| rect.color = c).is_some(),
@@ -179,6 +202,7 @@ impl LuaScripting {
                                 .map(|r| rect.radius = r)
                                 .is_some(),
                             "outline" => color(NAME, &value)?.map(|c| rect.outline.0 = c).is_some(),
+                            "world" => boolean(&value).map(|w| world = w).is_some(),
                             _ => number(NAME, key, &value, false)?
                                 .map(|w| outline_width = Some(w))
                                 .is_some(),
@@ -188,27 +212,28 @@ impl LuaScripting {
                 if rect.outline.0 != Color32::TRANSPARENT {
                     rect.outline.1 = outline_width.unwrap_or(DEFAULT_OUTLINE_WIDTH);
                 }
-                hud.borrow_mut().push(HudItem::Rect(rect));
+                drawings.push(world, HudItem::Rect(rect));
                 Ok(())
             },
         )?;
         globals.set("draw_rect", draw_rect)?;
 
         // draw_image(path, x, y [, {width, height, color = "#ffffff",
-        // opacity = 1}]): an image file over the game for the current frame
+        // opacity = 1, world = false}]): an image file for the current frame
         // (icons, lives). Without width and height it has its own size; with
         // one of them, its proportions.
-        let hud = Rc::clone(&self.hud);
+        let drawings = self.drawings();
         let draw_image = self.lua.create_function(
             move |_, (path, x, y, options): (String, f32, f32, Option<Table>)| {
                 const NAME: &str = "draw_image";
                 let (position, _) = area(NAME, x, y, 0.0, 0.0)?;
                 let (mut width, mut height) = (None, None);
                 let (mut tint, mut opacity) = (Color32::WHITE, 1.0);
+                let mut world = false;
                 read_options(
                     NAME,
                     options.as_ref(),
-                    &["width", "height", "color", "opacity"],
+                    &["width", "height", "color", "opacity", "world"],
                     |key, value| {
                         Ok(match key {
                             "width" => number(NAME, key, &value, true)?
@@ -218,22 +243,103 @@ impl LuaScripting {
                                 .map(|h| height = Some(h))
                                 .is_some(),
                             "color" => color(NAME, &value)?.map(|c| tint = c).is_some(),
+                            "world" => boolean(&value).map(|w| world = w).is_some(),
                             _ => number(NAME, key, &value, false)?
                                 .map(|o| opacity = o.min(1.0))
                                 .is_some(),
                         })
                     },
                 )?;
-                hud.borrow_mut().push(HudItem::Image(HudImage {
+                let image = HudImage {
                     path: ProjectManager::resolve_asset_path(&path),
                     position,
                     size: (width, height),
                     tint: tint.gamma_multiply(opacity),
-                }));
+                };
+                drawings.push(world, HudItem::Image(image));
                 Ok(())
             },
         )?;
         globals.set("draw_image", draw_image)?;
+
+        // draw_line(x1, y1, x2, y2 [, {color = "#ffffff", width = 2, world =
+        // false}]): a line for the current frame (aim lines, paths)
+        let drawings = self.drawings();
+        let draw_line = self.lua.create_function(
+            move |_, (x1, y1, x2, y2, options): (f32, f32, f32, f32, Option<Table>)| {
+                const NAME: &str = "draw_line";
+                if ![x1, y1, x2, y2].iter().all(|v| v.is_finite()) {
+                    return Err(ui_error(NAME, "the ends must be finite numbers"));
+                }
+                let mut line = HudLine {
+                    from: (x1, y1),
+                    to: (x2, y2),
+                    color: Color32::WHITE,
+                    width: DEFAULT_OUTLINE_WIDTH,
+                };
+                let mut world = false;
+                read_options(
+                    NAME,
+                    options.as_ref(),
+                    &["color", "width", "world"],
+                    |key, value| {
+                        Ok(match key {
+                            "color" => color(NAME, &value)?.map(|c| line.color = c).is_some(),
+                            "world" => boolean(&value).map(|w| world = w).is_some(),
+                            _ => number(NAME, key, &value, true)?
+                                .map(|w| line.width = w)
+                                .is_some(),
+                        })
+                    },
+                )?;
+                drawings.push(world, HudItem::Line(line));
+                Ok(())
+            },
+        )?;
+        globals.set("draw_line", draw_line)?;
+
+        // draw_circle(x, y, radius [, {color = "#ffffff", outline = color,
+        // outline_width = 2, world = false}]): a filled circle centered on
+        // (x, y) for the current frame (a transparent color leaves the
+        // outline: a range, a target)
+        let drawings = self.drawings();
+        let draw_circle = self.lua.create_function(
+            move |_, (x, y, radius, options): (f32, f32, f32, Option<Table>)| {
+                const NAME: &str = "draw_circle";
+                let (center, _) = area(NAME, x, y, radius, radius)?;
+                let mut circle = HudCircle {
+                    center,
+                    radius,
+                    color: Color32::WHITE,
+                    outline: (Color32::TRANSPARENT, 0.0),
+                };
+                let mut outline_width = None;
+                let mut world = false;
+                read_options(
+                    NAME,
+                    options.as_ref(),
+                    &["color", "outline", "outline_width", "world"],
+                    |key, value| {
+                        Ok(match key {
+                            "color" => color(NAME, &value)?.map(|c| circle.color = c).is_some(),
+                            "outline" => {
+                                color(NAME, &value)?.map(|c| circle.outline.0 = c).is_some()
+                            }
+                            "world" => boolean(&value).map(|w| world = w).is_some(),
+                            _ => number(NAME, key, &value, false)?
+                                .map(|w| outline_width = Some(w))
+                                .is_some(),
+                        })
+                    },
+                )?;
+                if circle.outline.0 != Color32::TRANSPARENT {
+                    circle.outline.1 = outline_width.unwrap_or(DEFAULT_OUTLINE_WIDTH);
+                }
+                drawings.push(world, HudItem::Circle(circle));
+                Ok(())
+            },
+        )?;
+        globals.set("draw_circle", draw_circle)?;
 
         // button(label, x, y, width, height [, options]) -> whether it was
         // clicked this frame (pressed and released with the left button on
@@ -245,7 +351,7 @@ impl LuaScripting {
         // radius, outline, outline_width, focus (the focus outline's color),
         // default (focused when the buttons appear), focusable (false keeps
         // it out of keyboard and gamepad focus), id (who it is for the
-        // focus, instead of its label).
+        // focus, instead of its label), font (the label's font file).
         let hud = Rc::clone(&self.hud);
         let input = Rc::clone(input_handler);
         let focus = Rc::clone(&self.button_focus);
@@ -271,6 +377,7 @@ impl LuaScripting {
                     background: BUTTON_BACKGROUND,
                     radius: BUTTON_RADIUS,
                     outline: BUTTON_OUTLINE,
+                    font: None,
                 };
                 let (mut hover, mut pressed) = (BUTTON_HOVER, BUTTON_PRESSED);
                 let mut outline_width = None;
@@ -292,6 +399,7 @@ impl LuaScripting {
                         "default",
                         "focusable",
                         "id",
+                        "font",
                     ],
                     |key, value| {
                         Ok(match key {
@@ -318,6 +426,11 @@ impl LuaScripting {
                             "focus" => color(NAME, &value)?.map(|c| focus_color = c).is_some(),
                             "default" => boolean(&value).map(|d| default = d).is_some(),
                             "focusable" => boolean(&value).map(|f| focusable = f).is_some(),
+                            "font" => string(&value)?
+                                .map(|font| {
+                                    button.font = Some(ProjectManager::resolve_asset_path(&font))
+                                })
+                                .is_some(),
                             _ => string(&value)?.map(|id| name = id).is_some(),
                         })
                     },

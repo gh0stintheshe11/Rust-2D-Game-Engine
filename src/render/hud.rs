@@ -1,7 +1,8 @@
-//! What scripts draw over the game for a frame: text, rectangles (panels,
-//! bars), images (icons) and buttons, laid out in the camera frame's pixels
-//! (see [`CameraFrame::size`](super::CameraFrame::size)) so they scale with
-//! the game.
+//! What scripts draw for a frame: text, rectangles (panels, bars), lines,
+//! circles, images (icons) and buttons, over the game, laid out in the
+//! camera frame's pixels (see [`CameraFrame::size`](super::CameraFrame::size))
+//! so they scale with the game, or in the world (labels over enemies),
+//! where they move and zoom with it.
 
 use super::text::{HudText, paint_text};
 use std::path::{Path, PathBuf};
@@ -12,6 +13,8 @@ use std::path::{Path, PathBuf};
 pub enum HudItem {
     Text(HudText),
     Rect(HudRect),
+    Line(HudLine),
+    Circle(HudCircle),
     Image(HudImage),
     Button(HudButton),
 }
@@ -26,6 +29,25 @@ pub struct HudRect {
     /// Corner radius.
     pub radius: f32,
     /// Outline color and width (0 for none), drawn inside the rectangle.
+    pub outline: (egui::Color32, f32),
+}
+
+/// A straight line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HudLine {
+    pub from: (f32, f32),
+    pub to: (f32, f32),
+    pub color: egui::Color32,
+    pub width: f32,
+}
+
+/// A filled circle, optionally outlined.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HudCircle {
+    pub center: (f32, f32),
+    pub radius: f32,
+    pub color: egui::Color32,
+    /// Outline color and width (0 for none), drawn on the circle's edge.
     pub outline: (egui::Color32, f32),
 }
 
@@ -59,6 +81,8 @@ pub struct HudButton {
     pub radius: f32,
     /// Outline color and width (0 for none).
     pub outline: (egui::Color32, f32),
+    /// A font file of the game for the label; the default font when `None`.
+    pub font: Option<PathBuf>,
 }
 
 impl HudButton {
@@ -72,14 +96,17 @@ impl HudButton {
 
 /// Paint what scripts drew; `origin` is the screen position of the camera
 /// frame's top-left corner and `scale` the screen pixels per camera frame
-/// pixel. `image` gives the GPU texture of an image file and its size in
-/// pixels (`None` skips the image).
+/// pixel (for what's drawn in the world: the screen position of the
+/// world's origin and the zoom). `image` gives the GPU texture of an image
+/// file and its size in pixels (`None` skips the image), `font` the font
+/// family of a font file (see [`GameFonts::family`](super::GameFonts::family)).
 pub fn paint_hud(
     painter: &egui::Painter,
     items: &[HudItem],
     origin: egui::Pos2,
     scale: f32,
     mut image: impl FnMut(&Path) -> Option<(egui::TextureId, (u32, u32))>,
+    mut font: impl FnMut(&Path) -> egui::FontFamily,
 ) {
     let rect = |position: (f32, f32), size: (f32, f32)| {
         egui::Rect::from_min_size(
@@ -87,9 +114,24 @@ pub fn paint_hud(
             egui::vec2(size.0 * scale, size.1 * scale),
         )
     };
+    let point = |position: (f32, f32)| origin + egui::vec2(position.0 * scale, position.1 * scale);
     for item in items {
         match item {
-            HudItem::Text(text) => paint_text(painter, text, origin, scale),
+            HudItem::Text(text) => paint_text(painter, text, origin, scale, &mut font),
+            HudItem::Line(line) => {
+                painter.line_segment(
+                    [point(line.from), point(line.to)],
+                    egui::Stroke::new(line.width * scale, line.color),
+                );
+            }
+            HudItem::Circle(circle) => {
+                painter.circle(
+                    point(circle.center),
+                    circle.radius * scale,
+                    circle.color,
+                    egui::Stroke::new(circle.outline.1 * scale, circle.outline.0),
+                );
+            }
             HudItem::Rect(shape) => {
                 painter.rect(
                     rect(shape.position, shape.size),
@@ -124,11 +166,15 @@ pub fn paint_hud(
                 );
                 let size = button.text_size * scale;
                 if size >= 1.0 {
+                    let family = button
+                        .font
+                        .as_deref()
+                        .map_or(egui::FontFamily::Proportional, &mut font);
                     painter.text(
                         area.center(),
                         egui::Align2::CENTER_CENTER,
                         &button.label,
-                        egui::FontId::proportional(size),
+                        egui::FontId::new(size, family),
                         button.text_color,
                     );
                 }

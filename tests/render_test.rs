@@ -472,7 +472,9 @@ fn test_tilemaps_draw_their_visible_tiles_as_one_mesh() {
 
 #[test]
 fn test_hud_items_paint_in_order_scaled_with_the_frame() {
-    use rust_2d_game_engine::render::{HudButton, HudImage, HudItem, HudRect, paint_hud};
+    use rust_2d_game_engine::render::{
+        HudButton, HudCircle, HudImage, HudItem, HudLine, HudRect, paint_hud,
+    };
 
     let white = egui::Color32::WHITE;
     let items = vec![
@@ -490,6 +492,18 @@ fn test_hud_items_paint_in_order_scaled_with_the_frame() {
             size: (Some(32.0), None),
             tint: white,
         }),
+        HudItem::Line(HudLine {
+            from: (0.0, 0.0),
+            to: (50.0, 25.0),
+            color: white,
+            width: 3.0,
+        }),
+        HudItem::Circle(HudCircle {
+            center: (60.0, 40.0),
+            radius: 10.0,
+            color: egui::Color32::GREEN,
+            outline: (white, 1.0),
+        }),
         HudItem::Button(HudButton {
             label: "Go".to_string(),
             position: (0.0, 100.0),
@@ -499,15 +513,23 @@ fn test_hud_items_paint_in_order_scaled_with_the_frame() {
             background: egui::Color32::BLUE,
             radius: 6.0,
             outline: (white, 1.0),
+            font: None,
         }),
     ];
     // The frame's top-left corner at (100, 50), 2 screen pixels per frame pixel
     let ctx = egui::Context::default();
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-        paint_hud(ui.painter(), &items, egui::pos2(100.0, 50.0), 2.0, |path| {
-            assert_eq!(path, std::path::Path::new("icon.png"));
-            Some((egui::TextureId::User(3), (16, 8)))
-        });
+        paint_hud(
+            ui.painter(),
+            &items,
+            egui::pos2(100.0, 50.0),
+            2.0,
+            |path| {
+                assert_eq!(path, std::path::Path::new("icon.png"));
+                Some((egui::TextureId::User(3), (16, 8)))
+            },
+            |_| egui::FontFamily::Proportional,
+        );
     });
     output.textures_delta.clear();
     let shapes: Vec<egui::Shape> = output.shapes.into_iter().map(|c| c.shape).collect();
@@ -518,9 +540,18 @@ fn test_hud_items_paint_in_order_scaled_with_the_frame() {
         [
             egui::Shape::Rect(panel),
             egui::Shape::Mesh(image),
+            egui::Shape::LineSegment { points, stroke },
+            egui::Shape::Circle(circle),
             egui::Shape::Rect(button),
             egui::Shape::Text(label),
         ] => {
+            assert_eq!(*points, [egui::pos2(100.0, 50.0), egui::pos2(200.0, 100.0)]);
+            assert_eq!(stroke.width, 6.0);
+            assert_eq!(
+                (circle.center, circle.radius),
+                (egui::pos2(220.0, 130.0), 20.0)
+            );
+            assert_eq!(circle.fill, egui::Color32::GREEN);
             assert_eq!(panel.rect, rect((120.0, 70.0), (200.0, 100.0)));
             assert_eq!(panel.fill, egui::Color32::RED);
             assert_eq!(image.texture_id, egui::TextureId::User(3));
@@ -610,5 +641,56 @@ fn test_pixel_art_draws_images_unsmoothed() {
     assert_eq!(
         (uv.min.x, uv.max.x, uv.min.y, uv.max.y),
         (0.5, 1.0, 0.0, 1.0)
+    );
+}
+
+#[test]
+fn test_game_fonts_draw_text_from_project_files() {
+    use rust_2d_game_engine::render::GameFonts;
+
+    // A real font: one of egui's own, as a file of the project would be
+    let bytes = {
+        let definitions = egui::FontDefinitions::default();
+        let data = definitions.font_data.values().next().unwrap().clone();
+        let bytes: &[u8] = (*data.font).as_ref();
+        bytes.to_vec()
+    };
+    let font = tempfile::Builder::new()
+        .prefix("rust2d_render_")
+        .suffix(".ttf")
+        .tempfile()
+        .unwrap()
+        .into_temp_path();
+    std::fs::write(&font, bytes).unwrap();
+    let broken = tempfile::Builder::new()
+        .prefix("rust2d_render_")
+        .suffix(".ttf")
+        .tempfile()
+        .unwrap()
+        .into_temp_path();
+    std::fs::write(&broken, b"not a font at all").unwrap();
+    let missing = PathBuf::from("no/such/font.ttf");
+
+    let ctx = egui::Context::default();
+    let mut fonts = GameFonts::default();
+    let mut families = Vec::new();
+    for _ in 0..3 {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            // Drawing with whatever family it gives never fails
+            let family = fonts.family(ui.ctx(), &font);
+            ui.label(egui::RichText::new("Hello ✓ 你").family(family.clone()));
+            families.push(family);
+            for other in [&broken.to_path_buf(), &missing] {
+                let family = fonts.family(ui.ctx(), other);
+                assert_eq!(family, egui::FontFamily::Proportional, "{:?}", other);
+                ui.label(egui::RichText::new("Hello").family(family));
+            }
+        });
+        output.textures_delta.clear();
+    }
+    assert!(
+        matches!(families.last(), Some(egui::FontFamily::Name(_))),
+        "its own family once egui has it: {:?}",
+        families
     );
 }

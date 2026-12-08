@@ -50,6 +50,9 @@ chrono = "0.4.45"
 indexmap = { version = "2.14", features = ["serde"] }
 lofty = "0.25.0"
 gilrs = "0.11"
+# Checks a game's font files the way egui reads them (egui panics on bad
+# ones); the version egui uses
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 # Tests' files and folders, removed when the test ends (even when it fails)

@@ -209,26 +209,44 @@ so it sweeps across in one direction. `TRANSITIONS` names them for scripts.
 
 ## Text and game UI
 
-What scripts draw over the game for a frame is a list of `HudItem`s, in the
-order they drew them (later ones cover earlier ones), laid out in camera
-frame pixels:
+What scripts draw for a frame is two lists of `HudItem`s, in the order they
+drew them (later ones cover earlier ones): what they draw over the game,
+laid out in camera frame pixels, and what they draw in the world, in world
+units:
 
 - `HudText`: a string, its position (the top of the text), font height,
-  color and horizontal alignment (`TextAlign`).
+  color, horizontal alignment (`TextAlign`) and font file (`None`: the
+  default font).
 - `HudRect`: a filled rectangle with a corner radius and an optional
   outline, drawn inside it (panels, health bars).
+- `HudLine`: a straight line of a color and width.
+- `HudCircle`: a filled circle with an optional outline, drawn on its edge.
 - `HudImage`: an image file at a position, at its own size (one image pixel
   per frame pixel), at a given width and height, or at one of them keeping
   its proportions; multiplied by a tint.
 - `HudButton`: a rectangle with a label centered in it, colored for the
-  button's state by the script binding that made it.
+  button's state by the script binding that made it, its label in a font
+  file or the default font.
 
-`paint_hud(painter, items, origin, scale, image)` paints them, given the
-screen position of the camera frame's top-left corner and the screen pixels
-per frame pixel, so they scale with the game; `image` gives an image file's
-GPU texture and size (`RenderEngine::image_texture`). Text uses egui's
-built-in fonts; texts smaller than one screen pixel are skipped.
-`paint_texts` paints texts alone.
+`paint_hud(painter, items, origin, scale, image, font)` paints them, given
+the screen position of the camera frame's top-left corner and the screen
+pixels per frame pixel, so they scale with the game; for what's drawn in
+the world, the screen position of the world's origin and the camera's zoom,
+so it moves and zooms with the sprites. `image` gives an image file's GPU
+texture and size (`RenderEngine::image_texture`), `font` the family of a
+font file. Texts smaller than one screen pixel are skipped. `paint_texts`
+paints texts alone.
+
+Games bring fonts as `.ttf` or `.otf` files. `GameFonts::family(ctx, path)`
+gives the family to draw text in one: asked for the first time, the file is
+read, checked the way egui reads fonts (`skrifa`; egui would panic on a
+file it can't read) and given to egui as a family of its own, its glyphs
+first and the default fonts' after them, for characters the font lacks.
+egui has it from the next frame (at once when no text was laid out yet in
+this one): the default font draws until then, and for good when the file
+can't be read or isn't a font (reported once). `clear` forgets the fonts,
+so changed files are read again; a scripting session does it when it
+starts.
 
 `parse_color("#rrggbb")` / `parse_color("#rrggbbaa")` reads the color strings
 scripts use.
@@ -260,11 +278,10 @@ disk.
   sky by the camera every frame).
 - Transitions only cover the frame with a color (a fade or a wipe): no
   other shapes, and no blending of one scene's picture into the other.
-- Text uses egui's built-in fonts (plus system fonts for missing glyphs);
-  projects can't bring their own, and text can't be measured from scripts.
-- Text and game UI are always drawn over the sprites, in camera frame
-  space; there is no text placed in the world (e.g. a label following an
-  entity).
+- A font file drawn for the first time draws in the default font for that
+  frame, and so does `measure_text` measure it.
+- What scripts draw in the world is drawn over every sprite, not between
+  them by `z`.
 - Sprite sheets are uniform grids; frames of different sizes (texture atlases)
   and spacing between frames aren't supported. The same goes for tilesets.
 - Tilemaps aren't drawn turned, even under a turned parent.

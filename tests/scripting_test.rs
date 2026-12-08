@@ -1324,6 +1324,7 @@ mod session_tests {
                     size: 32.0,
                     color: egui::Color32::from_rgba_unmultiplied(255, 0, 0, 128),
                     align: TextAlign::Center,
+                    font: None,
                 }
             );
             assert_eq!(texts[1].text, "42", "numbers are converted");

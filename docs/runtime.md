@@ -161,10 +161,13 @@ user's data folder, the editor the project's `saves/` folder), and
   The editor shows play mode through its own pan/zoom camera and draws the
   game camera's frame as a red rectangle.
 
-Sprites, then what scripts drew over the game this frame (text,
-rectangles, images and buttons, laid out in the camera frame; see
-[render.md](render.md#text-and-game-ui)), then a scene transition under way
-are clipped to the visible area.
+Sprites, then what scripts drew in the world this frame, then what they
+drew over the game (text, rectangles, lines, circles, images and buttons,
+laid out in the camera frame; see [render.md](render.md#text-and-game-ui)),
+then a scene transition under way are clipped to the visible area.
+`update` hands the frame's egui context to the scripts first
+(`LuaScripting::set_egui_context`): `measure_text` lays text out with its
+fonts.
 What scripts draw is collected while they run and cleared when the next
 frame's scripts start, so a paused or ended game keeps showing it.
 

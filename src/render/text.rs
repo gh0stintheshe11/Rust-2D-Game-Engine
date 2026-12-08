@@ -1,4 +1,6 @@
-//! Text drawn over the game (scores, timers, messages).
+//! Text drawn over the game (scores, timers, messages), or in the world.
+
+use std::path::{Path, PathBuf};
 
 /// Horizontal alignment of a text relative to its position.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -12,9 +14,10 @@ pub enum TextAlign {
     Right,
 }
 
-/// One text drawn over the game for a frame. Positions and sizes are in the
-/// camera frame's pixels (see [`CameraFrame::size`](super::CameraFrame::size)),
-/// so the text scales with the game.
+/// One text drawn for a frame. Positions and sizes are in the camera
+/// frame's pixels (see [`CameraFrame::size`](super::CameraFrame::size)), so
+/// the text scales with the game, or in world units for text drawn in the
+/// world.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HudText {
     pub text: String,
@@ -24,6 +27,9 @@ pub struct HudText {
     pub size: f32,
     pub color: egui::Color32,
     pub align: TextAlign,
+    /// A font file of the game to draw it in (see
+    /// [`GameFonts`](super::GameFonts)); the default font when `None`.
+    pub font: Option<PathBuf>,
 }
 
 /// Parse a color written as `#rrggbb` or `#rrggbbaa` (hexadecimal, any
@@ -54,14 +60,28 @@ pub fn parse_rgba(text: &str) -> Result<[u8; 4], String> {
 
 /// Paint texts; `origin` is the screen position of the camera frame's
 /// top-left corner and `scale` the screen pixels per camera frame pixel.
-pub fn paint_texts(painter: &egui::Painter, texts: &[HudText], origin: egui::Pos2, scale: f32) {
+/// `font` gives the font family of a font file (see
+/// [`GameFonts::family`](super::GameFonts::family)).
+pub fn paint_texts(
+    painter: &egui::Painter,
+    texts: &[HudText],
+    origin: egui::Pos2,
+    scale: f32,
+    mut font: impl FnMut(&Path) -> egui::FontFamily,
+) {
     for text in texts {
-        paint_text(painter, text, origin, scale);
+        paint_text(painter, text, origin, scale, &mut font);
     }
 }
 
 /// Paint one text, as [`paint_texts`] does.
-pub(super) fn paint_text(painter: &egui::Painter, text: &HudText, origin: egui::Pos2, scale: f32) {
+pub(super) fn paint_text(
+    painter: &egui::Painter,
+    text: &HudText,
+    origin: egui::Pos2,
+    scale: f32,
+    font: &mut impl FnMut(&Path) -> egui::FontFamily,
+) {
     let size = text.size * scale;
     // Too small to read (or NaN): skip instead of laying out
     if size.is_nan() || size < 1.0 {
@@ -73,11 +93,15 @@ pub(super) fn paint_text(painter: &egui::Painter, text: &HudText, origin: egui::
         TextAlign::Right => egui::Align2::RIGHT_TOP,
     };
     let position = origin + egui::vec2(text.position.0 * scale, text.position.1 * scale);
+    let family = text
+        .font
+        .as_deref()
+        .map_or(egui::FontFamily::Proportional, font);
     painter.text(
         position,
         anchor,
         &text.text,
-        egui::FontId::proportional(size),
+        egui::FontId::new(size, family),
         text.color,
     );
 }

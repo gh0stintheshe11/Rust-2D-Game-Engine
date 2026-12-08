@@ -16,7 +16,7 @@ use crate::audio::AudioEngine;
 use crate::input::InputHandler;
 use crate::logger::LOGGER;
 use crate::physics::PhysicsEngine;
-use crate::render::{CameraRig, HudItem, HudText, ParticleBurst, Transition};
+use crate::render::{CameraRig, GameFonts, HudItem, HudText, ParticleBurst, Transition};
 use crate::save::SaveData;
 use crate::scene::{Scene, SceneManager};
 
@@ -129,8 +129,16 @@ pub struct LuaScripting {
     game_stop_requested: Rc<Cell<bool>>,
     // Set by the change_scene() binding; polled by the runtime
     scene_change_request: Rc<Cell<Option<SceneChange>>>,
-    // Text drawn by scripts this frame (draw_text), painted by the runtime
+    // What scripts drew over the game this frame (draw_text, draw_rect,
+    // ...), painted by the runtime
     hud: Rc<RefCell<Vec<HudItem>>>,
+    // What they drew in the world this frame (the same with world = true)
+    world_hud: Rc<RefCell<Vec<HudItem>>>,
+    // The game's font files, given to egui as they're first used
+    fonts: Rc<RefCell<GameFonts>>,
+    // The egui context the game is drawn with, set every frame by the
+    // runtime: measure_text lays text out with its fonts
+    egui_context: Rc<RefCell<Option<egui::Context>>>,
     // Bursts scripts asked for with emit_particles, for the runtime to take
     particle_bursts: Rc<RefCell<Vec<ParticleBurst>>>,
     // Which button drawn with `button` has the keyboard and gamepad focus
@@ -245,6 +253,9 @@ impl LuaScripting {
             frame_dt: 0.0,
             time_scale: Rc::new(Cell::new(1.0)),
             hud: Rc::new(RefCell::new(Vec::new())),
+            world_hud: Rc::new(RefCell::new(Vec::new())),
+            fonts: Rc::default(),
+            egui_context: Rc::default(),
             particle_bursts: Rc::new(RefCell::new(Vec::new())),
             button_focus: Rc::new(RefCell::new(button_focus::ButtonFocus::default())),
             save_data: Rc::new(RefCell::new(SaveData::in_memory())),
@@ -260,6 +271,35 @@ impl LuaScripting {
     /// in drawing order.
     pub fn hud(&self) -> Ref<'_, Vec<HudItem>> {
         self.hud.borrow()
+    }
+
+    /// What scripts drew in the world (`draw_text` and the others with
+    /// `world = true`) since the current frame's scripts started, in
+    /// drawing order; positions and sizes are in world units.
+    pub fn world_drawings(&self) -> Ref<'_, Vec<HudItem>> {
+        self.world_hud.borrow()
+    }
+
+    /// Forget what scripts drew, as a frame starts.
+    fn clear_drawings(&self) {
+        self.hud.borrow_mut().clear();
+        self.world_hud.borrow_mut().clear();
+    }
+
+    /// The game's font files (see [`GameFonts`]), for painting what
+    /// scripts drew.
+    pub fn fonts(&self) -> Rc<RefCell<GameFonts>> {
+        Rc::clone(&self.fonts)
+    }
+
+    /// The egui context the game is drawn with this frame, which
+    /// `measure_text` lays text out with: the runtime sets it every frame,
+    /// before scripts run.
+    pub fn set_egui_context(&self, ctx: &egui::Context) {
+        let mut context = self.egui_context.borrow_mut();
+        if context.as_ref() != Some(ctx) {
+            *context = Some(ctx.clone());
+        }
     }
 
     /// The texts among what scripts drew this frame (see [`hud`](Self::hud)).
@@ -306,7 +346,9 @@ impl LuaScripting {
         self.id_strings.clear();
         self.runner.reset();
         self.previous_contacts.clear();
-        self.hud.borrow_mut().clear();
+        self.clear_drawings();
+        // Font files are read again: they may have changed since
+        self.fonts.borrow_mut().clear();
         self.particle_bursts.borrow_mut().clear();
         *self.button_focus.borrow_mut() = button_focus::ButtonFocus::default();
         *self.scheduler.borrow_mut() = timers::Scheduler::default();
@@ -435,7 +477,7 @@ impl LuaScripting {
         self.runner.begin_scene();
         self.previous_contacts.clear();
         self.id_strings.clear();
-        self.hud.borrow_mut().clear();
+        self.clear_drawings();
         self.particle_bursts.borrow_mut().clear();
         *self.button_focus.borrow_mut() = button_focus::ButtonFocus::default();
         // Timers and tweens belong to the previous scene's entities, and
@@ -508,8 +550,8 @@ impl LuaScripting {
     /// remove entities while running. A failing script is logged and skipped
     /// instead of aborting the others.
     pub fn run_scripts_for_scene(&mut self, active_scene_id: Uuid) -> Result<(), String> {
-        // A new frame: scripts draw their text again (immediate mode)
-        self.hud.borrow_mut().clear();
+        // A new frame: scripts draw again (immediate mode)
+        self.clear_drawings();
 
         let scene_manager = self
             .scene_manager

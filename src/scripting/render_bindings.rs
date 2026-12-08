@@ -4,6 +4,7 @@ use std::rc::Rc;
 use mlua::{Table, Value};
 
 use super::{LuaScripting, parse_uuid};
+use crate::project::ProjectManager;
 use crate::render::{
     HudItem, HudText, MAX_BURST, MAX_PARTICLES, ParticleBurst, TextAlign, parse_color, parse_frames,
 };
@@ -17,69 +18,103 @@ fn draw_text_error(message: String) -> mlua::Error {
     mlua::Error::external(format!("draw_text: {}", message))
 }
 
+/// A text as `draw_text` draws it unless its options say otherwise.
+fn new_text(text: String) -> HudText {
+    HudText {
+        text,
+        position: (0.0, 0.0),
+        size: DEFAULT_TEXT_SIZE,
+        color: egui::Color32::WHITE,
+        align: TextAlign::Left,
+        font: None,
+    }
+}
+
 fn emit_particles_error(message: impl std::fmt::Display) -> mlua::Error {
     mlua::Error::external(format!("emit_particles: {}", message))
 }
 
-/// Apply `draw_text`'s options table: `size` (number > 0), `color`
-/// ("#rrggbb" or "#rrggbbaa") and `align` ("left", "center" or "right").
-/// Unknown options are errors, so typos don't go unnoticed.
+/// Read `draw_text`'s options table into `text`: `size` (number > 0),
+/// `color` ("#rrggbb" or "#rrggbbaa"), `align` ("left", "center" or
+/// "right"), `font` (a font file of the project) and `world` (true: drawn in
+/// the world). Returns whether it's drawn in the world. `measure_text`
+/// reads `size` and `font` only (`function` names it in errors). Unknown
+/// options are errors, so typos don't go unnoticed.
 ///
-/// This runs before the frame's text list is borrowed: reading a table can
+/// This runs before the frame's drawings are borrowed: reading a table can
 /// run Lua code through metamethods.
-fn apply_options(text: &mut HudText, options: &Table) -> mlua::Result<()> {
+fn apply_options(function: &str, text: &mut HudText, options: &Table) -> mlua::Result<bool> {
+    let error = |message: String| mlua::Error::external(format!("{}: {}", function, message));
+    let measuring = function == "measure_text";
+    let mut world = false;
     for pair in options.pairs::<Value, Value>() {
         let (key, value) = pair?;
         let Value::String(key) = key else {
-            return Err(draw_text_error(format!(
+            return Err(error(format!(
                 "option names must be strings, got a {}",
                 key.type_name()
             )));
         };
         match (key.to_str()?.as_ref(), value) {
-            ("size", Value::Number(size)) => text.size = size_arg(size as f32)?,
-            ("size", Value::Integer(size)) => text.size = size_arg(size as f32)?,
-            ("color", Value::String(color)) => {
-                text.color = parse_color(&color.to_str()?).map_err(draw_text_error)?
+            ("size", Value::Number(size)) => text.size = size_arg(function, size as f32)?,
+            ("size", Value::Integer(size)) => text.size = size_arg(function, size as f32)?,
+            ("font", Value::String(font)) => {
+                text.font = Some(ProjectManager::resolve_asset_path(&font.to_str()?))
             }
-            ("align", Value::String(align)) => {
+            ("color", Value::String(color)) if !measuring => {
+                text.color = parse_color(&color.to_str()?).map_err(error)?
+            }
+            ("align", Value::String(align)) if !measuring => {
                 text.align = match align.to_str()?.as_ref() {
                     "left" => TextAlign::Left,
                     "center" => TextAlign::Center,
                     "right" => TextAlign::Right,
                     other => {
-                        return Err(draw_text_error(format!(
+                        return Err(error(format!(
                             "align must be \"left\", \"center\" or \"right\", got \"{}\"",
                             other
                         )));
                     }
                 }
             }
-            (name @ ("size" | "color" | "align"), other) => {
-                return Err(draw_text_error(format!(
+            ("world", Value::Boolean(in_world)) if !measuring => world = in_world,
+            (name @ ("size" | "font"), other) => {
+                return Err(error(format!(
+                    "{} has the wrong type ({})",
+                    name,
+                    other.type_name()
+                )));
+            }
+            (name @ ("color" | "align" | "world"), other) if !measuring => {
+                return Err(error(format!(
                     "{} has the wrong type ({})",
                     name,
                     other.type_name()
                 )));
             }
             (unknown, _) => {
-                return Err(draw_text_error(format!(
-                    "unknown option '{}' (expected size, color or align)",
-                    unknown
+                let expected = if measuring {
+                    "size or font"
+                } else {
+                    "size, color, align, font or world"
+                };
+                return Err(error(format!(
+                    "unknown option '{}' (expected {})",
+                    unknown, expected
                 )));
             }
         }
     }
-    Ok(())
+    Ok(world)
 }
 
-fn size_arg(size: f32) -> mlua::Result<f32> {
+fn size_arg(function: &str, size: f32) -> mlua::Result<f32> {
     if size.is_finite() && size > 0.0 {
         Ok(size)
     } else {
-        Err(draw_text_error(format!(
-            "size must be a number > 0, got {}",
-            size
+        Err(mlua::Error::external(format!(
+            "{}: size must be a number > 0, got {}",
+            function, size
         )))
     }
 }
@@ -149,10 +184,12 @@ impl LuaScripting {
     ) -> Result<(), mlua::Error> {
         let globals = self.lua.globals();
 
-        // draw_text(text, x, y [, {size = 24, color = "#ffffff", align = "left"}]):
-        // draw text over the game for the current frame. Positions and sizes
-        // are in camera frame pixels; numbers are converted to text.
+        // draw_text(text, x, y [, {size = 24, color = "#ffffff", align =
+        // "left", font = "assets/fonts/...", world = false}]): draw text for
+        // the current frame, over the game (positions and sizes in camera
+        // frame pixels) or in the world; numbers are converted to text
         let hud = Rc::clone(&self.hud);
+        let world_hud = Rc::clone(&self.world_hud);
         let draw_text = self.lua.create_function(
             move |_, (text, x, y, options): (String, f32, f32, Option<Table>)| {
                 if !x.is_finite() || !y.is_finite() {
@@ -161,21 +198,48 @@ impl LuaScripting {
                         x, y
                     )));
                 }
-                let mut hud_text = HudText {
-                    text,
-                    position: (x, y),
-                    size: DEFAULT_TEXT_SIZE,
-                    color: egui::Color32::WHITE,
-                    align: TextAlign::Left,
+                let mut hud_text = new_text(text);
+                hud_text.position = (x, y);
+                let in_world = match &options {
+                    Some(options) => apply_options("draw_text", &mut hud_text, options)?,
+                    None => false,
                 };
-                if let Some(options) = &options {
-                    apply_options(&mut hud_text, options)?;
-                }
-                hud.borrow_mut().push(HudItem::Text(hud_text));
+                let drawings = if in_world { &world_hud } else { &hud };
+                drawings.borrow_mut().push(HudItem::Text(hud_text));
                 Ok(())
             },
         )?;
         globals.set("draw_text", draw_text)?;
+
+        // measure_text(text [, {size = 24, font = "..."}]) -> width, height:
+        // how big draw_text draws it, in the same units
+        let context = Rc::clone(&self.egui_context);
+        let fonts = Rc::clone(&self.fonts);
+        let measure_text =
+            self.lua
+                .create_function(move |_, (text, options): (String, Option<Table>)| {
+                    let mut measured = new_text(text);
+                    if let Some(options) = &options {
+                        apply_options("measure_text", &mut measured, options)?;
+                    }
+                    let Some(ctx) = context.borrow().clone() else {
+                        return Err(mlua::Error::external(
+                            "measure_text: there's no window to lay text out in yet",
+                        ));
+                    };
+                    let family = match &measured.font {
+                        Some(path) => fonts.borrow_mut().family(&ctx, path),
+                        None => egui::FontFamily::Proportional,
+                    };
+                    let font = egui::FontId::new(measured.size, family);
+                    let size = ctx.fonts_mut(|fonts| {
+                        fonts
+                            .layout_no_wrap(measured.text, font, egui::Color32::WHITE)
+                            .size()
+                    });
+                    Ok((size.x, size.y))
+                })?;
+        globals.set("measure_text", measure_text)?;
 
         // emit_particles(scene_id, entity_id, count [, x, y]): a burst of
         // `count` particles (at most MAX_BURST) from an emitter, at its
