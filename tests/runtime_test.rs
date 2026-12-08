@@ -673,6 +673,90 @@ fn test_drags_over_the_game_keep_the_button_down() {
 }
 
 #[test]
+fn test_clips_play_move_bodies_and_send_events_to_scripts() {
+    // The box slides right over a second, saying "half" halfway
+    let clip = common::temp_file("rust2d_clip_", ".anim");
+    std::fs::write(
+        &clip,
+        r#"{"length": 1, "looping": true,
+            "tracks": [{"attribute": "x", "keys": [{"time": 0, "value": 0}, {"time": 1, "value": 120}]}],
+            "events": [{"time": 0.5, "name": "half"}]}"#,
+    )
+    .unwrap();
+    let (mut manager, box_id) = falling_box_scene();
+    let _script = with_script(
+        &mut manager,
+        box_id,
+        &format!(
+            r#"
+            function update(scene_id, entity_id)
+                local state = script_state.state
+                state.frames = (state.frames or 0) + 1
+                if state.frames == 1 then play_clip(scene_id, entity_id, {:?}) end
+                if state.frames == 31 then stop_clip(scene_id, entity_id) end
+            end
+            function on_animation_event(scene_id, entity_id, event, clip)
+                local state = script_state.state
+                state.events = (state.events or "") .. event .. "@" .. state.frames .. ";"
+            end
+            "#,
+            clip.to_str().unwrap()
+        ),
+    );
+    let mut runtime = runtime(manager);
+    runtime.run().unwrap();
+    let box_x = |runtime: &GameRuntime| {
+        runtime
+            .get_scene_manager()
+            .get_active_scene()
+            .unwrap()
+            .get_entity(box_id)
+            .unwrap()
+            .get_x()
+    };
+    for _ in 0..30 {
+        runtime.tick(FRAME);
+    }
+    // Played from the first frame: 30 frames are half a second
+    assert!((box_x(&runtime) - 60.0).abs() < 0.01, "{}", box_x(&runtime));
+    assert_eq!(
+        lua_string(&runtime, "script_state.state.events"),
+        "half@30;"
+    );
+    // Stopped (before the next frame's clips), it stays: its body went
+    // along, so physics leaves it there instead of taking it back to 0
+    for _ in 0..30 {
+        runtime.tick(FRAME);
+    }
+    assert!((box_x(&runtime) - 60.0).abs() < 0.01, "{}", box_x(&runtime));
+    assert_eq!(
+        lua_string(&runtime, "script_state.state.events"),
+        "half@30;"
+    );
+
+    // Wrong arguments are errors
+    for (code, problem) in [
+        ("play_clip('x', 'y', 'a.anim')", "scene UUID"),
+        ("play_clip(scene_id, entity_id, '')", "empty"),
+        (
+            "play_clip(scene_id, entity_id, 'a.anim', {speed = -1})",
+            "at least 0",
+        ),
+        (
+            "play_clip(scene_id, entity_id, 'a.anim', {loops = true})",
+            "unknown option",
+        ),
+    ] {
+        let scene = runtime.get_scene_manager().active_scene.unwrap();
+        let code = code
+            .replace("scene_id", &format!("'{}'", scene))
+            .replace("entity_id", &format!("'{}'", box_id));
+        let message = lua_error(&runtime, &code);
+        assert!(message.contains(problem), "{}: {}", code, message);
+    }
+}
+
+#[test]
 fn test_particles_play_with_the_game() {
     use rust_2d_game_engine::render::ParticleSettings;
 

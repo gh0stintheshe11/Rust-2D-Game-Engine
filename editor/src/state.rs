@@ -345,6 +345,8 @@ pub struct GuiState {
     pub show_inspector: bool,
     pub show_console: bool,
     pub show_debug_overlay: bool,
+    /// The Animation window (the selected entity's clip on a timeline)
+    pub show_timeline: bool,
     /// Draw physics collider outlines while the game plays
     pub show_colliders: bool,
     /// Round dragged entities' positions to the grid (Shift inverts it)
@@ -429,6 +431,7 @@ impl GuiState {
             show_inspector: true,
             show_console: true,
             show_debug_overlay: false,
+            show_timeline: false,
             show_colliders: true,
             snap_to_grid: true,
             grid_size: rust_2d_game_engine::render::DEFAULT_GRID_SIZE,

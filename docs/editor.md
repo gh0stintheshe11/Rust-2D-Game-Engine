@@ -301,6 +301,35 @@ exported game frames: the camera of the scene the game is in, where the game's
 scripts moved it. Paused and Ended keep the last frame. The game only advances
 while the Viewer tab is shown.
 
+## Animation window
+
+View → Panels → Animation opens a window showing the selected entity's
+keyframe clip (its `clip` attribute's file; see [animation.md](animation.md))
+on a timeline (`panels/timeline.rs`):
+
+- **New Clip**, for an entity without one, makes
+  `assets/animations/<name>.anim` (looping, a second long) and sets the
+  entity's `clip` to it.
+- The header plays the clip in the viewport (▶/⏸), takes it back to the
+  start, and sets the playhead's time, the clip's length and whether it
+  loops.
+- Each **track** is a row: its target and attribute, ◆ (key the
+  attribute's current value at the playhead, replacing a key there), ✖
+  (remove the track), and its keys as diamonds. **Add Track** takes a
+  target (the entity, or a child by its path of names) and one of its
+  attributes, keyed at once. The way to animate: move the playhead, change
+  the attribute (in the inspector or the viewport), press ◆.
+- Clicking the ruler (or dragging on it) moves the playhead; clicking a key
+  or an event selects it, dragging moves it (in steps of 0.01 s). The
+  selected key's time and ease (`step`, `linear`, `quad_in`, ...) can be
+  changed, and it can be deleted; so can an event's name and time.
+  **Add Event** puts a named event at the playhead.
+- While the window is open on an entity with a clip, the viewport shows the
+  entity (and the children its tracks move) as the clip has them at the
+  playhead, on a copy of the scene: the scene keeps its own values.
+- Every change is saved to the clip's file at once; a game playing it
+  reads it again (see [animation.md](animation.md#playing-clips)).
+
 ## Script editor (Editor tab)
 
 - Lua syntax highlighting, line numbers, Ln/Col, live syntax checking.
@@ -326,6 +355,9 @@ a window.
 
 ## Known limitations
 
+- The Animation window edits one clip, the selected entity's, without
+  undo (each change is saved to its file at once), copying keys or
+  selecting several; its keys move by dragging one at a time.
 - Several selected entities move, are duplicated, copied and deleted
   together, but the inspector edits only one at a time, and only a sprite
   selected alone has turn and scale handles. The hierarchy has no

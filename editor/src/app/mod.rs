@@ -71,6 +71,8 @@ pub struct EditorApp {
     system_drops: Vec<(PathBuf, Option<egui::Pos2>)>,
     // The tilemap stroke being painted in the viewport
     tile_stroke: Option<viewport::TileStroke>,
+    /// The Animation window
+    timeline: crate::panels::timeline::Timeline,
 }
 
 impl EditorApp {
@@ -132,6 +134,7 @@ impl EditorApp {
             viewport_drag: None,
             system_drops: Vec::new(),
             tile_stroke: None,
+            timeline: crate::panels::timeline::Timeline::default(),
         }
     }
 
@@ -325,6 +328,7 @@ impl EditorApp {
         self.render_engine.cleanup();
         self.viewport_drag = None;
         self.tile_stroke = None;
+        self.timeline = crate::panels::timeline::Timeline::default();
         self.inspector.reset();
         self.scene_hierarchy.popup_manager.close_all();
         self.file_system.reset();
@@ -493,6 +497,9 @@ impl EditorApp {
                         self.show_center_panel(ctx, ui);
                     });
             });
+
+        // Floating windows, over the panels
+        self.timeline.show(ctx, &mut self.gui_state);
     }
 
     fn get_background_color(&self) -> egui::Color32 {
@@ -1515,6 +1522,87 @@ mod tests {
             frame_with(app, ctx, vec![egui::Event::PointerMoved(pos)]);
         }
         frame_with(app, ctx, vec![])
+    }
+
+    #[test]
+    fn test_the_animation_window_makes_and_keys_clips() {
+        use rust_2d_game_engine::animation::{AnimationClip, KeyValue};
+
+        let (_guard, ctx, mut app, project) = app_with_project();
+        let left = egui::PointerButton::Primary;
+        // A hero that can turn, selected, with the Animation window open
+        let scene_id = app
+            .gui_state
+            .scene_manager
+            .as_ref()
+            .unwrap()
+            .active_scene
+            .unwrap();
+        fn scene(
+            app: &mut EditorApp,
+            scene_id: uuid::Uuid,
+        ) -> &mut rust_2d_game_engine::scene::Scene {
+            app.gui_state
+                .scene_manager
+                .as_mut()
+                .unwrap()
+                .get_scene_mut(scene_id)
+                .unwrap()
+        }
+        let hero = scene(&mut app, scene_id).create_entity("Hero").unwrap();
+        let turn = |app: &mut EditorApp, degrees: f32| {
+            scene(app, scene_id)
+                .get_entity_mut(hero)
+                .unwrap()
+                .set_or_create_attribute("rotation", AttributeValue::Float(degrees))
+                .unwrap();
+        };
+        turn(&mut app, 0.0);
+        app.gui_state.select_entity(scene_id, hero);
+        app.gui_state.show_timeline = true;
+        // (A window is drawn from its second frame, sized in the first)
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(
+            app.timeline.preview(&app.gui_state).is_none(),
+            "no clip yet"
+        );
+
+        // New Clip makes the file, which the hero plays
+        let output = click_label(&mut app, &ctx, &output, "New Clip", left);
+        let file = project.join("assets").join("animations").join("hero.anim");
+        assert!(file.exists());
+        let clip_attribute = scene(&mut app, scene_id)
+            .get_entity(hero)
+            .unwrap()
+            .get_string("clip")
+            .map(str::to_string);
+        assert_eq!(
+            clip_attribute.as_deref(),
+            Some("assets/animations/hero.anim")
+        );
+
+        // A track of its rotation, keyed now at 0; then turned and keyed at
+        // half a second
+        click_label(&mut app, &ctx, &output, "Add Track", left);
+        app.timeline.time = 0.5;
+        turn(&mut app, 90.0);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "◆", left);
+        let clip = AnimationClip::load(&file).unwrap();
+        assert_eq!(clip.tracks.len(), 1);
+        assert_eq!(clip.tracks[0].attribute, "rotation");
+        let keys: Vec<(f32, KeyValue)> = clip.tracks[0]
+            .keys
+            .iter()
+            .map(|key| (key.time, key.value.clone()))
+            .collect();
+        assert_eq!(
+            keys,
+            vec![(0.0, KeyValue::Number(0.0)), (0.5, KeyValue::Number(90.0))]
+        );
+        // The viewport shows the hero at the playhead
+        assert!(app.timeline.preview(&app.gui_state).is_some());
     }
 
     #[test]

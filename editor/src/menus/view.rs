@@ -26,6 +26,8 @@ impl ViewMenu {
             );
             ui.checkbox(&mut gui_state.show_inspector, "Inspector Panel");
             ui.checkbox(&mut gui_state.show_console, "Console Panel");
+            ui.checkbox(&mut gui_state.show_timeline, "Animation")
+                .on_hover_text("The selected entity's keyframe clip on a timeline");
         });
 
         ui.checkbox(&mut gui_state.show_debug_overlay, "Debug Overlay");

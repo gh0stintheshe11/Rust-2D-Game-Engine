@@ -103,9 +103,12 @@ graph TD
    (`run_fixed_update`, skipped when no script has one); after **each step**,
    `on_collision_end` and `on_collision` fire for the contacts that step
    ended and started, so short contacts aren't missed between frames.
-5. Sprite sheet animations advance by the frame time, and so do particles,
-   adding the bursts scripts asked for (see
-   [render.md](render.md#particles)), and animated tiles.
+5. Keyframe clips play on by the frame time, moving the bodies of the
+   entities they move, and the events they passed reach the scripts'
+   `on_animation_event` (see [animation.md](animation.md)). Sprite sheet
+   animations advance by the frame time, and so do particles, adding the
+   bursts scripts asked for (see [render.md](render.md#particles)), and
+   animated tiles.
 6. Finished sounds are reaped.
 
 When a script calls `end_game()` or `change_scene()`, the request takes

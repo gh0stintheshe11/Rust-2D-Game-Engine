@@ -80,6 +80,8 @@ pub struct GameRuntime {
     show_colliders: bool,
     // Invalid animations already reported this session
     reported_animation_problems: HashSet<String>,
+    // The keyframe clips entities play, read from their files
+    clips: crate::animation::ClipLibrary,
     // Fixed-timestep accumulator: real time not yet consumed by physics steps
     time_accumulator: f32,
     // Gamepad events for the next frame (see queue_gamepad_events)
@@ -127,6 +129,7 @@ impl GameRuntime {
             camera_mode: CameraMode::Game,
             show_colliders: false,
             reported_animation_problems: HashSet::new(),
+            clips: crate::animation::ClipLibrary::default(),
             time_accumulator: 0.0,
             queued_gamepad_events: Vec::new(),
             use_gamepads: false,
@@ -197,6 +200,8 @@ impl GameRuntime {
             .set_actions(self.input_actions.clone());
         self.time_accumulator = 0.0;
         self.reported_animation_problems.clear();
+        // Clip files are read again: they may have changed since
+        self.clips.clear();
         self.state = RuntimeState::Playing;
         Ok(())
     }
@@ -375,12 +380,32 @@ impl GameRuntime {
             }
         }
 
-        // Sprite sheet animations, particles and animated tiles move on by
-        // the frame's time
+        // Clips, sprite sheet animations, particles and animated tiles move
+        // on by the frame's time
+        let mut clip_events = Vec::new();
         {
             let mut manager = self.scene_manager.borrow_mut();
             if let Some(scene) = manager.get_scene_mut(scene_id) {
-                for problem in crate::render::advance_animations(scene, frame_dt) {
+                let clips = crate::animation::advance_clips(
+                    scene,
+                    frame_dt,
+                    &mut self.clips,
+                    crate::project::ProjectManager::resolve_asset_path,
+                );
+                // Bodies go where the clips put their entities
+                let mut physics = self.physics_engine.borrow_mut();
+                for id in clips.moved {
+                    if let Some(world) = scene.world_transform(id) {
+                        physics.set_position(id, world.x, world.y);
+                    }
+                }
+                drop(physics);
+                clip_events = clips.events;
+                for problem in clips
+                    .problems
+                    .into_iter()
+                    .chain(crate::render::advance_animations(scene, frame_dt))
+                {
                     if self.reported_animation_problems.insert(problem.clone()) {
                         LOGGER.warning(problem);
                     }
@@ -389,6 +414,13 @@ impl GameRuntime {
                 self.render_engine
                     .update_particles(scene, frame_dt, |_| true, bursts);
                 self.render_engine.advance_tile_animations(frame_dt);
+            }
+        }
+        if !clip_events.is_empty() {
+            self.lua_scripting
+                .dispatch_animation_events(scene_id, &clip_events);
+            if self.end_if_requested() || self.switch_if_requested() {
+                return;
             }
         }
 

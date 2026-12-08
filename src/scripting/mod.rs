@@ -23,6 +23,7 @@ use crate::scene::{Scene, SceneManager};
 mod audio_bindings;
 mod button_focus;
 mod camera_bindings;
+mod clip_bindings;
 mod entity_bindings;
 mod input_bindings;
 mod instances;
@@ -423,6 +424,7 @@ impl LuaScripting {
         self.register_tilemap_bindings(&scene_manager, &physics_engine)?;
         self.register_audio_bindings(&audio_engine)?;
         self.register_render_bindings(&scene_manager)?;
+        self.register_clip_bindings(&scene_manager)?;
         self.register_ui_bindings()?;
         self.register_widget_bindings(&input_handler)?;
         let save_data = Rc::clone(&self.save_data);

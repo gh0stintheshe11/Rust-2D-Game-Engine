@@ -198,6 +198,20 @@ versions may contain breaking changes).
   Without a GPU (tests, headless) the egui painter draws as before, and
   additive blending. `FRAME_BENCH_GPU=1` makes the frame bench measure the
   GPU renderer's CPU side: 2000 particles take 0.18 ms instead of 0.29.
+- Keyframe animation: clips are files (`.anim`, JSON) whose tracks move an
+  entity's attributes, and its children's by name (cutout characters),
+  through keyframes, each easing to the next (the tweens' eases, or
+  `step`); numbers, vectors and colors blend, other values hold. An entity
+  plays the clip its `clip` attribute names (`clip_time`, `clip_speed`,
+  `clip_loop`), its body moving with it; clips' events (and `finished`,
+  at the end of one that doesn't loop) call the scripts'
+  `on_animation_event(scene_id, entity_id, event, clip)`. Scripts play
+  clips with `play_clip` and stop them with `stop_clip`. The editor's
+  Animation window (View → Panels) makes a clip for the selected entity
+  and edits it on a timeline: tracks, keys recorded from the entity's
+  values at the playhead, easing, events, its length and looping, played
+  and scrubbed in the viewport; edits are saved at once, and a game
+  playing the clip picks them up.
 
 ### Changed
 
@@ -246,6 +260,8 @@ versions may contain breaking changes).
   `InputHandler::key_presses` counts a key's presses with its repeats, and
   `set_game_scroll` / `get_scroll_screen_delta` carry the wheel's scroll in
   camera frame pixels.
+- `Ease` and `EASES` live in the new `animation` module, which tweens and
+  clips share; `scripting` still exports them.
 - Scenes are painted with `RenderEngine::paint_scene` (a `SceneDraw`: the
   render queue, where it shows, its `scene_effects`), on the GPU renderer
   once `set_gpu` (or `GameRuntime::set_gpu`) gave it the window's

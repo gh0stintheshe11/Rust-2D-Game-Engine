@@ -283,6 +283,18 @@ impl EditorApp {
         let Some(active_scene) = scene_manager.get_scene(active_scene_id) else {
             return;
         };
+        // With the Animation window open, the selected entity shows its
+        // clip at the playhead (on a copy: the scene keeps its values)
+        let posed;
+        let active_scene = match self.timeline.preview(&self.gui_state) {
+            Some((entity, clip, time)) if active_scene.entities.contains_key(&entity) => {
+                let mut scene = active_scene.clone();
+                rust_2d_game_engine::animation::pose(&mut scene, entity, clip, time);
+                posed = scene;
+                &posed
+            }
+            _ => active_scene,
+        };
         // The selected emitter previews its particles; others' fade away
         let selected = match self.gui_state.selected_item {
             crate::state::SelectedItem::Entity(_, entity_id) => Some(entity_id),

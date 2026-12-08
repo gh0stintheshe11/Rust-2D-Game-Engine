@@ -520,6 +520,21 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
                 "fps (10), loop (true), restart: start over even if already playing",
             ),
             (
+                "play_clip",
+                "play_clip(scene_id, entity_id, \"assets/animations/walk.anim\")",
+                "Play a keyframe clip (made in the Animation window) on an entity; keeps running if already playing; its events call on_animation_event(scene_id, entity_id, event, clip)",
+            ),
+            (
+                "play_clip with options",
+                "play_clip(scene_id, entity_id, \"assets/animations/hit.anim\", {loop = false, speed = 2, restart = true})",
+                "loop (the clip's own setting without it), speed (1), restart: start over even if already playing; a clip that doesn't loop sends \"finished\" at its end",
+            ),
+            (
+                "stop_clip",
+                "stop_clip(scene_id, entity_id)",
+                "No clip plays on the entity; it stays as the clip left it",
+            ),
+            (
                 "draw_text with options",
                 "draw_text(\"Game over\", 240, 300, {size = 48, color = \"#ff4040\", align = \"center\"})",
                 "size: font height (24); color: \"#rrggbb\" or \"#rrggbbaa\"; align: left, center, right",
