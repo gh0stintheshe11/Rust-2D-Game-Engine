@@ -1,7 +1,7 @@
 use crate::panels::files::DraggedAsset;
 use crate::panels::hierarchy::SceneHierarchy;
 use crate::panels::hierarchy::popup::RenameTarget;
-use crate::state::{GuiState, ScenePanelSelectedItem};
+use crate::state::GuiState;
 use egui::{Context, Ui};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -21,12 +21,13 @@ pub struct EntityDisplay {
     pub parent: Option<Uuid>,
 }
 
-/// An entity dragged in the tree: dropped on another entity of its scene,
-/// it goes under it; dropped on its scene, it becomes top-level.
-#[derive(Clone, Copy, Debug)]
+/// Entities dragged in the tree, the one dragged or, when it's selected,
+/// the selected ones: dropped on another entity of their scene, they go
+/// under it; dropped on their scene, they become top-level.
+#[derive(Clone, Debug)]
 pub struct DraggedEntity {
     pub scene_id: Uuid,
-    pub entity_id: Uuid,
+    pub entity_ids: Vec<Uuid>,
 }
 
 /// Outline a drop target while an entity or an asset is held over it.
@@ -166,10 +167,7 @@ impl EntityItem {
         gui_state: &mut GuiState,
     ) {
         let (entity_id, entity_name) = (&entity.id, entity.name.as_str());
-        let selected = matches!(
-            gui_state.scene_panel_selected_item,
-            ScenePanelSelectedItem::Entity(s_id, e_id) if s_id == *scene_id && e_id == *entity_id
-        );
+        let selected = gui_state.is_selected(*scene_id, *entity_id);
 
         // Just show the filename without path
         let display_name = if let Some(name) = entity_name.split('/').next_back() {
@@ -186,16 +184,21 @@ impl EntityItem {
         let mut response = ui
             .selectable_label(selected, label)
             .interact(egui::Sense::drag());
-        response.dnd_set_drag_payload(DraggedEntity {
-            scene_id: *scene_id,
-            entity_id: *entity_id,
-        });
+        if response.drag_started() {
+            let entity_ids = match gui_state.selection_roots() {
+                Some((_, roots)) if selected => roots,
+                _ => vec![*entity_id],
+            };
+            response.dnd_set_drag_payload(DraggedEntity {
+                scene_id: *scene_id,
+                entity_ids,
+            });
+        }
         highlight_drop_target(ui, &response);
         if let Some(dragged) = crate::panels::dropped::<DraggedEntity>(&response)
             && dragged.scene_id == *scene_id
-            && dragged.entity_id != *entity_id
         {
-            gui_state.reparent_entity(*scene_id, dragged.entity_id, Some(*entity_id));
+            gui_state.reparent_entities(*scene_id, &dragged.entity_ids, Some(*entity_id));
         }
         // An asset from the files panel is attached to it
         if let Some(asset) = crate::panels::dropped::<DraggedAsset>(&response) {
@@ -205,7 +208,12 @@ impl EntityItem {
             response = response.on_hover_text("Hidden or inactive: not drawn in the game");
         }
         if response.clicked() {
-            gui_state.select_entity(*scene_id, *entity_id);
+            // Ctrl (Cmd) adds it to the selection, or takes it out
+            if ui.input(|i| i.modifiers.command) {
+                gui_state.toggle_entity(*scene_id, *entity_id);
+            } else {
+                gui_state.select_entity(*scene_id, *entity_id);
+            }
         }
 
         response.context_menu(|ui| {
@@ -253,7 +261,12 @@ impl EntityItem {
                 .add(egui::Button::new("Duplicate").shortcut_text(duplicate_shortcut))
                 .clicked()
             {
-                gui_state.duplicate_entity(*scene_id, *entity_id);
+                // The selection, when it's part of it
+                if selected {
+                    gui_state.duplicate_selection();
+                } else {
+                    gui_state.duplicate_entity(*scene_id, *entity_id);
+                }
                 ui.close();
             }
             let copy_shortcut = ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(
@@ -265,18 +278,28 @@ impl EntityItem {
                 .on_hover_text("Paste it into a scene with Ctrl+V or the scene's menu")
                 .clicked()
             {
-                if let Some(text) = gui_state.copy_entity(*scene_id, *entity_id) {
+                let text = if selected {
+                    gui_state.copy_selection()
+                } else {
+                    gui_state.copy_entity(*scene_id, *entity_id)
+                };
+                if let Some(text) = text {
                     ui.ctx().copy_text(text);
                 }
                 ui.close();
             }
             if ui.button("Delete").clicked() {
-                hierarchy.popup_manager.pending_delete =
-                    Some(crate::panels::hierarchy::popup::PendingDelete::Entity(
+                use crate::panels::hierarchy::popup::PendingDelete;
+                // The selection, when it's part of it
+                hierarchy.popup_manager.pending_delete = if selected {
+                    PendingDelete::of_selection(gui_state)
+                } else {
+                    Some(PendingDelete::Entity(
                         *scene_id,
                         *entity_id,
                         entity_name.to_string(),
-                    ));
+                    ))
+                };
                 ui.close();
             }
         });

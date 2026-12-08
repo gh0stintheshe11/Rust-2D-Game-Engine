@@ -251,7 +251,8 @@ impl EditorApp {
 
     /// Duplicate (Ctrl+D), copy and paste (the platform's clipboard
     /// shortcuts) and delete (Delete or Backspace, after confirmation) the
-    /// selected entity. Pastes go into the selected scene, or the active one.
+    /// selected entities. Pastes go into the selected scene, or the active
+    /// one.
     fn handle_entity_shortcuts(&mut self, ctx: &egui::Context) {
         let (duplicate, delete, copy, paste) = ctx.input_mut(|i| {
             let duplicate = i.consume_shortcut(&egui::KeyboardShortcut::new(
@@ -268,25 +269,22 @@ impl EditorApp {
             (duplicate, delete, copy, paste)
         });
 
-        if let SelectedItem::Entity(scene_id, entity_id) = self.gui_state.selected_item {
-            if copy && let Some(text) = self.gui_state.copy_entity(scene_id, entity_id) {
-                ctx.copy_text(text);
-            }
-            if duplicate {
-                self.gui_state.duplicate_entity(scene_id, entity_id);
-            } else if delete {
-                let name = self
-                    .gui_state
-                    .scene_manager
-                    .as_ref()
-                    .and_then(|manager| manager.get_scene(scene_id))
-                    .and_then(|scene| scene.get_entity(entity_id).ok())
-                    .map(|entity| entity.name.clone());
-                if let Some(name) = name {
-                    self.scene_hierarchy.popup_manager.pending_delete =
-                        Some(PendingDelete::Entity(scene_id, entity_id, name));
-                }
-            }
+        // On every selected entity (with what's under it), while the
+        // inspector shows one (not a file selected since)
+        let entity_shown = matches!(self.gui_state.selected_item, SelectedItem::Entity(..));
+        if entity_shown
+            && copy
+            && let Some(text) = self.gui_state.copy_selection()
+        {
+            ctx.copy_text(text);
+        }
+        if entity_shown && duplicate {
+            self.gui_state.duplicate_selection();
+        } else if entity_shown
+            && delete
+            && let Some(pending) = PendingDelete::of_selection(&self.gui_state)
+        {
+            self.scene_hierarchy.popup_manager.pending_delete = Some(pending);
         }
 
         if let Some(text) = paste
@@ -1226,6 +1224,210 @@ mod tests {
         let imported = images.join("barrel.png");
         assert!(imported.is_file(), "copied into the project");
         assert_eq!(named(&app, "barrel").expect("made").images, vec![imported]);
+    }
+
+    #[test]
+    fn test_several_entities_are_selected_and_handled_together() {
+        let (_guard, ctx, mut app, project) = app_with_project();
+        let image = project.join("assets").join("images").join("box.png");
+        image::RgbaImage::new(32, 32).save(&image).unwrap();
+        let (scene_id, ids) = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene_id = manager.active_scene.unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            let ids: Vec<uuid::Uuid> = [(64.0, 64.0), (192.0, 64.0), (320.0, 64.0)]
+                .iter()
+                .enumerate()
+                .map(|(i, (x, y))| {
+                    let id = scene.create_entity(&format!("box{}", i)).unwrap();
+                    let entity = scene.get_entity_mut(id).unwrap();
+                    entity.set_position(*x, *y, 0.0).unwrap();
+                    entity.add_image(image.clone()).unwrap();
+                    id
+                })
+                .collect();
+            (scene_id, ids)
+        };
+        app.gui_state.commit_change();
+        let left = egui::PointerButton::Primary;
+        let world = |app: &EditorApp, id: uuid::Uuid| {
+            let manager = app.gui_state.scene_manager.as_ref().unwrap();
+            let entity = manager.get_scene(scene_id).unwrap().get_entity(id).unwrap();
+            (entity.get_x(), entity.get_y())
+        };
+        // Where each box is drawn
+        let drawn = |app: &mut EditorApp| {
+            let output = frame_with(app, &ctx, vec![]);
+            // Sprites of one image share a mesh: a quad each
+            let mut quads: Vec<egui::Rect> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                        Some(mesh.vertices.chunks(4).map(|quad| {
+                            egui::Rect::from_points(&quad.iter().map(|v| v.pos).collect::<Vec<_>>())
+                        }))
+                    }
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            quads.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
+            quads
+        };
+        let boxes = drawn(&mut app);
+        assert_eq!(boxes.len(), 3);
+        let ctrl_click = |app: &mut EditorApp, pos: egui::Pos2| {
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button: left,
+                pressed,
+                modifiers: egui::Modifiers::COMMAND,
+            };
+            frame_with_modifiers(
+                app,
+                &ctx,
+                vec![egui::Event::PointerMoved(pos)],
+                egui::Modifiers::COMMAND,
+            );
+            frame_with_modifiers(app, &ctx, vec![press(true)], egui::Modifiers::COMMAND);
+            frame_with_modifiers(app, &ctx, vec![press(false)], egui::Modifiers::COMMAND);
+        };
+
+        // A click, then Ctrl+clicks: two selected, then three, then one out
+        click_at(&mut app, &ctx, boxes[0].center(), left);
+        ctrl_click(&mut app, boxes[2].center());
+        assert_eq!(app.gui_state.selected_entities, [ids[0], ids[2]]);
+        ctrl_click(&mut app, boxes[1].center());
+        ctrl_click(&mut app, boxes[2].center());
+        assert_eq!(app.gui_state.selected_entities, [ids[0], ids[1]]);
+        assert!(matches!(
+            app.gui_state.selected_item,
+            SelectedItem::Entity(_, id) if id == ids[1]
+        ));
+
+        // Dragged by one, they move together, in one undo step
+        let zoom = app.render_engine.camera.zoom;
+        drag(
+            &mut app,
+            &ctx,
+            boxes[1].center(),
+            egui::vec2(64.0, 32.0) * zoom,
+            egui::Modifiers::NONE,
+        );
+        assert_eq!(world(&app, ids[0]), (128.0, 96.0));
+        assert_eq!(world(&app, ids[1]), (256.0, 96.0));
+        assert_eq!(world(&app, ids[2]), (320.0, 64.0), "not selected");
+        app.gui_state.undo();
+        assert_eq!(world(&app, ids[0]), (64.0, 64.0));
+
+        // A box dragged over empty space selects what it touches
+        let boxes = drawn(&mut app);
+        let from = boxes[1].min - egui::vec2(10.0, 10.0);
+        drag(
+            &mut app,
+            &ctx,
+            from,
+            boxes[2].max - from + egui::vec2(5.0, 5.0),
+            egui::Modifiers::NONE,
+        );
+        assert_eq!(app.gui_state.selected_entities, [ids[1], ids[2]]);
+
+        // ...dragged in the hierarchy under the first one, together
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let from = label_rect(&output, "🖼 box2").unwrap().center();
+        let onto = label_rect(&output, "🖼 box0").unwrap().center();
+        drag(&mut app, &ctx, from, onto - from, egui::Modifiers::NONE);
+        {
+            let manager = app.gui_state.scene_manager.as_ref().unwrap();
+            let scene = manager.get_scene(scene_id).unwrap();
+            for id in &ids[1..] {
+                assert_eq!(scene.get_entity(*id).unwrap().parent, Some(ids[0]));
+            }
+        }
+
+        // Ctrl+click in the hierarchy: the first one and one under it.
+        // Duplicated, the first one is copied with all under it, once
+        let boxes_in = |app: &EditorApp| {
+            let manager = app.gui_state.scene_manager.as_ref().unwrap();
+            let scene = manager.get_scene(scene_id).unwrap();
+            let mut boxes: Vec<(f32, f32)> = scene
+                .entities
+                .values()
+                .filter(|e| e.name.starts_with("box"))
+                .map(|e| {
+                    let world = scene.world_transform(e.id).unwrap();
+                    (world.x, world.y)
+                })
+                .collect();
+            boxes.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            boxes
+        };
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "🖼 box0", left);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        ctrl_click(&mut app, label_rect(&output, "🖼 box1").unwrap().center());
+        assert_eq!(app.gui_state.selected_entities, [ids[0], ids[1]]);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key_press(egui::Key::D, egui::Modifiers::COMMAND)],
+        );
+        assert_eq!(boxes_in(&app).len(), 6, "box0 and the two under it, once");
+        assert_eq!(app.gui_state.selected_entities.len(), 1, "the copy");
+        app.gui_state.undo();
+        assert_eq!(boxes_in(&app).len(), 3);
+
+        // Two under the first one, copied and pasted together: top-level,
+        // where they were in the world (moved off them), in one step
+        app.gui_state.select_entities(scene_id, &ids[1..], false);
+        let output = frame_with(&mut app, &ctx, vec![egui::Event::Copy]);
+        let text = output
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+            .expect("copied to the clipboard");
+        frame_with(&mut app, &ctx, vec![egui::Event::Paste(text)]);
+        assert_eq!(
+            boxes_in(&app),
+            [
+                (64.0, 64.0),
+                (192.0, 64.0),
+                (208.0, 80.0),
+                (320.0, 64.0),
+                (336.0, 80.0)
+            ]
+        );
+        assert_eq!(app.gui_state.selected_entities.len(), 2, "the copies");
+        {
+            let manager = app.gui_state.scene_manager.as_ref().unwrap();
+            let scene = manager.get_scene(scene_id).unwrap();
+            for id in &app.gui_state.selected_entities {
+                assert_eq!(scene.get_entity(*id).unwrap().parent, None);
+            }
+        }
+        app.gui_state.undo();
+        assert_eq!(boxes_in(&app).len(), 3, "one undo step");
+
+        // Deleted together, after asking
+        app.gui_state.select_entities(scene_id, &ids[1..], false);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key_press(egui::Key::Delete, egui::Modifiers::NONE)],
+        );
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(label_rect(&output, "Delete 2 entities?").is_some());
+        click_label(&mut app, &ctx, &output, "Delete", left);
+        let manager = app.gui_state.scene_manager.as_ref().unwrap();
+        let scene = manager.get_scene(scene_id).unwrap();
+        assert!(scene.get_entity(ids[0]).is_ok());
+        assert!(ids[1..].iter().all(|id| scene.get_entity(*id).is_err()));
     }
 
     /// Where a label with exactly this text was painted.

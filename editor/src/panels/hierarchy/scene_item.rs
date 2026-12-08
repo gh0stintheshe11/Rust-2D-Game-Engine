@@ -135,7 +135,7 @@ impl SceneItem {
             if let Some(dragged) = crate::panels::dropped::<DraggedEntity>(&response)
                 && dragged.scene_id == *scene_id
             {
-                gui_state.reparent_entity(*scene_id, dragged.entity_id, None);
+                gui_state.reparent_entities(*scene_id, &dragged.entity_ids, None);
             }
             // An image from the files panel becomes a sprite in the middle
             // of the scene's camera frame

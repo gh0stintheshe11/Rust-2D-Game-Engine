@@ -99,6 +99,14 @@ versions may contain breaking changes).
   image dropped on a scene becomes a sprite in its camera frame. Files
   dragged from the system onto the editor are imported into the project
   first.
+- Several entities can be selected: Ctrl+click (Cmd+click on macOS) in the
+  viewport or the hierarchy adds an entity to the selection or takes it
+  out, and dragging over empty space in the viewport draws a box that
+  selects what it touches (with Ctrl, besides what's selected). Dragged,
+  they move together; Duplicate, Copy, Paste and Delete take them all
+  (the confirmation says how many); dragged in the hierarchy, they go
+  under another entity together. The inspector shows the last one
+  selected.
 
 ### Changed
 

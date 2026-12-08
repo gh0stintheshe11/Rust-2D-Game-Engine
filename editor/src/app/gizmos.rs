@@ -25,11 +25,15 @@ pub(super) const ROTATION_STEP: f32 = 15.0;
 const MIN_SCALE: f32 = 0.01;
 
 /// What a drag in the viewport does.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum ViewportDrag {
-    /// Moves an entity: the pointer's offset from its top-left corner, in
-    /// world units
-    Move { entity: Uuid, offset: (f32, f32) },
+    /// Moves entities (the selection's, but those under another), each
+    /// keeping the pointer's offset from its top-left corner, in world
+    /// units. The first is the one grabbed, which the grid snaps; the others
+    /// follow it.
+    Move { moving: Vec<(Uuid, (f32, f32))> },
+    /// Selects what a box dragged from `from` (on screen) touches
+    Select { from: egui::Pos2 },
     /// Turns an entity around its middle (`center`, on screen): its world
     /// rotation and the pointer's angle around the middle when the drag
     /// began
@@ -54,11 +58,13 @@ pub(crate) enum ViewportDrag {
 }
 
 impl ViewportDrag {
-    pub(super) fn entity(&self) -> Uuid {
+    /// The entity a handle drag turns or scales.
+    pub(super) fn handled_entity(&self) -> Option<Uuid> {
         match self {
-            ViewportDrag::Move { entity, .. }
-            | ViewportDrag::Rotate { entity, .. }
-            | ViewportDrag::Scale { entity, .. } => *entity,
+            ViewportDrag::Rotate { entity, .. } | ViewportDrag::Scale { entity, .. } => {
+                Some(*entity)
+            }
+            ViewportDrag::Move { .. } | ViewportDrag::Select { .. } => None,
         }
     }
 }
@@ -205,6 +211,33 @@ pub(super) fn offset_in_sprite(
     turned(pointer - center, -rotation)
 }
 
+/// Whether what `rect` (on screen, before turning) shows, turned by
+/// `rotation` radians around its middle, covers `point`.
+pub(super) fn turned_rect_contains(rect: egui::Rect, rotation: f32, point: egui::Pos2) -> bool {
+    let offset = offset_in_sprite(rect.center(), rotation, point);
+    offset.x.abs() <= rect.width() / 2.0 && offset.y.abs() <= rect.height() / 2.0
+}
+
+/// Whether what `rect` (on screen, before turning) shows, turned by
+/// `rotation` radians around its middle, touches `area`: neither lies wholly
+/// to one side of the other, along the area's sides or along its own.
+pub(super) fn turned_rect_touches(rect: egui::Rect, rotation: f32, area: egui::Rect) -> bool {
+    let corners = Gizmo::new(rect, rotation, false).corners;
+    if !egui::Rect::from_points(&corners).intersects(area) {
+        return false;
+    }
+    let center = rect.center();
+    let area_corners = [
+        area.left_top(),
+        area.right_top(),
+        area.right_bottom(),
+        area.left_bottom(),
+    ]
+    .map(|corner| egui::Pos2::ZERO + offset_in_sprite(center, rotation, corner));
+    egui::Rect::from_points(&area_corners)
+        .intersects(egui::Rect::from_center_size(egui::Pos2::ZERO, rect.size()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +276,30 @@ mod tests {
             Gizmo::new(rect, 0.0, false).handles.is_none(),
             "a tilemap has none"
         );
+    }
+
+    #[test]
+    fn test_turned_sprites_are_picked_where_they_are_drawn() {
+        // 100 x 10, turned an eighth: a bar from top-left to bottom-right
+        let rect = egui::Rect::from_center_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 10.0));
+        let eighth = std::f32::consts::FRAC_PI_4;
+        assert!(turned_rect_contains(rect, eighth, egui::pos2(30.0, 30.0)));
+        assert!(!turned_rect_contains(rect, eighth, egui::pos2(45.0, 0.0)));
+        assert!(turned_rect_contains(rect, 0.0, egui::pos2(45.0, 0.0)));
+
+        // A box over the end of the unturned bar misses the turned one; one
+        // over the turned bar's end touches it
+        let off = egui::Rect::from_min_max(egui::pos2(40.0, -4.0), egui::pos2(50.0, 4.0));
+        assert!(turned_rect_touches(rect, 0.0, off));
+        assert!(!turned_rect_touches(rect, eighth, off));
+        let end = egui::Rect::from_min_max(egui::pos2(30.0, 30.0), egui::pos2(60.0, 60.0));
+        assert!(turned_rect_touches(rect, eighth, end));
+        // Within the turned bar's bounds, beside the bar itself
+        let beside = egui::Rect::from_min_max(egui::pos2(15.0, -35.0), egui::pos2(35.0, -15.0));
+        assert!(
+            egui::Rect::from_points(&Gizmo::new(rect, eighth, false).corners).intersects(beside)
+        );
+        assert!(!turned_rect_touches(rect, eighth, beside));
     }
 
     #[test]

@@ -310,11 +310,6 @@ impl EditorApp {
         }
         let render_queue = self.render_engine.render(active_scene);
 
-        let selected_entity = match self.gui_state.scene_panel_selected_item {
-            crate::state::ScenePanelSelectedItem::Entity(_, entity_id) => Some(entity_id),
-            _ => None,
-        };
-
         let ctx = ui.ctx().clone();
         rust_2d_game_engine::render::paint_sprites(
             ui.painter(),
@@ -341,11 +336,19 @@ impl EditorApp {
             }
         }
 
-        // The selection's outline, turned with it, and its handles, over
-        // every sprite
-        if let Some(gizmo) = selected_gizmo(render_queue.as_slice(), selected_entity, content_rect)
-        {
-            gizmo.paint(ui.painter());
+        // The selected entities' outlines, turned with them, and the
+        // handles of one selected alone, over every sprite
+        if self.gui_state.selection_scene() == Some(active_scene_id) {
+            let single = self.single_selected(active_scene_id);
+            let selected: std::collections::HashSet<uuid::Uuid> =
+                self.gui_state.selected_entities.iter().copied().collect();
+            for entry in render_queue
+                .iter()
+                .filter(|entry| selected.contains(&entry.entity_id))
+            {
+                let handles = Some(entry.entity_id) == single;
+                gizmo_of(entry, content_rect, handles).paint(ui.painter());
+            }
         }
 
         // Then draw the game camera bounds
@@ -383,8 +386,13 @@ impl EditorApp {
             egui::Sense::click_and_drag(),
         );
 
-        // A move whose end this view missed (it wasn't shown then) is over
-        if !response.dragged() && !response.drag_stopped() && self.viewport_drag.take().is_some() {
+        // A drag whose end this view missed (it wasn't shown then) is over,
+        // an edit of the scene done
+        if !response.dragged()
+            && !response.drag_stopped()
+            && let Some(drag) = self.viewport_drag.take()
+            && !matches!(drag, ViewportDrag::Select { .. })
+        {
             self.gui_state.commit_change();
         }
 
@@ -407,25 +415,30 @@ impl EditorApp {
         // Topmost entity under a screen position
         let hit_test = |pointer: egui::Pos2| entity_at(render_queue, content_rect, pointer);
 
-        // Click: select (or clear the selection when clicking empty space)
+        // Click: select the entity under the pointer, alone or with Ctrl
+        // (Cmd) among those selected (or out of them); clicking empty
+        // space clears the selection
+        let command = ui.input(|i| i.modifiers.command);
         if response.clicked()
             && let Some(pointer) = response.interact_pointer_pos()
         {
-            match hit_test(pointer) {
-                Some(entity_id) => self.gui_state.select_entity(active_scene_id, entity_id),
-                None => self.gui_state.clear_selection(),
+            match (hit_test(pointer), command) {
+                (Some(entity_id), true) => self.gui_state.toggle_entity(active_scene_id, entity_id),
+                (Some(entity_id), false) => {
+                    self.gui_state.select_entity(active_scene_id, entity_id)
+                }
+                (None, false) => self.gui_state.clear_selection(),
+                (None, true) => {}
             }
         }
 
-        // Drag start on a handle of the selection: turning or scaling it
-        let selected = match self.gui_state.scene_panel_selected_item {
-            crate::state::ScenePanelSelectedItem::Entity(_, entity_id) => Some(entity_id),
-            _ => None,
-        };
+        // Drag start on a handle of the selected entity (one): turning or
+        // scaling it
+        let single = self.single_selected(active_scene_id);
         let entry = render_queue
             .iter()
-            .find(|entry| Some(entry.entity_id) == selected);
-        let gizmo = selected_gizmo(render_queue, selected, content_rect);
+            .find(|entry| Some(entry.entity_id) == single);
+        let gizmo = entry.map(|entry| gizmo_of(entry, content_rect, true));
         let handle = ui
             .input(|i| i.pointer.press_origin())
             .and_then(|pointer| Some((gizmo.as_ref()?.handle_at(pointer)?, pointer)));
@@ -442,90 +455,170 @@ impl EditorApp {
             );
         }
 
-        // Drag start: grab the entity under the point where the press began
-        // (Alt+drag pans instead)
+        // The world position of a point on screen
+        let camera = self.render_engine.camera;
+        let world_of = |pointer: egui::Pos2| {
+            (
+                (pointer.x - content_rect.min.x) / zoom + camera.position.0,
+                (pointer.y - content_rect.min.y) / zoom + camera.position.1,
+            )
+        };
+
+        // Drag start elsewhere: on an entity, moving it with the others
+        // selected (an entity that isn't selected is selected first, alone
+        // or with Ctrl among the others); on empty space, a box selecting
+        // what it touches. Alt+drag pans instead.
         if response.drag_started_by(egui::PointerButton::Primary)
             && !alt_held
             && self.viewport_drag.is_none()
             && let Some(pointer) = ui.input(|i| i.pointer.press_origin())
-            && let Some(entity_id) = hit_test(pointer)
         {
-            // World position of the cursor and the entity's grab offset
-            let camera = &self.render_engine.camera;
-            let world_x = (pointer.x - content_rect.min.x) / zoom + camera.position.0;
-            let world_y = (pointer.y - content_rect.min.y) / zoom + camera.position.1;
-
-            // (A child's x / y are relative to its parent: the offset is
-            // from where it is in the world)
-            if let Some(scene_manager) = &self.gui_state.scene_manager
-                && let Some(scene) = scene_manager.get_scene(active_scene_id)
-                && let Some(world) = scene.world_transform(entity_id)
-            {
-                let offset = (world_x - world.x, world_y - world.y);
-                self.viewport_drag = Some(ViewportDrag::Move {
-                    entity: entity_id,
-                    offset,
-                });
-                // Select what we grab
-                self.gui_state.select_entity(active_scene_id, entity_id);
+            match hit_test(pointer) {
+                Some(entity_id) => {
+                    if !self.gui_state.is_selected(active_scene_id, entity_id) {
+                        if command {
+                            self.gui_state.toggle_entity(active_scene_id, entity_id);
+                        } else {
+                            self.gui_state.select_entity(active_scene_id, entity_id);
+                        }
+                    }
+                    self.viewport_drag =
+                        self.start_move(active_scene_id, entity_id, world_of(pointer));
+                }
+                None => self.viewport_drag = Some(ViewportDrag::Select { from: pointer }),
             }
         }
 
         // Dragging a handle: turning or scaling the selection
         if response.dragged_by(egui::PointerButton::Primary)
             && let (Some(drag), Some(pointer)) =
-                (self.viewport_drag, response.interact_pointer_pos())
-            && !matches!(drag, ViewportDrag::Move { .. })
+                (self.viewport_drag.clone(), response.interact_pointer_pos())
+            && drag.handled_entity().is_some()
         {
             let shift = ui.input(|i| i.modifiers.shift);
             self.drag_handle(active_scene_id, drag, pointer, shift);
         }
 
-        // Dragging: move the grabbed entity with the cursor
+        // Dragging: moving what was grabbed with the pointer, the grabbed
+        // entity on the grid when snapping and the others along with it
         if response.dragged_by(egui::PointerButton::Primary)
             && !alt_held
-            && let (
-                Some(ViewportDrag::Move {
-                    entity: entity_id,
-                    offset,
-                }),
-                Some(pointer),
-            ) = (self.viewport_drag, response.interact_pointer_pos())
+            && let (Some(ViewportDrag::Move { moving }), Some(pointer)) =
+                (&self.viewport_drag, response.interact_pointer_pos())
+            && let Some(&(_, grab)) = moving.first()
         {
-            let camera = &self.render_engine.camera;
-            let world_x = (pointer.x - content_rect.min.x) / zoom + camera.position.0;
-            let world_y = (pointer.y - content_rect.min.y) / zoom + camera.position.1;
+            let pointer = world_of(pointer);
             let snapping = self.gui_state.snap_to_grid != ui.input(|i| i.modifiers.shift);
             let grid = snapping.then_some(self.gui_state.grid_size);
-            let (new_x, new_y) = dragged_position((world_x, world_y), offset, grid);
-
-            if let Some(scene_manager) = &mut self.gui_state.scene_manager
-                && let Some(scene) = scene_manager.get_scene_mut(active_scene_id)
-                && scene.set_world_position(entity_id, new_x, new_y).is_ok()
-                && let Ok(entity) = scene.get_entity_mut(entity_id)
+            let snapped = dragged_position(pointer, grab, grid);
+            let shift = (
+                snapped.0 - (pointer.0 - grab.0),
+                snapped.1 - (pointer.1 - grab.1),
+            );
+            if let Some(scene) = self
+                .gui_state
+                .scene_manager
+                .as_mut()
+                .and_then(|manager| manager.get_scene_mut(active_scene_id))
             {
-                let (new_x, new_y) = (entity.get_x(), entity.get_y());
-                // Keep the optional position Vector2 in sync
-                if let Ok(pos_attr) = entity.get_attribute_by_name("position") {
-                    let pos_id = pos_attr.id;
-                    let _ = entity.modify_attribute(
-                        pos_id,
-                        None,
-                        None,
-                        Some(rust_2d_game_engine::scene::AttributeValue::Vector2(
-                            new_x, new_y,
-                        )),
+                for (entity_id, offset) in moving {
+                    let (x, y) = (
+                        pointer.0 - offset.0 + shift.0,
+                        pointer.1 - offset.1 + shift.1,
                     );
+                    if scene.set_world_position(*entity_id, x, y).is_err() {
+                        continue;
+                    }
+                    // Keep the optional position Vector2 in sync
+                    if let Ok(entity) = scene.get_entity_mut(*entity_id) {
+                        let (x, y) = (entity.get_x(), entity.get_y());
+                        if entity.get_vector2("position").is_some() {
+                            let _ = entity.set_or_create_attribute(
+                                "position",
+                                rust_2d_game_engine::scene::AttributeValue::Vector2(x, y),
+                            );
+                        }
+                    }
                 }
             }
         }
 
-        // Drag end: persist the move
+        // A box: drawn while dragged, selecting what it touches when let
+        // go (with Ctrl, besides what's selected)
+        if let (Some(ViewportDrag::Select { from }), Some(pointer)) = (
+            self.viewport_drag.clone(),
+            response
+                .interact_pointer_pos()
+                .or(ui.input(|i| i.pointer.hover_pos())),
+        ) {
+            let area = egui::Rect::from_two_pos(from, pointer);
+            let color = gizmos::SELECTION_COLOR;
+            ui.painter().rect(
+                area,
+                0.0,
+                color.gamma_multiply(0.12),
+                egui::Stroke::new(1.0, color),
+                egui::StrokeKind::Inside,
+            );
+            if response.drag_stopped() {
+                let touched: Vec<uuid::Uuid> = render_queue
+                    .iter()
+                    .filter(|entry| {
+                        let rect = entry.screen_rect(content_rect.min);
+                        gizmos::turned_rect_touches(rect, entry.rotation, area)
+                    })
+                    .map(|entry| entry.entity_id)
+                    .collect();
+                self.gui_state
+                    .select_entities(active_scene_id, &touched, command);
+                self.viewport_drag = None;
+            }
+        }
+
+        // Drag end: persist the edit (a box selected already)
         if response.drag_stopped_by(egui::PointerButton::Primary)
-            && self.viewport_drag.take().is_some()
+            && let Some(drag) = self.viewport_drag.take()
+            && !matches!(drag, ViewportDrag::Select { .. })
         {
             self.gui_state.commit_change();
         }
+    }
+
+    /// The entity selected, when one alone is, in this scene.
+    fn single_selected(&self, scene_id: uuid::Uuid) -> Option<uuid::Uuid> {
+        match &self.gui_state.selected_entities[..] {
+            [one] if self.gui_state.selection_scene() == Some(scene_id) => Some(*one),
+            _ => None,
+        }
+    }
+
+    /// Begin moving the selected entities, but those under another, each
+    /// keeping its offset from the pointer (`pointer`, in the world): the
+    /// one `grabbed` is (or is under) first.
+    fn start_move(
+        &self,
+        scene_id: uuid::Uuid,
+        grabbed: uuid::Uuid,
+        pointer: (f32, f32),
+    ) -> Option<ViewportDrag> {
+        let scene = self.gui_state.scene_manager.as_ref()?.get_scene(scene_id)?;
+        let (_, mut roots) = self.gui_state.selection_roots()?;
+        if let Some(first) = roots
+            .iter()
+            .position(|root| *root == grabbed || scene.is_ancestor(*root, grabbed))
+        {
+            roots.swap(0, first);
+        }
+        // (A child's x / y are relative to its parent: the offsets are from
+        // where they are in the world)
+        let moving = roots
+            .into_iter()
+            .filter_map(|id| {
+                let world = scene.world_transform(id)?;
+                Some((id, (pointer.0 - world.x, pointer.1 - world.y)))
+            })
+            .collect();
+        Some(ViewportDrag::Move { moving })
     }
 
     /// Assets dropped on the viewport, dragged from the files panel or from
@@ -661,7 +754,9 @@ impl EditorApp {
         else {
             return;
         };
-        let entity_id = drag.entity();
+        let Some(entity_id) = drag.handled_entity() else {
+            return;
+        };
         let Ok(entity) = scene.get_entity(entity_id) else {
             return;
         };
@@ -715,7 +810,7 @@ impl EditorApp {
                     world_center.1 - size.1 / 2.0,
                 );
             }
-            ViewportDrag::Move { .. } => {}
+            ViewportDrag::Move { .. } | ViewportDrag::Select { .. } => {}
         }
     }
 
@@ -1004,27 +1099,23 @@ fn entity_at(
     pointer: egui::Pos2,
 ) -> Option<uuid::Uuid> {
     render_queue.iter().rev().find_map(|entry| {
-        entry
-            .screen_rect(content_rect.min)
-            .contains(pointer)
-            .then_some(entry.entity_id)
+        let rect = entry.screen_rect(content_rect.min);
+        gizmos::turned_rect_contains(rect, entry.rotation, pointer).then_some(entry.entity_id)
     })
 }
 
-/// The selected entity's outline and handles, where it's drawn.
-fn selected_gizmo(
-    render_queue: &[rust_2d_game_engine::render::RenderQueueEntry],
-    selected: Option<uuid::Uuid>,
+/// The outline of an entity, where it's drawn, and with `handles`, its
+/// handles (a sprite's only).
+fn gizmo_of(
+    entry: &rust_2d_game_engine::render::RenderQueueEntry,
     content_rect: egui::Rect,
-) -> Option<Gizmo> {
-    let entry = render_queue
-        .iter()
-        .find(|entry| Some(entry.entity_id) == selected)?;
-    Some(Gizmo::new(
+    handles: bool,
+) -> Gizmo {
+    Gizmo::new(
         entry.screen_rect(content_rect.min),
         entry.rotation,
-        entry.quads.is_none(),
-    ))
+        handles && entry.quads.is_none(),
+    )
 }
 
 #[cfg(test)]

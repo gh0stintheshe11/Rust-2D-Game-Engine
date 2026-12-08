@@ -14,13 +14,13 @@ tab) or the **script editor** (Editor tab).
 | Script editor | `app/script_editor.rs` | Lua editing, script buffer open/save |
 | Console | `app/console.rs` | Log view with level filter, Debug tab (build output), Clear |
 | Exit | `app/exit.rs` | Close interception and the unsaved-changes prompt |
-| Scene hierarchy | `panels/hierarchy/` | Scene/entity tree (an entity's images, sounds and scripts beneath it, then the entities under it; a script opens on click), dragging entities under others, create/rename/delete popups, asset attach/detach (an entity runs each of its scripts, in order) |
+| Scene hierarchy | `panels/hierarchy/` | Scene/entity tree (an entity's images, sounds and scripts beneath it, then the entities under it; a script opens on click; Ctrl+click selects several), dragging entities under others, create/rename/delete popups, asset attach/detach (an entity runs each of its scripts, in order) |
 | File browser | `panels/files.rs` | Project tree (rescanned every 2 s, ⟳ to refresh), file selection/deletion, assets dragged from it (`DraggedAsset`) |
 | Inspector | `panels/inspector.rs` | An entity's Visible and Active switches and tags, attributes (edit/add/delete), file previews, snippet insertion |
 | Input actions | `panels/input_actions.rs` | The project's input actions and their bindings (Project → Input Actions) |
 | Display settings | `panels/display_settings.rs` | The game's window size, resizable, fullscreen, icon and pixel art (Project → Display Settings) |
 | Menus | `menu_bar.rs`, `menus/` | File, Edit (undo/redo), View, Import, Project (input actions, build, clear save data) |
-| State | `state.rs` | Shared state: open project, selection, undo history, requests; duplicating and pasting entities |
+| State | `state.rs` | Shared state: open project, selection (several entities at once), undo history, requests; duplicating, copying and pasting entities |
 | Clipboard | `clipboard.rs` | Entities as clipboard text, for pasting between windows and projects |
 | Project operations | `project/` | Scaffolding, asset import, builds (see [project.md](project.md)) |
 
@@ -83,16 +83,26 @@ console.
   and, for a child, **Make Top-Level**. The inspector shows a child's parent
   under its name (**Under** *name*, a link that selects it). See
   [scene.md](scene.md#parents-and-children).
-- **Entities**: Ctrl+D duplicates the selected entity, Ctrl+C / Ctrl+V copy it
-  to the system clipboard and paste it into the selected scene (or the active
-  one), and Delete or Backspace deletes it after confirmation, each with
-  everything under it. The entity's context menu has Duplicate and Copy, the
-  scene's has Paste Entity (the last entity copied in this editor). A copy
-  keeps the name, attributes and assets and gets a new id; a duplicate goes
-  under the same parent, a paste is top-level, where the entity copied was
-  in the world (`Scene::detached_subtree_entities`). When a copy would be
-  where an entity of the same name is in the world, it moves 16 px right
-  and down, so repeated duplicates cascade. The clipboard
+- **Selecting several entities**: Ctrl+click (Cmd+click) in the hierarchy
+  or the viewport adds an entity to the selection or takes it out of it,
+  and a box dragged in the viewport selects what it touches. The selection
+  (`GuiState::selected_entities`) is of one scene; the inspector shows the
+  last one selected (`toggle_entity`, `select_entities`). What's done to
+  the selection is done to the selected entities that aren't under another
+  selected one (`GuiState::selection_roots`), each with everything under
+  it. Dragged in the hierarchy, a selected entity takes the others along
+  (`GuiState::reparent_entities`).
+- **Entities**: Ctrl+D duplicates the selected entities, Ctrl+C / Ctrl+V copy
+  them to the system clipboard and paste them into the selected scene (or
+  the active one), and Delete or Backspace deletes them after confirmation
+  (which says how many), each with everything under it. An entity's context
+  menu has Duplicate, Copy and Delete, for the selection when the entity is
+  part of it; the scene's has Paste Entity (what was last copied in this
+  editor). A copy keeps the name, attributes and assets and gets a new id; a
+  duplicate goes under the same parent, a paste is top-level, where the
+  entity copied was in the world (`Scene::detached_subtree_entities`). When
+  a copy would be where an entity of the same name is in the world, it
+  moves 16 px right and down, so repeated duplicates cascade. The clipboard
   holds JSON with project-relative paths (see [project.md](project.md)), so
   entities can be pasted into another project that has the same assets. The
   shortcuts apply when no text field has focus and the game isn't playing.
@@ -164,13 +174,20 @@ unsmoothed, in the viewport and while playing.
 ## Viewport (Viewer tab)
 
 - **Left-click**: select the topmost entity under the cursor (a gold
-  outline, turned with it); click empty space to deselect. Hidden and inactive entities show faded
-  (`RenderEngine::set_show_hidden`), and can be picked; their names are
-  faded in the hierarchy too.
-- **Left-drag**: move the entity under the press point (a child where it is
-  in the world, its own `x` / `y` set to match); one undo step. Its
-  position snaps to the grid (View → Grid → Snap to Grid); holding Shift
-  inverts snapping.
+  outline, turned with it); click empty space to deselect. Ctrl+click
+  (Cmd+click) adds the entity to the selection, or takes it out of it.
+  Hidden and inactive entities show faded (`RenderEngine::set_show_hidden`),
+  and can be picked; their names are faded in the hierarchy too.
+- **Left-drag** on an entity: move it, with the other selected entities
+  if it's one of them (an entity that isn't is selected first, alone, or
+  with Ctrl among the others); one undo step. Children move where they are
+  in the world, their own `x` / `y` set to match; a selected entity under
+  another selected one moves with it. The entity grabbed snaps to the grid
+  (View → Grid → Snap to Grid), the others keep their places relative to
+  it; holding Shift inverts snapping.
+- **Left-drag** on empty space: a box that selects the entities it touches
+  when let go (with Ctrl, besides those selected). Clicks and boxes find a
+  turned sprite where it's drawn, turned.
 - **Dropping assets**: an image dragged from the file browser and dropped
   on the viewport becomes a sprite entity named after the file, centered
   where it's dropped (its corner on the grid when snapping); a sound or a
@@ -179,13 +196,13 @@ unsmoothed, in the viewport and while playing.
   imported into the project's assets folder of their kind first (files of
   the project are used where they are; a name the project has already is
   refused), then handled the same when dropped on the viewport.
-- **Handles** of a selected sprite (`app/gizmos.rs`): the round one above it
-  turns it around its middle (its `rotation`; a child's relative to its
-  parent), by steps of 15° with Shift; the square one at its bottom-right
-  corner scales it around its middle (its `scale`, created if missing),
-  each side by how much farther the pointer is from the middle along it,
-  or with Shift keeping its proportions, never below 0.01. One undo step
-  each. Tilemaps and particle emitters have no handles.
+- **Handles** of a sprite selected alone (`app/gizmos.rs`): the round one
+  above it turns it around its middle (its `rotation`; a child's relative
+  to its parent), by steps of 15° with Shift; the square one at its
+  bottom-right corner scales it around its middle (its `scale`, created if
+  missing), each side by how much farther the pointer is from the middle
+  along it, or with Shift keeping its proportions, never below 0.01. One
+  undo step each. Tilemaps and particle emitters have no handles.
 - **Right-drag / Alt+drag**: pan. **Scroll**: zoom towards the cursor.
 - Camera input only applies while the pointer is over the viewport itself,
   not over a window floating above it.
@@ -227,8 +244,10 @@ a window.
 
 ## Known limitations
 
-- No multi-select, drag-and-drop of assets, or gizmos (rotation/scale
-  handles).
+- Several selected entities move, are duplicated, copied and deleted
+  together, but the inspector edits only one at a time, and only a sprite
+  selected alone has turn and scale handles. The hierarchy has no
+  Shift+click range selection.
 - Tilemaps have no brushes of several tiles, no line tool, and no automatic
   tile borders (auto-tiling).
 - Grid settings (snapping, size) aren't saved: every session starts with

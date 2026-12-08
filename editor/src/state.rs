@@ -3,7 +3,7 @@
 
 use rust_2d_game_engine::logger::LOGGER;
 use rust_2d_game_engine::project::{LoadedProject, ProjectManager, ProjectMetadata};
-use rust_2d_game_engine::scene::{AttributeValue, Entity, SceneManager};
+use rust_2d_game_engine::scene::{AttributeValue, Entity, MAX_HIERARCHY_DEPTH, SceneManager};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -62,7 +62,8 @@ pub enum SelectedItem {
 pub enum ScenePanelSelectedItem {
     None,
     Scene(Uuid),
-    Entity(Uuid, Uuid),
+    /// Entities of the scene: those in `GuiState::selected_entities`
+    Entities(Uuid),
 }
 
 /// Application exit flow, driven by File > Exit or the window close button.
@@ -183,6 +184,13 @@ pub struct GuiState {
 
     pub selected_item: SelectedItem,
     pub scene_panel_selected_item: ScenePanelSelectedItem,
+    /// The selected entities, of the scene of
+    /// `ScenePanelSelectedItem::Entities`, the one the inspector shows last.
+    /// Ctrl+click and box selection select more than one; they move, are
+    /// deleted, duplicated and copied together. Empty unless entities are
+    /// selected; change it through the `select_*`, `toggle_entity` and
+    /// `clear_selection` methods.
+    pub selected_entities: Vec<Uuid>,
 
     pub build_result: Arc<Mutex<Option<Result<(), String>>>>,
     pub is_building: Arc<Mutex<bool>>,
@@ -248,6 +256,7 @@ impl GuiState {
 
             selected_item: SelectedItem::None,
             scene_panel_selected_item: ScenePanelSelectedItem::None,
+            selected_entities: Vec::new(),
 
             build_result: Arc::new(Mutex::new(None)),
             is_building: Arc::new(Mutex::new(false)),
@@ -325,16 +334,100 @@ impl GuiState {
     pub fn select_scene(&mut self, scene_id: Uuid) {
         self.selected_item = SelectedItem::Scene(scene_id);
         self.scene_panel_selected_item = ScenePanelSelectedItem::Scene(scene_id);
+        self.selected_entities.clear();
     }
 
+    /// Select one entity, and only it.
     pub fn select_entity(&mut self, scene_id: Uuid, entity_id: Uuid) {
         self.selected_item = SelectedItem::Entity(scene_id, entity_id);
-        self.scene_panel_selected_item = ScenePanelSelectedItem::Entity(scene_id, entity_id);
+        self.scene_panel_selected_item = ScenePanelSelectedItem::Entities(scene_id);
+        self.selected_entities = vec![entity_id];
     }
 
     pub fn clear_selection(&mut self) {
         self.selected_item = SelectedItem::None;
         self.scene_panel_selected_item = ScenePanelSelectedItem::None;
+        self.selected_entities.clear();
+    }
+
+    /// The scene of the selected entities, if any are selected.
+    pub fn selection_scene(&self) -> Option<Uuid> {
+        match self.scene_panel_selected_item {
+            ScenePanelSelectedItem::Entities(scene_id) => Some(scene_id),
+            _ => None,
+        }
+    }
+
+    /// Whether an entity of a scene is among the selected ones.
+    pub fn is_selected(&self, scene_id: Uuid, entity_id: Uuid) -> bool {
+        self.selection_scene() == Some(scene_id) && self.selected_entities.contains(&entity_id)
+    }
+
+    /// Add an entity to the selection, or take it out of it (Ctrl+click).
+    /// One added becomes the one the inspector shows; taking that one out
+    /// shows the last of the others. An entity of another scene starts a
+    /// new selection.
+    pub fn toggle_entity(&mut self, scene_id: Uuid, entity_id: Uuid) {
+        if self.selection_scene() != Some(scene_id) {
+            self.select_entity(scene_id, entity_id);
+            return;
+        }
+        if let Some(index) = self
+            .selected_entities
+            .iter()
+            .position(|id| *id == entity_id)
+        {
+            self.selected_entities.remove(index);
+            match self.selected_entities.last() {
+                Some(&last) => {
+                    self.selected_item = SelectedItem::Entity(scene_id, last);
+                    self.scene_panel_selected_item = ScenePanelSelectedItem::Entities(scene_id);
+                }
+                None => self.clear_selection(),
+            }
+        } else {
+            self.selected_entities.push(entity_id);
+            self.selected_item = SelectedItem::Entity(scene_id, entity_id);
+            self.scene_panel_selected_item = ScenePanelSelectedItem::Entities(scene_id);
+        }
+    }
+
+    /// Select entities of a scene (a box selection), the last shown in the
+    /// inspector; with `add`, besides those selected already. Given none,
+    /// nothing is selected, unless adding.
+    pub fn select_entities(&mut self, scene_id: Uuid, entity_ids: &[Uuid], add: bool) {
+        if !add || self.selection_scene() != Some(scene_id) {
+            self.clear_selection();
+        }
+        for id in entity_ids {
+            if !self.selected_entities.contains(id) {
+                self.toggle_entity(scene_id, *id);
+            }
+        }
+    }
+
+    /// The selected entities that aren't under another selected one, in the
+    /// selection's order, with their scene: what's moved, deleted,
+    /// duplicated and copied (with what's under them). `None` without a
+    /// selected entity.
+    pub fn selection_roots(&self) -> Option<(Uuid, Vec<Uuid>)> {
+        let scene_id = self.selection_scene()?;
+        let scene = self.scene_manager.as_ref()?.get_scene(scene_id)?;
+        let selected: std::collections::HashSet<Uuid> =
+            self.selected_entities.iter().copied().collect();
+        let roots: Vec<Uuid> = self
+            .selected_entities
+            .iter()
+            .filter_map(|id| scene.entities.get(id))
+            .filter(|entity| {
+                // None of its parents is selected
+                !std::iter::successors(scene.parent(entity), |parent| scene.parent(parent))
+                    .take(MAX_HIERARCHY_DEPTH)
+                    .any(|parent| selected.contains(&parent.id))
+            })
+            .map(|entity| entity.id)
+            .collect();
+        (!roots.is_empty()).then_some((scene_id, roots))
     }
 
     /// Copy an entity, with everything under it, where it is in the world
@@ -366,14 +459,46 @@ impl GuiState {
         self.paste_entities(scene_id, entities, false)
     }
 
-    /// Add copies of `entities` (an entity, then everything under it) to a
-    /// scene with new ids, select the first, and record one undo step. It
-    /// goes top-level if `top_level` or if its parent isn't in the scene,
-    /// otherwise beside the entity it was copied from. A copy that would be
-    /// where an entity of the same name is in the world (a duplicate, or a
-    /// paste into the scene it was copied from) moves by [`COPY_OFFSET`] in
-    /// its own `x` and `y` until it isn't, so repeated copies cascade;
-    /// what's under it comes along.
+    /// Copy the selected entities, with everything under them, as
+    /// [`copy_entity`](Self::copy_entity) copies one.
+    pub fn copy_selection(&mut self) -> Option<String> {
+        let (scene_id, roots) = self.selection_roots()?;
+        let scene = self.scene_manager.as_ref()?.get_scene(scene_id)?;
+        let entities: Vec<Entity> = roots
+            .iter()
+            .flat_map(|root| scene.detached_subtree_entities(*root))
+            .collect();
+        let text = crate::clipboard::to_clipboard_text(&entities, &self.project_path);
+        LOGGER.info(match roots.len() {
+            1 => format!("Copied '{}'", entities[0].name),
+            count => format!("Copied {} entities", count),
+        });
+        self.copied_entity = Some(text.clone());
+        Some(text)
+    }
+
+    /// Put copies of the selected entities, with everything under them,
+    /// into their scene, beside them (see
+    /// [`paste_entities`](Self::paste_entities)).
+    pub fn duplicate_selection(&mut self) -> Option<Uuid> {
+        let (scene_id, roots) = self.selection_roots()?;
+        let scene = self.scene_manager.as_ref()?.get_scene(scene_id)?;
+        let entities: Vec<Entity> = roots
+            .iter()
+            .flat_map(|root| scene.subtree_entities(*root))
+            .collect();
+        self.paste_entities(scene_id, entities, false)
+    }
+
+    /// Add copies of `entities` (entities, each followed by everything under
+    /// it) to a scene with new ids, select the copies of the first ones
+    /// (the last shown in the inspector) and record one undo step. They go
+    /// top-level if `top_level` or if their parent isn't in the scene,
+    /// otherwise beside the entities they were copied from. A copy that would
+    /// be where an entity of the same name is in the world (a duplicate, or
+    /// a paste into the scene it was copied from) moves by [`COPY_OFFSET`]
+    /// in its own `x` and `y` until it isn't, so repeated copies cascade;
+    /// what's under it comes along. Returns the last one's id.
     pub fn paste_entities(
         &mut self,
         scene_id: Uuid,
@@ -381,47 +506,68 @@ impl GuiState {
         top_level: bool,
     ) -> Option<Uuid> {
         let scene = self.scene_manager.as_mut()?.get_scene_mut(scene_id)?;
-        let mut entities = rust_2d_game_engine::scene::with_new_ids(entities);
-        let entity = entities.first_mut()?;
-        if top_level
-            || entity
-                .parent
-                .is_some_and(|parent| !scene.entities.contains_key(&parent))
-        {
-            entity.parent = None;
-        }
-        // Where entities of its name are in the world
-        let taken: Vec<(f32, f32)> = scene
-            .entities
-            .values()
-            .filter(|other| other.name == entity.name)
-            .map(|other| {
-                let world = scene.world_transform_of(other);
-                (world.x, world.y)
-            })
-            .collect();
-        let (mut x, mut y) = (entity.get_x(), entity.get_y());
-        // (Each step leaves a taken place, or the numbers are too big to
-        // move: bounded either way)
-        for _ in 0..=taken.len() {
-            let world = scene.world_transform_of(entity);
-            if !taken.contains(&(world.x, world.y)) {
-                break;
+        let entities = rust_2d_game_engine::scene::with_new_ids(entities);
+        let ids: std::collections::HashSet<Uuid> = entities.iter().map(|e| e.id).collect();
+        // Each copy first, then everything under it
+        let mut groups: Vec<Vec<Entity>> = Vec::new();
+        for entity in entities {
+            if entity.parent.is_none_or(|parent| !ids.contains(&parent)) || groups.is_empty() {
+                groups.push(Vec::new());
             }
-            x += COPY_OFFSET;
-            y += COPY_OFFSET;
-            let _ = entity.set_x(x);
-            let _ = entity.set_y(y);
+            if let Some(group) = groups.last_mut() {
+                group.push(entity);
+            }
         }
-        if entity.get_vector2("position").is_some() {
-            let _ = entity.set_or_create_attribute("position", AttributeValue::Vector2(x, y));
+        let mut roots = Vec::new();
+        for mut group in groups {
+            let Some(entity) = group.first_mut() else {
+                continue;
+            };
+            if top_level
+                || entity
+                    .parent
+                    .is_some_and(|parent| !scene.entities.contains_key(&parent))
+            {
+                entity.parent = None;
+            }
+            // Where entities of its name are in the world
+            let taken: Vec<(f32, f32)> = scene
+                .entities
+                .values()
+                .filter(|other| other.name == entity.name)
+                .map(|other| {
+                    let world = scene.world_transform_of(other);
+                    (world.x, world.y)
+                })
+                .collect();
+            let (mut x, mut y) = (entity.get_x(), entity.get_y());
+            // (Each step leaves a taken place, or the numbers are too big to
+            // move: bounded either way)
+            for _ in 0..=taken.len() {
+                let world = scene.world_transform_of(entity);
+                if !taken.contains(&(world.x, world.y)) {
+                    break;
+                }
+                x += COPY_OFFSET;
+                y += COPY_OFFSET;
+                let _ = entity.set_x(x);
+                let _ = entity.set_y(y);
+            }
+            if entity.get_vector2("position").is_some() {
+                let _ = entity.set_or_create_attribute("position", AttributeValue::Vector2(x, y));
+            }
+            roots.push((entity.id, entity.name.clone()));
+            scene.insert_subtree(group);
         }
-        let id = entity.id;
-        LOGGER.info(format!("Pasted '{}'", entity.name));
-        scene.insert_subtree(entities);
-        self.select_entity(scene_id, id);
+        let (last, name) = roots.last().cloned()?;
+        LOGGER.info(match roots.len() {
+            1 => format!("Pasted '{}'", name),
+            count => format!("Pasted {} entities", count),
+        });
+        let ids: Vec<Uuid> = roots.iter().map(|(id, _)| *id).collect();
+        self.select_entities(scene_id, &ids, false);
         self.commit_change();
-        Some(id)
+        Some(last)
     }
 
     /// Attach an asset file to an entity: an image (its sprite, unless it
@@ -499,6 +645,19 @@ impl GuiState {
         entity_id: Uuid,
         parent: Option<Uuid>,
     ) -> bool {
+        self.reparent_entities(scene_id, &[entity_id], parent)
+    }
+
+    /// Put entities under another (`None`: make them top-level), each where
+    /// it is in the world, in one undo step. What can't be (the parent
+    /// itself, an entity it's under) is reported in the console. Returns
+    /// whether any moved.
+    pub fn reparent_entities(
+        &mut self,
+        scene_id: Uuid,
+        entity_ids: &[Uuid],
+        parent: Option<Uuid>,
+    ) -> bool {
         let Some(scene) = self
             .scene_manager
             .as_mut()
@@ -506,23 +665,24 @@ impl GuiState {
         else {
             return false;
         };
-        let Ok(entity) = scene.get_entity(entity_id) else {
-            return false;
-        };
-        if entity.parent == parent {
-            return false;
-        }
-        let name = entity.name.clone();
-        match scene.set_parent(entity_id, parent) {
-            Ok(()) => {
-                self.commit_change();
-                true
+        let mut moved = false;
+        for &entity_id in entity_ids {
+            let Ok(entity) = scene.get_entity(entity_id) else {
+                continue;
+            };
+            if entity.parent == parent || Some(entity_id) == parent {
+                continue;
             }
-            Err(e) => {
-                LOGGER.warning(format!("Can't move '{}' there: {}", name, e));
-                false
+            let name = entity.name.clone();
+            match scene.set_parent(entity_id, parent) {
+                Ok(()) => moved = true,
+                Err(e) => LOGGER.warning(format!("Can't move '{}' there: {}", name, e)),
             }
         }
+        if moved {
+            self.commit_change();
+        }
+        moved
     }
 
     /// The scene a new entity should go into: the selected scene, or the
@@ -530,7 +690,7 @@ impl GuiState {
     pub fn selected_scene(&self) -> Option<Uuid> {
         match self.scene_panel_selected_item {
             ScenePanelSelectedItem::Scene(scene_id) => Some(scene_id),
-            ScenePanelSelectedItem::Entity(scene_id, _) => Some(scene_id),
+            ScenePanelSelectedItem::Entities(scene_id) => Some(scene_id),
             ScenePanelSelectedItem::None => None,
         }
     }

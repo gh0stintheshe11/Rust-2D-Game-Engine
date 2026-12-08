@@ -1,6 +1,6 @@
 //! Entities on the system clipboard, as JSON text that this or another
-//! editor window can paste, into this project or another one: an entity
-//! and everything under it.
+//! editor window can paste, into this project or another one: entities,
+//! each with everything under it.
 
 use rust_2d_game_engine::project::ProjectManager;
 use rust_2d_game_engine::scene::Entity;
@@ -9,8 +9,10 @@ use std::path::Path;
 /// Marks clipboard text as an entity copied by the editor.
 const FORMAT: &str = "rust-2d-game-engine/entity";
 
-/// Clipboard text for `entities`: an entity, then everything under it (see
-/// `Scene::detached_subtree_entities`). Resource paths are stored relative to the
+/// Clipboard text for `entities`: entities, each followed by everything
+/// under it (see `Scene::detached_subtree_entities`). The first one is
+/// stored as `entity`, the rest as `children`, so text with one entity
+/// reads as it always has. Resource paths are stored relative to the
 /// project, as in scene files, so pasting into another project finds that
 /// project's assets with the same paths.
 pub fn to_clipboard_text(entities: &[Entity], project_path: &Path) -> String {
@@ -28,8 +30,8 @@ pub fn to_clipboard_text(entities: &[Entity], project_path: &Path) -> String {
     serde_json::json!({ "format": FORMAT, "entity": entity, "children": children }).to_string()
 }
 
-/// The entities in text written by [`to_clipboard_text`] (an entity, then
-/// everything under it), with their paths resolved against
+/// The entities in text written by [`to_clipboard_text`] (entities, each
+/// followed by everything under it), with their paths resolved against
 /// `project_path`; `None` for any other text.
 pub fn from_clipboard_text(text: &str, project_path: &Path) -> Option<Vec<Entity>> {
     let mut value: serde_json::Value = serde_json::from_str(text).ok()?;

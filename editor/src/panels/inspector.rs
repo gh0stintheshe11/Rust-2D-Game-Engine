@@ -324,6 +324,14 @@ impl Inspector {
         entity_id: Uuid,
         gui_state: &mut GuiState,
     ) {
+        // Several selected: the last one is shown
+        let selected = gui_state.selected_entities.len();
+        if selected > 1 {
+            ui.weak(format!(
+                "{} entities selected. Below is the last one; edits here change only it.",
+                selected
+            ));
+        }
         let Some(entity) = gui_state
             .scene_manager
             .as_mut()

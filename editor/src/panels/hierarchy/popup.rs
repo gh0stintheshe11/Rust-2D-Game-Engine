@@ -18,6 +18,25 @@ pub enum RenameTarget {
 pub enum PendingDelete {
     Scene(Uuid, String),        // scene id, display name
     Entity(Uuid, Uuid, String), // scene id, entity id, display name
+    /// Several entities of a scene (a selection), none under another
+    Entities(Uuid, Vec<Uuid>),
+}
+
+impl PendingDelete {
+    /// Deleting the selected entities, but those under another (they go
+    /// with it): `Entity` for one, `Entities` for more. `None` without a
+    /// selected entity.
+    pub fn of_selection(gui_state: &GuiState) -> Option<PendingDelete> {
+        let (scene_id, roots) = gui_state.selection_roots()?;
+        match &roots[..] {
+            [one] => {
+                let scene = gui_state.scene_manager.as_ref()?.get_scene(scene_id)?;
+                let name = scene.get_entity(*one).ok()?.name.clone();
+                Some(PendingDelete::Entity(scene_id, *one, name))
+            }
+            _ => Some(PendingDelete::Entities(scene_id, roots)),
+        }
+    }
 }
 
 pub struct PopupManager {
@@ -423,14 +442,23 @@ impl PopupManager {
         let (kind, name) = match pending {
             PendingDelete::Scene(_, name) => ("scene", name.clone()),
             PendingDelete::Entity(_, _, name) => ("entity", name.clone()),
+            PendingDelete::Entities(_, ids) => ("entities", ids.len().to_string()),
         };
         // An entity goes with everything under it
-        let under = match pending {
-            PendingDelete::Entity(scene_id, entity_id, _) => gui_state
+        let doomed = |scene_id: &Uuid, ids: &[Uuid]| {
+            gui_state
                 .scene_manager
                 .as_ref()
                 .and_then(|manager| manager.get_scene(*scene_id))
-                .map_or(0, |scene| scene.subtree(*entity_id).len().saturating_sub(1)),
+                .map_or(0, |scene| {
+                    ids.iter()
+                        .map(|id| scene.subtree(*id).len().saturating_sub(1))
+                        .sum::<usize>()
+                })
+        };
+        let under = match pending {
+            PendingDelete::Entity(scene_id, entity_id, _) => doomed(scene_id, &[*entity_id]),
+            PendingDelete::Entities(scene_id, ids) => doomed(scene_id, ids),
             PendingDelete::Scene(..) => 0,
         };
 
@@ -441,15 +469,17 @@ impl PopupManager {
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
+                let what = match kind {
+                    "entities" => format!("{} entities", name),
+                    _ => format!("{} '{}'", kind, name),
+                };
+                let them = if kind == "entities" { "them" } else { "it" };
                 match under {
-                    0 => ui.label(format!("Delete {} '{}'?", kind, name)),
-                    1 => ui.label(format!(
-                        "Delete {} '{}' and the entity under it?",
-                        kind, name
-                    )),
+                    0 => ui.label(format!("Delete {}?", what)),
+                    1 => ui.label(format!("Delete {} and the entity under {}?", what, them)),
                     count => ui.label(format!(
-                        "Delete {} '{}' and the {} entities under it?",
-                        kind, name, count
+                        "Delete {} and the {} entities under {}?",
+                        what, count, them
                     )),
                 };
                 ui.weak("Edit > Undo (Ctrl+Z) brings it back.");
@@ -488,6 +518,26 @@ impl PopupManager {
                                     None => {
                                         LOGGER.error("Failed to delete entity: scene not found")
                                     }
+                                }
+                            }
+                            Some(PendingDelete::Entities(scene_id, ids)) => {
+                                let mut deleted = false;
+                                if let Some(scene) = gui_state
+                                    .scene_manager
+                                    .as_mut()
+                                    .and_then(|manager| manager.get_scene_mut(scene_id))
+                                {
+                                    for id in ids {
+                                        match scene.delete_entity(id) {
+                                            Ok(gone) => deleted |= gone,
+                                            Err(e) => LOGGER
+                                                .error(format!("Failed to delete entity: {}", e)),
+                                        }
+                                    }
+                                }
+                                if deleted {
+                                    gui_state.clear_selection();
+                                    gui_state.commit_change();
                                 }
                             }
                             None => {}
