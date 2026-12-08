@@ -122,9 +122,13 @@ impl LuaScripting {
                             if !runner.ensure_initialized(lua, key, scene_uuid, &script) {
                                 continue;
                             }
-                            let result = runner.call_in(lua, key, &script, || {
-                                hook.call::<()>((scene_id.as_str(), entity_id.as_str()))
-                            });
+                            let result = runner.hook_in(
+                                lua,
+                                key,
+                                &script,
+                                &hook,
+                                (scene_id.as_str(), entity_id.as_str()),
+                            );
                             if let Err(e) = result {
                                 LOGGER.error(format!(
                                     "Script on_destroy() error for entity {} ({}): {}",

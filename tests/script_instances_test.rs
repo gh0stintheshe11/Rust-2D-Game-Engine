@@ -269,6 +269,47 @@ fn test_send_calls_another_entitys_function() {
 }
 
 #[test]
+fn test_self_is_put_back_after_calls_that_fail() {
+    // Two entities run this file: "a" calls into "b", whose calls fail
+    let file = script(
+        r#"
+        script_state.peek = function() return tostring(self) end
+
+        function init(scene_id, entity_id) self.name = get_entity_name(scene_id, entity_id) end
+        function fail() self.failed = true; error("b failed") end
+        function name() return self.name end
+
+        function update(scene_id, entity_id)
+            local state = script_state.state
+            if self.name == "a" and not state.done then
+                state.done = true
+                local b = find_entity(scene_id, "b")
+                state.failure = tostring(select(2, pcall(send, b, "fail")))
+                state.after_failure = self.name
+                state.nested = send(b, "name")
+                state.after_nested = self.name
+            elseif self.name == "b" then
+                error("b's update failed")
+            end
+        end
+        "#,
+    );
+    let (mut runtime, _) = game(&[("a", &[&file]), ("b", &[&file])], &[]);
+    frames(&mut runtime, 2);
+    let state = |name: &str| eval::<String>(&runtime, &format!("script_state.state.{}", name));
+    assert!(
+        state("failure").contains("b failed"),
+        "{}",
+        state("failure")
+    );
+    assert_eq!(state("after_failure"), "a", "a's self came back");
+    assert_eq!(state("nested"), "b");
+    assert_eq!(state("after_nested"), "a");
+    // b's update failed: outside the instances, no self again
+    assert_eq!(eval::<String>(&runtime, "script_state.peek()"), "false");
+}
+
+#[test]
 fn test_scripts_are_added_and_removed_while_playing() {
     let counter = script(
         r#"

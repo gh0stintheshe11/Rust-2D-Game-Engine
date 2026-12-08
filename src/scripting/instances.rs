@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Instant, SystemTime};
 
-use mlua::{Function as LuaFunction, Lua, MultiValue, Table, Value};
+use mlua::{FromLuaMulti, Function as LuaFunction, IntoLuaMulti, Lua, MultiValue, Table, Value};
 use uuid::Uuid;
 
 use super::SCRIPT_TIME_LIMIT;
@@ -39,15 +39,27 @@ pub(crate) struct InstanceKey {
 pub(crate) struct CompiledScript {
     modified: Option<SystemTime>,
     pub env: Table,
-    /// The file mentions `self`, so its instances get one. Files that don't
-    /// cost nothing more per call.
-    uses_self: bool,
+    /// For a file that mentions `self`, so its instances get one: what
+    /// calls into its instances. Calls into files without `self` cost
+    /// nothing more.
+    instance_calls: Option<InstanceCalls>,
     pub init_fn: Option<LuaFunction>,
     pub update_fn: Option<LuaFunction>,
     pub fixed_update_fn: Option<LuaFunction>,
     pub on_collision_fn: Option<LuaFunction>,
     pub on_collision_end_fn: Option<LuaFunction>,
     pub on_destroy_fn: Option<LuaFunction>,
+}
+
+/// A script file's functions that call one of its functions as an
+/// instance (see [`INSTANCE_CALLS`]).
+#[derive(Clone)]
+struct InstanceCalls {
+    /// `call(me, f, ...)`: any call, returning `f`'s results
+    any: LuaFunction,
+    /// `hook(me, f, a, b [, c])`: a hook's call (two or three arguments,
+    /// results dropped), quicker
+    hook: LuaFunction,
 }
 
 /// What is known about one script file this session.
@@ -130,19 +142,14 @@ struct Host {
     paths: Vec<PathBuf>,
     /// By script id; `None` until the file is first loaded
     slots: Vec<Option<ScriptSlot>>,
-    /// By script id: the instance `self` set in the file's environment now,
-    /// while one of its instances runs
-    bound: Vec<Option<Table>>,
+    /// By script id: the instance of the file whose call is under way (the
+    /// innermost), so a call that fails can put back its caller's `self`
+    bound: Vec<Option<InstanceKey>>,
+    /// Makes each file's [`InstanceCalls`]
+    instance_calls: Option<LuaFunction>,
     instances: HashMap<InstanceKey, Instance, BuildHasherDefault<KeyHasher>>,
     /// The scene the instances belong to (`self.scene_id`)
     scene: Option<Uuid>,
-}
-
-/// What a call into an instance changed in its file's environment.
-struct Binding {
-    env: Table,
-    table: Table,
-    previous: Option<Table>,
 }
 
 /// Keeps the session's script files and their instances, and makes the
@@ -170,6 +177,21 @@ impl Runner {
     pub(crate) fn reset(&self) {
         *self.host.borrow_mut() = Host::default();
         self.current.set(None);
+    }
+
+    /// The function making each file's [`InstanceCalls`], made in `lua` the
+    /// first time.
+    fn instance_calls(&self, lua: &Lua) -> mlua::Result<LuaFunction> {
+        if let Some(function) = &self.host.borrow().instance_calls {
+            return Ok(function.clone());
+        }
+        let function: LuaFunction = lua
+            .load(INSTANCE_CALLS)
+            .set_name("=[engine]")
+            .set_mode(mlua::chunk::ChunkMode::Text)
+            .eval()?;
+        self.host.borrow_mut().instance_calls = Some(function.clone());
+        Ok(function)
     }
 
     /// Start over in a new scene: every instance is new there (the files
@@ -325,9 +347,18 @@ impl Runner {
         })
         .map_err(|e| format!("Error in script {}: {}", path.display(), e))?;
         let hook = |name: &str| env.raw_get::<Option<LuaFunction>>(name).ok().flatten();
+        let instance_calls = if source.contains("self") {
+            let (any, hook) = self
+                .instance_calls(lua)
+                .and_then(|make| make.call::<(LuaFunction, LuaFunction)>(&env))
+                .map_err(|e| format!("Error creating script env: {}", e))?;
+            Some(InstanceCalls { any, hook })
+        } else {
+            None
+        };
         Ok(CompiledScript {
             modified,
-            uses_self: source.contains("self"),
+            instance_calls,
             init_fn: hook("init"),
             update_fn: hook("update"),
             fixed_update_fn: hook("fixed_update"),
@@ -350,64 +381,83 @@ impl Runner {
         result
     }
 
-    /// Run `call` as the instance `key`: what it makes is its own, and in
-    /// its file, `self` is the instance's table meanwhile.
-    pub(crate) fn call_as<R>(
+    /// Call `function` with `args` as the instance `key`: what it makes is
+    /// its own, and in its file, `self` is the instance's table meanwhile.
+    pub(crate) fn call_as<R: FromLuaMulti>(
         &self,
         lua: &Lua,
         key: InstanceKey,
-        call: impl FnOnce() -> mlua::Result<R>,
+        function: &LuaFunction,
+        args: impl IntoLuaMulti,
     ) -> mlua::Result<R> {
-        let env = {
+        let binding = {
             let host = self.host.borrow();
             let script = host.slots.get(key.script.0).and_then(Option::as_ref);
-            script
-                .and_then(ScriptSlot::usable)
-                .filter(|script| script.uses_self)
-                .map(|script| script.env.clone())
+            script.and_then(ScriptSlot::usable).and_then(|script| {
+                let calls = script.instance_calls.as_ref()?;
+                Some((script.env.clone(), calls.any.clone()))
+            })
         };
-        self.call_with(lua, key, env, call)
+        let binding = binding.as_ref().map(|(env, call)| (env, call));
+        self.call_with(lua, key, binding, function, args)
     }
 
     /// [`call_as`](Self::call_as), for a call into `script`, the instance's
-    /// file as loaded: what every frame's hooks use, as it needs no lookup
-    /// for files without `self`.
-    pub(crate) fn call_in<R>(
+    /// file as loaded, which needs no lookup.
+    pub(crate) fn call_in<R: FromLuaMulti>(
         &self,
         lua: &Lua,
         key: InstanceKey,
         script: &CompiledScript,
-        call: impl FnOnce() -> mlua::Result<R>,
+        function: &LuaFunction,
+        args: impl IntoLuaMulti,
     ) -> mlua::Result<R> {
-        let env = script.uses_self.then(|| script.env.clone());
-        self.call_with(lua, key, env, call)
+        let binding = (script.instance_calls.as_ref()).map(|calls| (&script.env, &calls.any));
+        self.call_with(lua, key, binding, function, args)
     }
 
-    /// Run `call` as the instance, with its `self` set in `env` (the file's
-    /// environment, given when the file uses `self`).
-    fn call_with<R>(
+    /// Call one of the instance's hooks (`init`, `update`, ...) with its
+    /// arguments, two or three ids: [`call_in`](Self::call_in), quicker,
+    /// for what every frame calls.
+    pub(crate) fn hook_in(
         &self,
         lua: &Lua,
         key: InstanceKey,
-        env: Option<Table>,
-        call: impl FnOnce() -> mlua::Result<R>,
+        script: &CompiledScript,
+        hook: &LuaFunction,
+        args: impl IntoLuaMulti,
+    ) -> mlua::Result<()> {
+        let binding = (script.instance_calls.as_ref()).map(|calls| (&script.env, &calls.hook));
+        self.call_with(lua, key, binding, hook, args)
+    }
+
+    /// Call `function` as the instance: through one of its file's
+    /// [`InstanceCalls`] (given with the file's environment) when the file
+    /// uses `self`.
+    fn call_with<R: FromLuaMulti>(
+        &self,
+        lua: &Lua,
+        key: InstanceKey,
+        binding: Option<(&Table, &LuaFunction)>,
+        function: &LuaFunction,
+        args: impl IntoLuaMulti,
     ) -> mlua::Result<R> {
-        let binding = match env {
-            Some(env) => self.bind_self(lua, key, env)?,
+        let me = match binding {
+            Some(_) => self.self_table(lua, key)?,
             None => None,
         };
         let previous = self.current.replace(Some(key));
-        let result = self.limited(call);
-        self.current.set(previous);
-        let unbound = match binding {
-            Some(binding) => self.unbind_self(key, binding),
-            None => Ok(()),
+        let result = match (binding, &me) {
+            (Some((env, call)), Some(me)) => self.call_bound(key, env, call, me, function, args),
+            _ => self.limited(|| function.call(args)),
         };
-        result.and_then(|value| unbound.map(|()| value))
+        self.current.set(previous);
+        result
     }
 
-    /// Make an instance's `self` the `self` of its file's environment.
-    fn bind_self(&self, lua: &Lua, key: InstanceKey, env: Table) -> mlua::Result<Option<Binding>> {
+    /// The instance's `self` table, made when first needed; `None` when the
+    /// instance doesn't exist.
+    fn self_table(&self, lua: &Lua, key: InstanceKey) -> mlua::Result<Option<Table>> {
         let (table, scene) = {
             let host = self.host.borrow();
             let Some(instance) = host.instances.get(&key) else {
@@ -415,54 +465,70 @@ impl Runner {
             };
             (instance.self_table.clone(), host.scene)
         };
-        let table = match table {
-            Some(table) => table,
-            None => {
-                // Made with no borrow held: allocating can run finalizers
-                let table = lua.create_table()?;
-                table.raw_set("entity_id", key.entity.to_string())?;
-                if let Some(scene) = scene {
-                    table.raw_set("scene_id", scene.to_string())?;
-                }
-                let mut host = self.host.borrow_mut();
-                let Some(instance) = host.instances.get_mut(&key) else {
-                    return Ok(None);
-                };
-                instance.self_table.get_or_insert(table).clone()
-            }
-        };
-        let previous = self.host.borrow_mut().bound[key.script.0].replace(table.clone());
-        env.raw_set("self", &table)?;
-        Ok(Some(Binding {
-            env,
-            table,
-            previous,
-        }))
+        if table.is_some() {
+            return Ok(table);
+        }
+        // Made with no borrow held: allocating can run finalizers
+        let table = lua.create_table()?;
+        table.raw_set("entity_id", key.entity.to_string())?;
+        if let Some(scene) = scene {
+            table.raw_set("scene_id", scene.to_string())?;
+        }
+        let mut host = self.host.borrow_mut();
+        Ok(host
+            .instances
+            .get_mut(&key)
+            .map(|instance| instance.self_table.get_or_insert(table).clone()))
     }
 
-    /// Put back the `self` an instance's call replaced: the calling
-    /// instance's, or `false` outside instances. (Never nil: a key set to
-    /// nil and back every call makes Lua rebuild the table again and again
-    /// as its garbage collector clears the key.) A script that assigned
-    /// `self` a new table keeps it.
-    fn unbind_self(&self, key: InstanceKey, binding: Binding) -> mlua::Result<()> {
-        let Binding {
-            env,
-            table,
-            previous,
-        } = binding;
-        if let Value::Table(now) = env.raw_get::<Value>("self")?
-            && now != table
+    /// Call `function` through `call`, one of the file's [`InstanceCalls`],
+    /// so its `self` (in `env`) is the instance's table `me` meanwhile. A
+    /// script that gave `self` a new table keeps it.
+    fn call_bound<R: FromLuaMulti>(
+        &self,
+        key: InstanceKey,
+        env: &Table,
+        call: &LuaFunction,
+        me: &Table,
+        function: &LuaFunction,
+        args: impl IntoLuaMulti,
+    ) -> mlua::Result<R> {
+        // Which instance of the file the call is in, if any (one instance
+        // calling another of the same file with `send`)
+        let enclosing = self.host.borrow_mut().bound[key.script.0].replace(key);
+        let result = self.limited(|| call.call::<(Value, R)>((me, function, args)));
+        self.host.borrow_mut().bound[key.script.0] = enclosing;
+        let (replaced, result) = match result {
+            Ok((replaced, value)) => (replaced, Ok(value)),
+            Err(e) => (self.put_back_self(env, me, enclosing), Err(e)),
+        };
+        if let Value::Table(table) = replaced
             && let Some(instance) = self.host.borrow_mut().instances.get_mut(&key)
         {
-            instance.self_table = Some(now);
+            instance.self_table = Some(table);
         }
-        match &previous {
-            Some(table) => env.raw_set("self", table)?,
-            None => env.raw_set("self", false)?,
-        }
-        self.host.borrow_mut().bound[key.script.0] = previous;
-        Ok(())
+        result
+    }
+
+    /// After a call that raised an error, so didn't get to put back the
+    /// `self` it found in `env`: puts back the enclosing instance's, or
+    /// `false` outside instances. Returns the table the call left as `self`
+    /// if it isn't `me`.
+    fn put_back_self(&self, env: &Table, me: &Table, enclosing: Option<InstanceKey>) -> Value {
+        let left = match env.raw_get::<Value>("self") {
+            Ok(Value::Table(table)) if &table != me => Value::Table(table),
+            _ => Value::Nil,
+        };
+        let outer = enclosing.and_then(|key| {
+            let host = self.host.borrow();
+            host.instances.get(&key)?.self_table.clone()
+        });
+        // Failing here too (out of memory), the call's error says more
+        let _ = match outer {
+            Some(table) => env.raw_set("self", table),
+            None => env.raw_set("self", false),
+        };
+        left
     }
 
     /// Run the instance's `init(scene_id, entity_id)` unless it ran (or is
@@ -485,9 +551,13 @@ impl Runner {
             }
         }
         let result = match &script.init_fn {
-            Some(init) => self.call_in(lua, key, script, || {
-                init.call::<()>((scene.to_string(), key.entity.to_string()))
-            }),
+            Some(init) => self.hook_in(
+                lua,
+                key,
+                script,
+                init,
+                (scene.to_string(), key.entity.to_string()),
+            ),
             None => Ok(()),
         };
         let state = match result {
@@ -535,10 +605,57 @@ impl Runner {
         if !self.ensure_initialized(lua, key, scene, &script) {
             return Ok(None);
         }
-        self.call_in(lua, key, &script, || function.call::<MultiValue>(args))
+        self.call_in::<MultiValue>(lua, key, &script, &function, args)
             .map(Some)
     }
 }
+
+/// Makes, for a script file's environment `env`, the [`InstanceCalls`]
+/// that call one of the file's functions as an instance. `call(me, f, ...)`
+/// sets `self` in `env` to the instance's table `me`, calls `f(...)`, and
+/// puts back the `self` it found (the calling instance's, or `false`). It
+/// returns the table `self` was left as if the script replaced `me` (nil
+/// otherwise), then `f`'s results. `hook(me, f, a, b [, c])` does the same
+/// for a hook, with no variable arguments to pass along, which is quicker.
+///
+/// Binding `self` in Lua costs little, where from Rust every table write
+/// would be a protected call of its own (mlua's guard while a memory limit
+/// is set). `self` is never nil in `env` (`false` outside instances): a key
+/// set to nil and back every call makes Lua rebuild the table again and
+/// again as its garbage collector clears the key. Being always there, it's
+/// found by plain indexing, without metamethods.
+const INSTANCE_CALLS: &str = r#"
+return function(env)
+    local function finish(before, me, ...)
+        local after = env.self
+        env.self = before
+        if after == me then
+            after = nil
+        end
+        return after, ...
+    end
+    local function call(me, f, ...)
+        local before = env.self
+        env.self = me
+        return finish(before, me, f(...))
+    end
+    local function hook(me, f, a, b, c)
+        local before = env.self
+        env.self = me
+        if c == nil then
+            f(a, b)
+        else
+            f(a, b, c)
+        end
+        local after = env.self
+        env.self = before
+        if after ~= me then
+            return after
+        end
+    end
+    return call, hook
+end
+"#;
 
 /// A script file's environment: a table whose `__index` falls back to the
 /// VM globals, so scripts see all bindings while their own top-level

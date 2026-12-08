@@ -555,9 +555,13 @@ impl LuaScripting {
             }
             if let Some(update_fn) = &script.update_fn {
                 let entity_arg = self.lua_id(entity_id).map_err(|e| e.to_string())?;
-                let result = self.runner.call_in(&self.lua, key, script, || {
-                    update_fn.call::<()>((&scene_arg, &entity_arg))
-                });
+                let result = self.runner.hook_in(
+                    &self.lua,
+                    key,
+                    script,
+                    update_fn,
+                    (&scene_arg, &entity_arg),
+                );
                 if let Err(e) = result {
                     LOGGER.error(format!(
                         "Script update() error for entity {} ({}): {}",
@@ -632,9 +636,9 @@ impl LuaScripting {
                 continue;
             }
             let entity_arg = self.lua_id(entity_id).map_err(|e| e.to_string())?;
-            let result = self.runner.call_in(&self.lua, key, script, || {
-                hook.call::<()>((&scene_arg, &entity_arg))
-            });
+            let result =
+                self.runner
+                    .hook_in(&self.lua, key, script, hook, (&scene_arg, &entity_arg));
             if let Err(e) = result {
                 LOGGER.error(format!(
                     "Script fixed_update() error for entity {} ({}): {}",
@@ -769,9 +773,13 @@ impl LuaScripting {
                             Ok((scene, entity, self.lua_id(other_id)?))
                         });
                         let result = args.and_then(|(scene, entity, other)| {
-                            self.runner.call_in(&self.lua, key, script, || {
-                                hook.call::<()>((&scene, &entity, &other))
-                            })
+                            self.runner.hook_in(
+                                &self.lua,
+                                key,
+                                script,
+                                hook,
+                                (&scene, &entity, &other),
+                            )
                         });
                         if let Err(e) = result {
                             LOGGER.error(format!(

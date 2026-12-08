@@ -272,7 +272,7 @@ impl LuaScripting {
             };
             let result = self
                 .runner
-                .call_as(&self.lua, owner, || callback.call::<Value>(()));
+                .call_as::<Value>(&self.lua, owner, &callback, ());
             let stop = match result {
                 Ok(Value::Boolean(false)) => true,
                 Ok(_) => false,
@@ -368,9 +368,7 @@ impl LuaScripting {
                 ..
             }) = removed
             {
-                let result = self
-                    .runner
-                    .call_as(&self.lua, owner, || on_done.call::<()>(()));
+                let result = self.runner.call_as::<()>(&self.lua, owner, &on_done, ());
                 if let Err(e) = result {
                     LOGGER.error(format!(
                         "Tween on_done error for entity {}: {}",

@@ -100,7 +100,11 @@ entity of the playing scene defines, as that script's instance (with its
   top-level definitions (like `update`) don't collide with other scripts.
   All entities running the same file share its environment (its top-level
   variables); each has its own `self` there (see above). The engine sets
-  `self` in the environment while an instance runs, and back afterwards.
+  `self` in the environment while an instance runs, and back afterwards,
+  from Lua: a file that uses `self` gets small functions that bind it around
+  a call (`INSTANCE_CALLS` in `instances.rs`), as mlua guards every table
+  write from Rust with a protected call while the VM has a memory limit. A
+  call into such a file costs about 90 ns more than into one without `self`.
 - Files are compiled once per session. Each frame the engine checks whether a
   file changed on disk; if so it is **reloaded while the game keeps
   running**: the previous version's variables are carried over (functions are
