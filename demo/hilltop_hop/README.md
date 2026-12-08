@@ -29,15 +29,19 @@ Actions in the editor.
 |---|---|
 | A tilemap level painted from one tileset: solid ground and stone, one-way wooden planks you jump up through (and drop through with down: `drop_through_platforms` in `player.lua`), and grass and flowers that don't collide | `ground` entity in the `level` scene (Tilemap section of the inspector) |
 | Animated tiles: grass and flowers sway in the wind | the `ground` tilemaps' tiles 5 and 6 (their animation, below the palette) |
-| A tilemap as a trigger zone: spikes | `spikes` entity (`is_sensor`), `player.lua` |
+| A tilemap as a trigger zone: spikes, tagged `hazard`; whatever has that tag hurts (`has_tag`) | `spikes` entity (`is_sensor`, Tags), `player.lua` |
 | Changing tiles from a script: bricks break when hit from below | `break_bricks` in `player.lua` (`get_tile_cell`, `get_tile`, `set_tile`) |
 | Platformer movement on a dynamic body: run speed with `set_velocity` / `get_velocity`, ground checks with `raycast`, coyote time, jump buffering, short hops | `player.lua`, tuned by the `speed` and `jump_speed` attributes |
 | Sprite sheet animation and mirroring | `player` entity (`frame_size`), `play_animation` and `flip_x` in `player.lua` |
 | Particles: pollen in the air, and bursts of dust, brick debris, sparkles and confetti | the `pollen`, `dust`, `debris`, `sparkle` and `confetti` emitters, `emit_particles` in the scripts |
 | Game UI: hearts and gem count, end screens with buttons, the title menu; buttons chosen with the keyboard or a gamepad, with a default button | `level.lua`, `title.lua` (`draw_rect`, `draw_image`, `draw_text`, `button` and its `default` option) |
 | Input actions: keyboard and gamepad controls behind names (`left`, `right`, `jump`, `down`, `menu`, `back`); the stick runs as far as it's pushed, and has to be pushed well down to drop through a plank | `project.epm` (Project → Input Actions), `read_input` in `player.lua` (`get_action_axis`, `is_action_just_pressed`), `level.lua`, `title.lua` |
-| Tweens and the `on_destroy` hook: gems bob with a looping tween and sparkle as they're removed; a checkpoint's flag hops when reached | `gem.lua` (`tween`, `on_destroy`), `checkpoint.lua` (`tween` and its `on_done`) |
-| A camera following the player a moment behind, held within the level (`camera_follow` with `smoothing` and `bounds`), with the sky and slower hills placed by it (parallax); it shakes when the player gets hurt or breaks a brick (`camera_shake`) | `init` and `place_backgrounds` in `level.lua`, `player.lua` |
+| Tweens and the `on_destroy` hook: gems bob with a looping tween and sparkle as they're removed; a checkpoint's flag hops when reached | `bob.lua` (`tween`), `gem.lua` (`on_destroy`), `checkpoint.lua` (`tween` and its `on_done`) |
+| Several scripts on one entity: a gem runs `bob.lua`, which makes it bob (the title screen's gems run only that), and `gem.lua`, which collects it | the `gem` entities (their scripts in the hierarchy) |
+| Each entity's own variables (`self`) and calls between scripts (`send`): each checkpoint remembers being reached, and tells the player where to come back | `checkpoint.lua`, `set_checkpoint` in `player.lua` |
+| Tags: the level counts its gems, the entities tagged `gem` (`find_entities`) | `init` in `level.lua`, the `gem` entities' Tags |
+| Drawing in the world: "Checkpoint!" rises over a flag just reached, on a box fitted to the text (`measure_text`) | `update` in `checkpoint.lua` (`draw_text` and `draw_rect` with `world = true`) |
+| A camera following the player a moment behind, held within the level (`camera_follow` with `smoothing` and `bounds`), with the sky under it, so it moves along, and the hills placed at half its speed (parallax); it shakes when the player gets hurt or breaks a brick (`camera_shake`) | `init` and `place_hills` in `level.lua`, the `sky` entity under `main_camera` in the `level` scene, `player.lua` |
 | Fades between the title screen and the level (`change_scene` with a transition) | `title.lua`, `level.lua` |
 | Music: each scene's track crossfades into the next (`play_music`); the level's plays on, quieter, under the end screens and back up when playing again; a Music on / off button sets the music volume group, kept between runs (`set_group_volume`, `save_data`) | `init` in `title.lua` and `level.lua` |
 | Trigger zones with collision hooks: gems, checkpoints, the goal | `gem.lua`, `checkpoint.lua`, `goal.lua` |

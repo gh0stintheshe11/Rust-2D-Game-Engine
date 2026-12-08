@@ -110,6 +110,12 @@ versions may contain breaking changes).
 
 ### Changed
 
+- Hilltop Hop uses the new script features: each checkpoint keeps its
+  state in `self`, tells the player where to come back with `send`, and
+  shows "Checkpoint!" over its flag, drawn in the world on a box fitted
+  with `measure_text`; gems run two scripts, `bob.lua` and `gem.lua`, and
+  the level counts them by their `gem` tag; whatever is tagged `hazard`
+  hurts; and the sky is under the camera instead of moved by a script.
 - `ProjectMetadata` has a `display` field; `HudText` and `HudButton` a
   `font` field; `paint_hud` and `paint_texts` take a function giving the
   font family of a font file (breaking for Rust code making or painting

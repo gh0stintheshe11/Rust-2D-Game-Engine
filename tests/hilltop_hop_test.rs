@@ -7,7 +7,7 @@ use rust_2d_game_engine::input::{GamepadAxis, GamepadButton, GamepadEvent, Input
 use rust_2d_game_engine::logger::{ConsoleMessageType, LOGGER};
 use rust_2d_game_engine::physics::PhysicsEngine;
 use rust_2d_game_engine::project::ProjectManager;
-use rust_2d_game_engine::render::RenderEngine;
+use rust_2d_game_engine::render::{HudItem, RenderEngine};
 use rust_2d_game_engine::runtime::GameRuntime;
 use rust_2d_game_engine::save::SaveData;
 use std::path::PathBuf;
@@ -131,6 +131,18 @@ impl Game {
         (entity.get_x(), entity.get_y())
     }
 
+    /// Where an entity of the level is in the world (a child's x / y are
+    /// its parent's plus its own).
+    fn world_position(&self, id: Uuid) -> (f32, f32) {
+        let manager = self.runtime.get_scene_manager();
+        let world = manager
+            .get_active_scene()
+            .unwrap()
+            .world_transform(id)
+            .unwrap();
+        (world.x, world.y)
+    }
+
     /// The middle of the camera's frame.
     fn camera(&self) -> (f32, f32) {
         let camera = self
@@ -181,6 +193,19 @@ impl Game {
     fn texts(&self) -> Vec<String> {
         let texts = self.runtime.scripting().hud_texts();
         texts.into_iter().map(|text| text.text).collect()
+    }
+
+    /// Texts the scripts drew in the world this frame.
+    fn world_texts(&self) -> Vec<String> {
+        let scripting = self.runtime.scripting();
+        let drawings = scripting.world_drawings();
+        drawings
+            .iter()
+            .filter_map(|item| match item {
+                HudItem::Text(text) => Some(text.text.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// From the title screen into the level (through a half-second fade),
@@ -264,6 +289,8 @@ fn test_running_jumping_collecting_and_falling() {
         y
     );
     assert_eq!((game.state("lives"), game.state("gems")), (3.0, 0.0));
+    // The gems counted by their tag
+    assert!(game.texts().contains(&"0 / 15".to_string()));
 
     // Gems bob (a tween going back and forth)
     let gem_heights = |game: &Game| -> Vec<f32> {
@@ -295,7 +322,7 @@ fn test_running_jumping_collecting_and_falling() {
     let (x, _) = game.player();
     assert!(x > START.0 + 150.0, "ran to x = {}", x);
     // The camera followed, a little behind, but not past the level's left
-    // end (its frame is 960 wide); the sky came along
+    // end (its frame is 960 wide); the sky, under it, came along
     let camera = game.camera();
     let expected = (x + 14.0).max(480.0);
     assert!(
@@ -305,8 +332,8 @@ fn test_running_jumping_collecting_and_falling() {
         x
     );
     assert_eq!(camera.1, 270.0, "the level is as high as the view");
-    let sky = game.position(game.entity("sky"));
-    assert_eq!(sky.0, camera.0 - 480.0);
+    let sky = game.world_position(game.entity("sky"));
+    assert_eq!(sky, (camera.0 - 480.0, camera.1 - 270.0));
     assert_eq!(game.state("gems"), 1.0);
     assert!(
         game.runtime.render_engine().particle_count() > 0,
@@ -413,6 +440,54 @@ fn test_down_drops_through_planks() {
         close(game.player().1, START.1, 2.0),
         "still on the ground: y = {}",
         game.player().1
+    );
+    assert!(script_errors().is_empty(), "{:?}", script_errors());
+}
+
+#[test]
+fn test_checkpoints_are_where_the_player_comes_back() {
+    let mut game = Game::new();
+    game.start_level();
+    // The flag of the first checkpoint stands at x = 1540, on the ground
+    let checkpoint = {
+        let manager = game.runtime.get_scene_manager();
+        let scene = manager.get_active_scene().unwrap();
+        scene
+            .entities
+            .values()
+            .find(|entity| entity.name == "checkpoint" && entity.get_x() == 1540.0)
+            .expect("the first checkpoint")
+            .id
+    };
+    let frame = |game: &Game| -> i64 {
+        game.lua(&format!(
+            "return get_attribute('{}', '{}', 'frame')",
+            game.scene_id(),
+            checkpoint
+        ))
+    };
+    assert_eq!(frame(&game), 0);
+    assert!(game.world_texts().is_empty());
+
+    // Touched, its flag turns green, and "Checkpoint!" shows over it, in the
+    // world, for a moment
+    game.teleport(1540.0, START.1);
+    game.frames(3);
+    assert_eq!(frame(&game), 1);
+    assert_eq!(game.world_texts(), ["Checkpoint!"]);
+    game.frames(75);
+    assert!(game.world_texts().is_empty());
+
+    // Fallen into a pit, the player comes back next to it
+    game.teleport(1540.0, 700.0);
+    game.frames(30);
+    assert_eq!(game.state("lives"), 2.0);
+    let (x, y) = game.player();
+    assert!(
+        close(x, 1540.0, 1.0) && close(y, START.1, 2.0),
+        "at the checkpoint: ({}, {})",
+        x,
+        y
     );
     assert!(script_errors().is_empty(), "{:?}", script_errors());
 }

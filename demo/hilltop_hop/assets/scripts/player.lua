@@ -1,6 +1,7 @@
 -- The player: runs and jumps with the keyboard or a gamepad, drops through
 -- wooden planks with down, breaks bricks by jumping into them from below,
--- and loses a heart in a pit or on spikes.
+-- and loses a heart in a pit or on what's tagged "hazard" (the spikes),
+-- coming back at the last checkpoint reached.
 --
 -- Tuning (attributes, edit in the Inspector):
 --   speed (Float): running speed, px/s
@@ -16,14 +17,15 @@ local INVULNERABLE_TIME = 1.5 -- after losing a heart
 local BRICK = 3 -- the tileset's brick tile
 
 local start = { x = 0, y = 0 }
-local ground, spikes, dust, debris
+local checkpoint -- where to come back to, once a checkpoint is reached
+local ground, dust, debris
 local since_ground, since_jump_pressed, was_grounded, last_vy, invulnerable
 
 function init(scene_id, entity_id)
     start.x = get_attribute(scene_id, entity_id, "x")
     start.y = get_attribute(scene_id, entity_id, "y")
+    checkpoint = nil
     ground = find_entity(scene_id, "ground")
-    spikes = find_entity(scene_id, "spikes")
     dust = find_entity(scene_id, "dust")
     debris = find_entity(scene_id, "debris")
     since_ground, since_jump_pressed = 1, 1
@@ -53,8 +55,14 @@ local function dust_at(scene_id, x, y, count)
     emit_particles(scene_id, dust, count, x, y)
 end
 
+-- A checkpoint the player reaches calls this (with send): where to come
+-- back to after losing a heart
+function set_checkpoint(x, y)
+    checkpoint = { x = x, y = y }
+end
+
 local function respawn(scene_id, entity_id)
-    local spot = script_state.state.checkpoint or start
+    local spot = checkpoint or start
     set_position(scene_id, entity_id, spot.x, spot.y)
     set_velocity(entity_id, 0, 0)
     invulnerable = INVULNERABLE_TIME
@@ -119,7 +127,7 @@ function update(scene_id, entity_id)
     end
     invulnerable = math.max(0, invulnerable - delta_time)
     for _, other in ipairs(get_colliding_entities(entity_id)) do
-        if other == spikes then
+        if has_tag(other, "hazard") then
             hurt(scene_id, entity_id, false)
             return
         end

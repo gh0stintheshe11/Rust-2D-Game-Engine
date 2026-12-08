@@ -75,7 +75,7 @@
           },
           "images": [],
           "sounds": [],
-          "script": null
+          "scripts": []
         },
         "2d93ec66-9715-412f-ab4e-41e3056db92e": {
           "id": "2d93ec66-9715-412f-ab4e-41e3056db92e",
@@ -110,7 +110,7 @@
             "assets/images/sky.png"
           ],
           "sounds": [],
-          "script": null
+          "scripts": []
         },
         "ed8a97ac-7805-485d-8f11-7477988cf39a": {
           "id": "ed8a97ac-7805-485d-8f11-7477988cf39a",
@@ -145,7 +145,7 @@
             "assets/images/hills.png"
           ],
           "sounds": [],
-          "script": null
+          "scripts": []
         },
         "5853bdb0-b72b-406e-87eb-0216413106f2": {
           "id": "5853bdb0-b72b-406e-87eb-0216413106f2",
@@ -178,7 +178,7 @@
           },
           "images": [],
           "sounds": [],
-          "script": null,
+          "scripts": [],
           "tilemap": {
             "tileset": "assets/images/tiles.png",
             "tile_size": [
@@ -352,7 +352,7 @@
           },
           "images": [],
           "sounds": [],
-          "script": null
+          "scripts": []
         },
         "02f4d1ce-0172-4811-bbe0-e8514a3560ed": {
           "id": "02f4d1ce-0172-4811-bbe0-e8514a3560ed",
@@ -441,7 +441,7 @@
             "assets/images/player.png"
           ],
           "sounds": [],
-          "script": null
+          "scripts": []
         },
         "92898a64-3182-4eb0-94d3-1002ab1e2f5c": {
           "id": "92898a64-3182-4eb0-94d3-1002ab1e2f5c",
@@ -487,7 +487,9 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua"
+          ]
         },
         "3f3efd5e-945e-4268-b77c-cf63f47fbf58": {
           "id": "3f3efd5e-945e-4268-b77c-cf63f47fbf58",
@@ -533,7 +535,9 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua"
+          ]
         },
         "dbaef9e1-825c-4b30-a144-e3c899ec3ba6": {
           "id": "dbaef9e1-825c-4b30-a144-e3c899ec3ba6",
@@ -579,7 +583,9 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua"
+          ]
         },
         "4124cf5b-5bb5-4283-a3b9-ca1ba82a0c32": {
           "id": "4124cf5b-5bb5-4283-a3b9-ca1ba82a0c32",
@@ -612,7 +618,9 @@
           },
           "images": [],
           "sounds": [],
-          "script": "assets/scripts/title.lua"
+          "scripts": [
+            "assets/scripts/title.lua"
+          ]
         }
       },
       "shared_entity_refs": [],
@@ -693,7 +701,7 @@
           },
           "images": [],
           "sounds": [],
-          "script": null
+          "scripts": []
         },
         "a6b935a0-7e16-40e7-948f-74ab2a16cbd1": {
           "id": "a6b935a0-7e16-40e7-948f-74ab2a16cbd1",
@@ -704,7 +712,7 @@
               "name": "x",
               "data_type": "Float",
               "value": {
-                "Float": 0.0
+                "Float": -480.0
               }
             },
             "237c6219-139e-4a8a-be96-1367dfb86a6e": {
@@ -712,7 +720,7 @@
               "name": "y",
               "data_type": "Float",
               "value": {
-                "Float": 0.0
+                "Float": -270.0
               }
             },
             "b72177e9-d0c3-4701-b819-a977030cf56a": {
@@ -728,7 +736,8 @@
             "assets/images/sky.png"
           ],
           "sounds": [],
-          "script": null
+          "scripts": [],
+          "parent": "9d159dc4-7371-435f-90ee-c28a0af60a17"
         },
         "86f1306d-f78d-49aa-bbb4-cef8746d3ef2": {
           "id": "86f1306d-f78d-49aa-bbb4-cef8746d3ef2",
@@ -763,7 +772,7 @@
             "assets/images/hills.png"
           ],
           "sounds": [],
-          "script": null
+          "scripts": []
         },
         "7f7543d9-7294-4c00-805b-6fa88927bb96": {
           "id": "7f7543d9-7294-4c00-805b-6fa88927bb96",
@@ -860,7 +869,7 @@
           },
           "images": [],
           "sounds": [],
-          "script": null,
+          "scripts": [],
           "tilemap": {
             "tileset": "assets/images/tiles.png",
             "tile_size": [
@@ -1021,7 +1030,10 @@
           },
           "images": [],
           "sounds": [],
-          "script": null,
+          "scripts": [],
+          "tags": [
+            "hazard"
+          ],
           "tilemap": {
             "tileset": "assets/images/tiles.png",
             "tile_size": [
@@ -1171,7 +1183,7 @@
           },
           "images": [],
           "sounds": [],
-          "script": null
+          "scripts": []
         },
         "8e45fa2f-9fcb-4514-b64b-92f0a96526e7": {
           "id": "8e45fa2f-9fcb-4514-b64b-92f0a96526e7",
@@ -1301,7 +1313,7 @@
           },
           "images": [],
           "sounds": [],
-          "script": null
+          "scripts": []
         },
         "7e1249f8-f24c-44a2-bc3d-8e69b344da98": {
           "id": "7e1249f8-f24c-44a2-bc3d-8e69b344da98",
@@ -1431,7 +1443,7 @@
           },
           "images": [],
           "sounds": [],
-          "script": null
+          "scripts": []
         },
         "f75d5271-9a6f-4af9-acc9-556a139c8857": {
           "id": "f75d5271-9a6f-4af9-acc9-556a139c8857",
@@ -1561,7 +1573,7 @@
           },
           "images": [],
           "sounds": [],
-          "script": null
+          "scripts": []
         },
         "7655c15f-8b77-4833-a84c-d08ea2073393": {
           "id": "7655c15f-8b77-4833-a84c-d08ea2073393",
@@ -1691,7 +1703,7 @@
           },
           "images": [],
           "sounds": [],
-          "script": null
+          "scripts": []
         },
         "b11eb081-d494-4971-a8a4-6b91fefa4885": {
           "id": "b11eb081-d494-4971-a8a4-6b91fefa4885",
@@ -1841,7 +1853,9 @@
             "assets/images/player.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/player.lua"
+          "scripts": [
+            "assets/scripts/player.lua"
+          ]
         },
         "ad177f46-b52b-459f-9c28-9550fbd6cdd2": {
           "id": "ad177f46-b52b-459f-9c28-9550fbd6cdd2",
@@ -1948,7 +1962,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "2277f501-e105-43ef-9530-ee979a50c37b": {
           "id": "2277f501-e105-43ef-9530-ee979a50c37b",
@@ -2055,7 +2075,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "4f456a39-8db7-4ac6-bf83-961fcaf01604": {
           "id": "4f456a39-8db7-4ac6-bf83-961fcaf01604",
@@ -2162,7 +2188,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "9f169c43-9496-4f2b-932a-c7f483da3669": {
           "id": "9f169c43-9496-4f2b-932a-c7f483da3669",
@@ -2269,7 +2301,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "ab3d80e7-31f7-43c9-9f60-74457df9da4f": {
           "id": "ab3d80e7-31f7-43c9-9f60-74457df9da4f",
@@ -2376,7 +2414,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "b920571f-41f7-424d-a51e-5281de306982": {
           "id": "b920571f-41f7-424d-a51e-5281de306982",
@@ -2483,7 +2527,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "6c478e1f-1f51-47e0-994e-4e03dc8b751a": {
           "id": "6c478e1f-1f51-47e0-994e-4e03dc8b751a",
@@ -2590,7 +2640,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "c426df64-d42d-4850-944b-dfbb845eee0e": {
           "id": "c426df64-d42d-4850-944b-dfbb845eee0e",
@@ -2697,7 +2753,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "acc246e7-3ff5-4721-87e1-14cbf05a7d55": {
           "id": "acc246e7-3ff5-4721-87e1-14cbf05a7d55",
@@ -2804,7 +2866,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "6cf36d69-d37c-41ab-8d7f-76c92d6072d7": {
           "id": "6cf36d69-d37c-41ab-8d7f-76c92d6072d7",
@@ -2911,7 +2979,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "630c93a4-2d1e-4c31-be92-02225302e992": {
           "id": "630c93a4-2d1e-4c31-be92-02225302e992",
@@ -3018,7 +3092,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "4f8e31b3-570e-45e9-b428-fc951147db06": {
           "id": "4f8e31b3-570e-45e9-b428-fc951147db06",
@@ -3125,7 +3205,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "ed9957d9-ae3a-4949-a507-677c33dfed3b": {
           "id": "ed9957d9-ae3a-4949-a507-677c33dfed3b",
@@ -3232,7 +3318,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "a4d825c2-3072-4952-bf42-81ff6d094765": {
           "id": "a4d825c2-3072-4952-bf42-81ff6d094765",
@@ -3339,7 +3431,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "c462491a-f5e8-41ef-baed-ee365c39d8b1": {
           "id": "c462491a-f5e8-41ef-baed-ee365c39d8b1",
@@ -3446,7 +3544,13 @@
             "assets/images/gem.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/gem.lua"
+          "scripts": [
+            "assets/scripts/bob.lua",
+            "assets/scripts/gem.lua"
+          ],
+          "tags": [
+            "gem"
+          ]
         },
         "519595fb-4c2c-48f3-b4da-86a7438619c6": {
           "id": "519595fb-4c2c-48f3-b4da-86a7438619c6",
@@ -3572,7 +3676,9 @@
             "assets/images/checkpoint.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/checkpoint.lua"
+          "scripts": [
+            "assets/scripts/checkpoint.lua"
+          ]
         },
         "10a1b698-2cd1-49e8-b0f0-18fd00502a97": {
           "id": "10a1b698-2cd1-49e8-b0f0-18fd00502a97",
@@ -3698,7 +3804,9 @@
             "assets/images/checkpoint.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/checkpoint.lua"
+          "scripts": [
+            "assets/scripts/checkpoint.lua"
+          ]
         },
         "5253b4fd-c771-4d7e-9f7a-afb7a47f133f": {
           "id": "5253b4fd-c771-4d7e-9f7a-afb7a47f133f",
@@ -3805,7 +3913,9 @@
             "assets/images/flag.png"
           ],
           "sounds": [],
-          "script": "assets/scripts/goal.lua"
+          "scripts": [
+            "assets/scripts/goal.lua"
+          ]
         },
         "7a1eb580-2705-4c4f-8ec4-e13ba73647fd": {
           "id": "7a1eb580-2705-4c4f-8ec4-e13ba73647fd",
@@ -3838,7 +3948,9 @@
           },
           "images": [],
           "sounds": [],
-          "script": "assets/scripts/level.lua"
+          "scripts": [
+            "assets/scripts/level.lua"
+          ]
         }
       },
       "shared_entity_refs": [],
