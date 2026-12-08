@@ -239,7 +239,8 @@ end
 
 In the editor, the game gets the keyboard unless an editor text field has
 focus, and mouse buttons and the scroll wheel only while the pointer is over
-the game, not over panels or the play buttons.
+the game, not over panels or the play buttons; a press that starts on the
+game stays the game's until it's released, wherever the pointer goes.
 
 Drawing and animation:
 

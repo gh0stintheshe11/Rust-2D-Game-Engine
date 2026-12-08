@@ -20,7 +20,9 @@ gives the game:
 - the keyboard, unless another egui widget has keyboard focus (in the
   editor: a text field);
 - mouse buttons and the scroll wheel while the surface is the topmost widget
-  under the pointer, or a press that started on it is held. Widgets added
+  under the pointer, or a press that started on it is still held, wherever
+  the pointer goes (the runtime remembers that press: egui lets go of a
+  click-only widget's once the pointer moves a few points). Widgets added
   later in the frame, like the editor's play buttons, and windows above it
   keep their clicks.
 

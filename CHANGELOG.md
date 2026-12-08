@@ -220,6 +220,13 @@ versions may contain breaking changes).
   the timers and tweens of those it replaces.
 - `on_destroy` runs only for entities removed from the playing scene.
 
+### Fixed
+
+- A mouse press that starts on the game stays the game's until it's
+  released: scripts saw the button released as soon as the pointer moved a
+  few points with it held (dragging to aim, say), in the editor and in
+  exported games.
+
 ## [0.8.0] - 2026-11-25
 
 Game feel and polish: a camera that follows and shakes, transitions

@@ -634,6 +634,45 @@ fn test_editor_widgets_keep_their_input() {
 }
 
 #[test]
+fn test_drags_over_the_game_keep_the_button_down() {
+    // Regression: the game lost the pointer once it moved a few points
+    // with the button held, and saw the button released mid-drag
+    let (mut runtime, _script) = ui_scene(
+        r#"
+        function update(scene_id, entity_id)
+            local state = script_state.state
+            state.held = is_mouse_pressed("left")
+            if is_mouse_just_released("left") then
+                state.releases = (state.releases or 0) + 1
+            end
+            state.x = get_mouse_screen_position().x
+        end
+        "#,
+    );
+    let mut window = Window::new();
+    let held = |runtime: &GameRuntime| lua_string(runtime, "tostring(script_state.state.held)");
+    let releases = |runtime: &GameRuntime| lua_number(runtime, "script_state.state.releases or 0");
+    window.frame(&mut runtime, vec![pointer_at(100.0, 100.0)], no_widgets);
+    window.frame(
+        &mut runtime,
+        vec![left_button(100.0, 100.0, true)],
+        no_widgets,
+    );
+    assert_eq!(held(&runtime), "true");
+    for x in [150.0, 300.0, 500.0] {
+        window.frame(&mut runtime, vec![pointer_at(x, 100.0)], no_widgets);
+        assert_eq!((held(&runtime), releases(&runtime)), ("true".into(), 0.0));
+    }
+    assert_eq!(lua_number(&runtime, "script_state.state.x"), 250.0);
+    window.frame(
+        &mut runtime,
+        vec![left_button(500.0, 100.0, false)],
+        no_widgets,
+    );
+    assert_eq!((held(&runtime), releases(&runtime)), ("false".into(), 1.0));
+}
+
+#[test]
 fn test_particles_play_with_the_game() {
     use rust_2d_game_engine::render::ParticleSettings;
 

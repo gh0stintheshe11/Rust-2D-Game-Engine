@@ -89,6 +89,8 @@ pub struct GameRuntime {
     // ...through this, once opened (None until then, or if that failed)
     gamepads: Option<GamepadBackend>,
     gamepads_opened: bool,
+    // A pointer button pressed on the game is still down (see update)
+    pointer_held_by_game: bool,
     // The scene transition under way, if any (see change_scene_with)
     transition: Option<ActiveTransition>,
     // The project's input actions (see set_input_actions), which every run
@@ -130,6 +132,7 @@ impl GameRuntime {
             use_gamepads: false,
             gamepads: None,
             gamepads_opened: false,
+            pointer_held_by_game: false,
             input_actions: InputActions::new(),
             transition: None,
         }
@@ -255,9 +258,16 @@ impl GameRuntime {
             ui.make_persistent_id("game_surface"),
             egui::Sense::CLICK,
         );
+        // A press that started on the game stays the game's until it's
+        // released, wherever the pointer goes: egui lets go of a click-only
+        // widget once the pointer moves a few points
+        let pressed_on_game = surface.is_pointer_button_down_on();
+        let held = self.pointer_held_by_game;
+        self.pointer_held_by_game =
+            pressed_on_game || (held && ctx.input(|input| input.pointer.any_down()));
         let access = InputAccess {
             keyboard: !ctx.egui_wants_keyboard_input(),
-            pointer: surface.hovered() || surface.is_pointer_button_down_on(),
+            pointer: surface.hovered() || pressed_on_game || held,
         };
         ctx.input(|input| {
             self.input_handler
