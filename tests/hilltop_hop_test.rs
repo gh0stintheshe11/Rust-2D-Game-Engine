@@ -278,6 +278,46 @@ fn test_every_asset_exists() {
 }
 
 #[test]
+fn test_the_ground_is_laid_out_as_its_terrain_would_be() {
+    let project = ProjectManager::load_project_full(&demo_dir()).unwrap();
+    let level = project
+        .scene_manager
+        .scenes
+        .values()
+        .find(|scene| scene.name == "level")
+        .unwrap();
+    let mut map = *level
+        .entities
+        .values()
+        .find(|entity| entity.name == "ground")
+        .and_then(|entity| entity.tilemap.clone())
+        .unwrap();
+    let terrain = map.terrain_index("ground").expect("the ground terrain");
+    // Grass and dirt, as painted by hand: fitting them again changes nothing
+    let cells: Vec<(i32, i32)> = map
+        .tiles()
+        .filter(|(_, tile)| map.tile_terrain(*tile).is_some())
+        .map(|(cell, _)| cell)
+        .collect();
+    assert!(cells.len() > 300, "{} cells of ground", cells.len());
+    assert_eq!(map.paint_terrain(&cells, Some(terrain)), Ok(Vec::new()));
+    // A new ledge up in the sky: grass on top, dirt under it
+    map.fill_rect_terrain((5, 7), (3, 4), Some(terrain))
+        .unwrap();
+    let ledge: Vec<Option<u32>> = (3..=4)
+        .flat_map(|row| (5..=7).map(move |column| (column, row)))
+        .map(|(column, row)| map.get(column, row))
+        .collect();
+    assert_eq!(
+        ledge,
+        [Some(0); 3]
+            .into_iter()
+            .chain([Some(1); 3])
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn test_running_jumping_collecting_and_falling() {
     let mut game = Game::new();
     assert!(game.texts().contains(&"Hilltop Hop".to_string()));

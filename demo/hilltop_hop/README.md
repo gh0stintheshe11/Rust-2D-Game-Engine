@@ -32,6 +32,7 @@ Actions in the editor.
 | A tilemap as a trigger zone: spikes, tagged `hazard`; whatever has that tag hurts (`has_tag`) | `spikes` entity (`is_sensor`, Tags), `player.lua` |
 | Changing tiles from a script: bricks break when hit from below | `break_bricks` in `player.lua` (`get_tile_cell`, `get_tile`, `set_tile`) |
 | Platformer movement on a dynamic body: run speed with `set_velocity` / `get_velocity`, ground checks with `raycast`, coyote time, jump buffering, short hops | `player.lua`, tuned by the `speed` and `jump_speed` attributes |
+| A terrain (auto-tiling): the ground's grass and dirt, its slopes joining it; painting with it in the editor puts grass on top and dirt under, and the ground around fits itself to what's painted | the `ground` tilemap's Terrains (Tilemap section of the inspector, in the `level` scene) |
 | Slopes: a hill near the end, a gentle rise (two tiles a step) and 45° ones, which the player walks up and down at full speed and stands on without sliding: on the ground it follows rays to the ground under where it goes (`raycast` and its `normal_y`), with no gravity (`set_gravity_scale`) | the `ground` tilemap's tiles 16 to 21 (Tilemap section of the inspector), `update` and `ground_below` in `player.lua` |
 | Sprite sheet animation and mirroring | `player` entity (`frame_size`), `play_animation` and `flip_x` in `player.lua` |
 | Particles: pollen in the air, and bursts of dust, brick debris, sparkles and confetti | the `pollen`, `dust`, `debris`, `sparkle` and `confetti` emitters, `emit_particles` in the scripts |

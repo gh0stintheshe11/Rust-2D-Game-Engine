@@ -908,6 +908,38 @@
                 "fps": 3.0
               }
             },
+            "terrains": [
+              {
+                "name": "ground",
+                "tiles": {
+                  "0": [
+                    "right",
+                    "down_right",
+                    "down",
+                    "down_left",
+                    "left"
+                  ],
+                  "1": [
+                    "up",
+                    "up_right",
+                    "right",
+                    "down_right",
+                    "down",
+                    "down_left",
+                    "left",
+                    "up_left"
+                  ]
+                },
+                "joining": [
+                  16,
+                  17,
+                  18,
+                  19,
+                  20,
+                  21
+                ]
+              }
+            ],
             "origin": [
               -1,
               0

@@ -146,6 +146,9 @@ versions may contain breaking changes).
   walks them at full speed and stands on them without sliding: on the
   ground, it follows rays to the ground where it goes, without gravity.
   Pressing down drops it through a plank only on a plank.
+- Hilltop Hop's ground is a terrain of grass and dirt, which its slopes
+  join: painted with it in the editor, new ground gets grass on top and
+  dirt under it, and the ground around fits itself to it.
 - `drop_through_platforms` returns whether the body falls through any
   platform, `false` on solid ground (it returned whether the entity had a
   body; in scripts, nothing).
