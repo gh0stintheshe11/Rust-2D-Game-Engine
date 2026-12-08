@@ -87,6 +87,10 @@ versions may contain breaking changes).
   over enemies, aim lines, ranges. They're drawn over the sprites, under
   what's drawn over the game (`LuaScripting::world_drawings`, `HudLine`,
   `HudCircle`).
+- The viewport turns and scales the selected sprite: a handle above it
+  turns it around its middle (by 15° steps with Shift), one at its
+  corner scales it around its middle (keeping its proportions with
+  Shift). Its outline turns with it.
 
 ### Changed
 

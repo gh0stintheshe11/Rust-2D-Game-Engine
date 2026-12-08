@@ -22,6 +22,7 @@ use std::path::PathBuf;
 
 mod console;
 mod exit;
+mod gizmos;
 mod script_editor;
 mod viewport;
 
@@ -63,7 +64,7 @@ pub struct EditorApp {
     // Set once the user has confirmed exiting; lets the close request through
     allow_close: bool,
     // Entity being moved in the viewport: (entity id, world-space grab offset)
-    viewport_drag: Option<(uuid::Uuid, (f32, f32))>,
+    viewport_drag: Option<gizmos::ViewportDrag>,
     // The tilemap stroke being painted in the viewport
     tile_stroke: Option<viewport::TileStroke>,
 }
@@ -979,6 +980,93 @@ mod tests {
             free_y,
             x,
             y
+        );
+    }
+
+    #[test]
+    fn test_the_selection_is_turned_and_scaled_by_its_handles() {
+        let (_guard, ctx, mut app, project) = app_with_project();
+        let image = project.join("assets").join("images").join("box.png");
+        image::RgbaImage::new(40, 40).save(&image).unwrap();
+        let (scene_id, id) = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene_id = manager.active_scene.unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            let id = scene.create_entity("box").unwrap();
+            let entity = scene.get_entity_mut(id).unwrap();
+            entity.set_position(200.0, 150.0, 0.0).unwrap();
+            entity.add_image(image).unwrap();
+            (scene_id, id)
+        };
+        app.gui_state.commit_change();
+        app.gui_state.select_entity(scene_id, id);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let sprite = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                    Some(mesh.calc_bounds())
+                }
+                _ => None,
+            })
+            .expect("the sprite is painted");
+        let entity = |app: &EditorApp| {
+            let manager = app.gui_state.scene_manager.as_ref().unwrap();
+            manager
+                .get_scene(scene_id)
+                .unwrap()
+                .get_entity(id)
+                .unwrap()
+                .clone()
+        };
+        let center = sprite.center();
+
+        // The handle above it, dragged round to its right: a quarter turn
+        let handle = egui::pos2(center.x, sprite.min.y - 24.0);
+        let reach = center.y - handle.y;
+        let right = egui::pos2(center.x + reach, center.y);
+        drag(
+            &mut app,
+            &ctx,
+            handle,
+            right - handle,
+            egui::Modifiers::NONE,
+        );
+        let rotation = entity(&app).get_float("rotation").unwrap();
+        assert!((rotation - 90.0).abs() < 0.01, "{}", rotation);
+        assert_eq!((entity(&app).get_x(), entity(&app).get_y()), (200.0, 150.0));
+        app.gui_state.undo();
+        app.gui_state.select_entity(scene_id, id);
+        assert_eq!(
+            entity(&app).get_float("rotation").unwrap_or(0.0),
+            0.0,
+            "one step"
+        );
+
+        // The corner handle, dragged twice as far from the middle: twice
+        // as big, around its middle
+        frame_with(&mut app, &ctx, vec![]);
+        let corner = sprite.max;
+        drag(
+            &mut app,
+            &ctx,
+            corner,
+            corner - center,
+            egui::Modifiers::NONE,
+        );
+        let scaled = entity(&app);
+        let scale = scaled.get_vector2("scale").unwrap();
+        assert!(
+            (scale.0 - 2.0).abs() < 0.01 && (scale.1 - 2.0).abs() < 0.01,
+            "{:?}",
+            scale
+        );
+        assert!(
+            (scaled.get_x() - 180.0).abs() < 0.01 && (scaled.get_y() - 130.0).abs() < 0.01,
+            "({}, {})",
+            scaled.get_x(),
+            scaled.get_y()
         );
     }
 

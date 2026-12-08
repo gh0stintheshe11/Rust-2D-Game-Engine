@@ -10,7 +10,7 @@ tab) or the **script editor** (Editor tab).
 | Piece | Module | Role |
 |---|---|---|
 | App shell | `app/mod.rs` | Layout, shortcuts, cross-panel requests, project switching |
-| Viewport | `app/viewport.rs` | Scene view, picking and dragging, editor camera, play controls |
+| Viewport | `app/viewport.rs`, `app/gizmos.rs` | Scene view, picking and dragging, the selection's turn and scale handles, editor camera, play controls |
 | Script editor | `app/script_editor.rs` | Lua editing, script buffer open/save |
 | Console | `app/console.rs` | Log view with level filter, Debug tab (build output), Clear |
 | Exit | `app/exit.rs` | Close interception and the unsaved-changes prompt |
@@ -155,14 +155,21 @@ unsmoothed, in the viewport and while playing.
 
 ## Viewport (Viewer tab)
 
-- **Left-click**: select the topmost entity under the cursor (gold outline);
-  click empty space to deselect. Hidden and inactive entities show faded
+- **Left-click**: select the topmost entity under the cursor (a gold
+  outline, turned with it); click empty space to deselect. Hidden and inactive entities show faded
   (`RenderEngine::set_show_hidden`), and can be picked; their names are
   faded in the hierarchy too.
 - **Left-drag**: move the entity under the press point (a child where it is
   in the world, its own `x` / `y` set to match); one undo step. Its
   position snaps to the grid (View → Grid → Snap to Grid); holding Shift
   inverts snapping.
+- **Handles** of a selected sprite (`app/gizmos.rs`): the round one above it
+  turns it around its middle (its `rotation`; a child's relative to its
+  parent), by steps of 15° with Shift; the square one at its bottom-right
+  corner scales it around its middle (its `scale`, created if missing),
+  each side by how much farther the pointer is from the middle along it,
+  or with Shift keeping its proportions, never below 0.01. One undo step
+  each. Tilemaps and particle emitters have no handles.
 - **Right-drag / Alt+drag**: pan. **Scroll**: zoom towards the cursor.
 - Camera input only applies while the pointer is over the viewport itself,
   not over a window floating above it.

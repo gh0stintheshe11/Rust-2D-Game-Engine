@@ -1,6 +1,7 @@
 //! The scene viewport: editing view, play mode, and play controls.
 
 use super::EditorApp;
+use super::gizmos::{self, Gizmo, Handle, ViewportDrag};
 use eframe::egui;
 use rust_2d_game_engine::logger::LOGGER;
 use rust_2d_game_engine::runtime::{CameraMode, RuntimeState};
@@ -338,17 +339,11 @@ impl EditorApp {
             }
         }
 
-        // Selection highlight, over every sprite
-        if let Some(entry) = render_queue
-            .iter()
-            .find(|entry| Some(entry.entity_id) == selected_entity)
+        // The selection's outline, turned with it, and its handles, over
+        // every sprite
+        if let Some(gizmo) = selected_gizmo(render_queue.as_slice(), selected_entity, content_rect)
         {
-            ui.painter().rect_stroke(
-                entry.screen_rect(content_rect.min),
-                0.0,
-                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(255, 200, 0)),
-                egui::StrokeKind::Outside,
-            );
+            gizmo.paint(ui.painter());
         }
 
         // Then draw the game camera bounds
@@ -429,10 +424,36 @@ impl EditorApp {
             }
         }
 
+        // Drag start on a handle of the selection: turning or scaling it
+        let selected = match self.gui_state.scene_panel_selected_item {
+            crate::state::ScenePanelSelectedItem::Entity(_, entity_id) => Some(entity_id),
+            _ => None,
+        };
+        let entry = render_queue
+            .iter()
+            .find(|entry| Some(entry.entity_id) == selected);
+        let gizmo = selected_gizmo(render_queue, selected, content_rect);
+        let handle = ui
+            .input(|i| i.pointer.press_origin())
+            .and_then(|pointer| Some((gizmo.as_ref()?.handle_at(pointer)?, pointer)));
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && !alt_held
+            && let (Some((handle, pointer)), Some(gizmo), Some(entry)) = (handle, &gizmo, entry)
+        {
+            self.viewport_drag = self.start_handle_drag(
+                active_scene_id,
+                entry,
+                (handle, pointer),
+                gizmo,
+                content_rect,
+            );
+        }
+
         // Drag start: grab the entity under the point where the press began
         // (Alt+drag pans instead)
         if response.drag_started_by(egui::PointerButton::Primary)
             && !alt_held
+            && self.viewport_drag.is_none()
             && let Some(pointer) = ui.input(|i| i.pointer.press_origin())
             && let Some(entity_id) = hit_test(pointer)
         {
@@ -448,17 +469,35 @@ impl EditorApp {
                 && let Some(world) = scene.world_transform(entity_id)
             {
                 let offset = (world_x - world.x, world_y - world.y);
-                self.viewport_drag = Some((entity_id, offset));
+                self.viewport_drag = Some(ViewportDrag::Move {
+                    entity: entity_id,
+                    offset,
+                });
                 // Select what we grab
                 self.gui_state.select_entity(active_scene_id, entity_id);
             }
         }
 
+        // Dragging a handle: turning or scaling the selection
+        if response.dragged_by(egui::PointerButton::Primary)
+            && let (Some(drag), Some(pointer)) =
+                (self.viewport_drag, response.interact_pointer_pos())
+            && !matches!(drag, ViewportDrag::Move { .. })
+        {
+            let shift = ui.input(|i| i.modifiers.shift);
+            self.drag_handle(active_scene_id, drag, pointer, shift);
+        }
+
         // Dragging: move the grabbed entity with the cursor
         if response.dragged_by(egui::PointerButton::Primary)
             && !alt_held
-            && let (Some((entity_id, offset)), Some(pointer)) =
-                (self.viewport_drag, response.interact_pointer_pos())
+            && let (
+                Some(ViewportDrag::Move {
+                    entity: entity_id,
+                    offset,
+                }),
+                Some(pointer),
+            ) = (self.viewport_drag, response.interact_pointer_pos())
         {
             let camera = &self.render_engine.camera;
             let world_x = (pointer.x - content_rect.min.x) / zoom + camera.position.0;
@@ -493,6 +532,125 @@ impl EditorApp {
             && self.viewport_drag.take().is_some()
         {
             self.gui_state.commit_change();
+        }
+    }
+
+    /// Begin turning or scaling the selected entity, drawn as `entry`, from
+    /// the handle grabbed at a point: what the drag needs to know of how it
+    /// was.
+    fn start_handle_drag(
+        &mut self,
+        scene_id: uuid::Uuid,
+        entry: &rust_2d_game_engine::render::RenderQueueEntry,
+        (handle, pointer): (Handle, egui::Pos2),
+        gizmo: &Gizmo,
+        content_rect: egui::Rect,
+    ) -> Option<ViewportDrag> {
+        let entity_id = entry.entity_id;
+        let scene = self.gui_state.scene_manager.as_ref()?.get_scene(scene_id)?;
+        let entity = scene.get_entity(entity_id).ok()?;
+        let world = scene.world_transform_of(entity);
+        match handle {
+            Handle::Rotate => Some(ViewportDrag::Rotate {
+                entity: entity_id,
+                center: gizmo.center,
+                start_rotation: world.rotation,
+                start_angle: gizmos::angle_around(gizmo.center, pointer),
+            }),
+            Handle::Scale => {
+                let start_scale = entity.get_vector2("scale").unwrap_or((1.0, 1.0));
+                let zoom = self.render_engine.camera.zoom.max(0.0001);
+                let pixel_size = (
+                    entry.screen_size.0 / (zoom * start_scale.0),
+                    entry.screen_size.1 / (zoom * start_scale.1),
+                );
+                let camera = self.render_engine.camera.position;
+                let local = gizmo.center - content_rect.min;
+                Some(ViewportDrag::Scale {
+                    entity: entity_id,
+                    center: gizmo.center,
+                    world_center: (local.x / zoom + camera.0, local.y / zoom + camera.1),
+                    rotation: gizmo.rotation,
+                    start_scale,
+                    pixel_size,
+                    start_offset: gizmos::offset_in_sprite(gizmo.center, gizmo.rotation, pointer),
+                })
+            }
+        }
+    }
+
+    /// Turn or scale the entity a handle drag holds, the pointer being at
+    /// `pointer`: with Shift, by steps of 15° or keeping its proportions.
+    fn drag_handle(
+        &mut self,
+        scene_id: uuid::Uuid,
+        drag: ViewportDrag,
+        pointer: egui::Pos2,
+        shift: bool,
+    ) {
+        let Some(scene) = self
+            .gui_state
+            .scene_manager
+            .as_mut()
+            .and_then(|manager| manager.get_scene_mut(scene_id))
+        else {
+            return;
+        };
+        let entity_id = drag.entity();
+        let Ok(entity) = scene.get_entity(entity_id) else {
+            return;
+        };
+        let parent_rotation = scene
+            .parent(entity)
+            .map_or(0.0, |parent| scene.world_transform_of(parent).rotation);
+        match drag {
+            ViewportDrag::Rotate {
+                center,
+                start_rotation,
+                start_angle,
+                ..
+            } => {
+                let world =
+                    gizmos::dragged_rotation(center, start_rotation, start_angle, pointer, shift);
+                if let Ok(entity) = scene.get_entity_mut(entity_id) {
+                    let _ = entity.set_or_create_attribute(
+                        "rotation",
+                        rust_2d_game_engine::scene::AttributeValue::Float(world - parent_rotation),
+                    );
+                }
+            }
+            ViewportDrag::Scale {
+                center,
+                world_center,
+                rotation,
+                start_scale,
+                pixel_size,
+                start_offset,
+                ..
+            } => {
+                let scale = gizmos::dragged_scale(
+                    center,
+                    rotation,
+                    start_scale,
+                    start_offset,
+                    pointer,
+                    shift,
+                );
+                if let Ok(entity) = scene.get_entity_mut(entity_id) {
+                    let _ = entity.set_or_create_attribute(
+                        "scale",
+                        rust_2d_game_engine::scene::AttributeValue::Vector2(scale.0, scale.1),
+                    );
+                }
+                // Its middle stays where it is
+                let size = (pixel_size.0 * scale.0, pixel_size.1 * scale.1);
+                let _ = scene.set_world_position(
+                    entity_id,
+                    world_center.0 - size.0 / 2.0,
+                    world_center.1 - size.1 / 2.0,
+                );
+            }
+            ViewportDrag::Move { .. } => {}
         }
     }
 
@@ -771,6 +929,22 @@ fn dragged_position(pointer: (f32, f32), offset: (f32, f32), grid: Option<f32>) 
         ),
         _ => position,
     }
+}
+
+/// The selected entity's outline and handles, where it's drawn.
+fn selected_gizmo(
+    render_queue: &[rust_2d_game_engine::render::RenderQueueEntry],
+    selected: Option<uuid::Uuid>,
+    content_rect: egui::Rect,
+) -> Option<Gizmo> {
+    let entry = render_queue
+        .iter()
+        .find(|entry| Some(entry.entity_id) == selected)?;
+    Some(Gizmo::new(
+        entry.screen_rect(content_rect.min),
+        entry.rotation,
+        entry.quads.is_none(),
+    ))
 }
 
 #[cfg(test)]
