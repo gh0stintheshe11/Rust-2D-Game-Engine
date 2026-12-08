@@ -301,13 +301,14 @@ pub(crate) struct GpuFrame {
 /// An image's pixels premultiplied by alpha.
 fn premultiplied(rgba: &[u8]) -> Vec<u8> {
     let multiply = |channel: u8, alpha: u8| ((channel as u16 * alpha as u16 + 127) / 255) as u8;
-    rgba.chunks_exact(4)
-        .flat_map(|pixel| {
-            let alpha = pixel[3];
+    let (pixels, _) = rgba.as_chunks::<4>();
+    pixels
+        .iter()
+        .flat_map(|&[red, green, blue, alpha]| {
             [
-                multiply(pixel[0], alpha),
-                multiply(pixel[1], alpha),
-                multiply(pixel[2], alpha),
+                multiply(red, alpha),
+                multiply(green, alpha),
+                multiply(blue, alpha),
                 alpha,
             ]
         })
