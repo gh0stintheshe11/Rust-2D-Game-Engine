@@ -597,9 +597,7 @@ impl GameRuntime {
         let painter = ui.painter().with_clip_rect(clip_rect);
         let ctx = ui.ctx().clone();
         crate::render::paint_sprites(&painter, viewport_rect.min, &render_queue, |id| {
-            self.render_engine
-                .get_egui_texture(&ctx, id)
-                .map(|texture| texture.id())
+            self.render_engine.egui_texture_id(&ctx, id)
         });
 
         // What scripts drew in the world, over the sprites, moving and

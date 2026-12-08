@@ -13,9 +13,9 @@
 //! middle, so a child stays where it is on its parent as the parent turns.
 
 use super::{Entity, Scene, entity_size};
+use crate::fast_hash::FastMap;
 use crate::scene::AttributeValue;
 use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasherDefault, Hasher};
 use uuid::Uuid;
 
 /// How deeply entities nest at most: an entity can have this many parents
@@ -166,7 +166,8 @@ fn decompose(
 /// and whether it's shown again. Valid while the scene doesn't change.
 #[derive(Debug, Default)]
 pub struct ParentCache {
-    parents: HashMap<Uuid, Parent, BuildHasherDefault<IdHasher>>,
+    // (Asked once for every child drawn: hashed quickly)
+    parents: FastMap<Uuid, Parent>,
 }
 
 /// Set an entity's own transform, relative to its parent: `x`, `y`, `z`,
@@ -179,27 +180,6 @@ fn set_local_transform(entity: &mut Entity, local: WorldTransform) -> Result<(),
         entity.set_or_create_attribute("rotation", AttributeValue::Float(local.rotation))?;
     }
     Ok(())
-}
-
-/// Hashes entity ids quickly (FxHash's mixing): they're random already, so
-/// SipHash's defense against chosen keys buys nothing, and the cache is
-/// asked once for every child drawn.
-#[derive(Default)]
-struct IdHasher(u64);
-
-impl Hasher for IdHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut word = [0; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            self.0 = (self.0.rotate_left(5) ^ u64::from_le_bytes(word))
-                .wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-        }
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
 }
 
 #[derive(Clone, Copy, Debug)]

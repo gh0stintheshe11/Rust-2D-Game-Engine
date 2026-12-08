@@ -2,8 +2,9 @@
 
 Sprite rendering on top of the **egui painter**. `RenderEngine::render(scene)`
 turns a scene into a z-sorted queue of draw commands in viewport-relative
-screen space; callers paint them with `paint_sprites`, using GPU textures from
-`get_egui_texture`. Both the editor viewport and the runtime work this way.
+screen space; callers paint them with `paint_sprites`, using the GPU textures
+`egui_texture_id` gives. Both the editor viewport and the runtime work this
+way.
 
 ## Key pieces
 
@@ -36,7 +37,7 @@ graph TD
     R -->|"decode once per path"| TC["decoded RGBA cache"]
     R -->|"cull to viewport, sort by z"| Q[render queue]
     Q --> P["caller: paint_sprites()"]
-    P -->|"get_egui_texture(): upload once"| GT["GPU textures"]
+    P -->|"egui_texture_id(): upload once"| GT["GPU textures"]
 ```
 
 - An entity's sprite is its **first** image; `x`/`y` is the sprite's top-left
@@ -61,6 +62,12 @@ graph TD
   are retried only after the cache is cleared.
 - Texture ids derive from image paths (`path_to_uuid`, a hash); the engine
   caches them per path, so a frame doesn't hash every sprite's path again.
+  Its texture maps, asked for every sprite every frame, use a quick hasher
+  (FxHash's mixing) instead of std's SipHash: their keys, ids and asset
+  paths, aren't chosen to collide.
+- Painting a sprite takes its texture's id (`egui_texture_id`), not a copy of
+  egui's texture handle (`get_egui_texture`, for keeping one): every copy
+  of a handle locks egui's texture manager, and so does dropping it.
 - Images larger than the GPU's maximum texture size are downscaled on upload
   (they still cover their full size on screen).
 
@@ -274,8 +281,8 @@ disk.
   entity without a body by its `x`/`y` (top-left corner): give the offset
   then. Bounds and dead zones are rectangles.
 - A shake moves the camera, so a background as large as the frame shows
-  its edges unless it's moved along with the camera (Hilltop Hop places its
-  sky by the camera every frame).
+  its edges unless it moves along with the camera (Hilltop Hop's sky is
+  under the camera).
 - Transitions only cover the frame with a color (a fade or a wipe): no
   other shapes, and no blending of one scene's picture into the other.
 - A font file drawn for the first time draws in the default font for that

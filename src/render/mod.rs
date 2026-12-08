@@ -2,13 +2,14 @@
 //!
 //! Rendering is split in two: [`RenderEngine::render`] turns a scene into a
 //! z-sorted queue of draw commands in viewport-relative screen space, and the
-//! caller paints them with [`paint_sprite`] using GPU textures from
-//! [`RenderEngine::get_egui_texture`].
+//! caller paints them with [`paint_sprites`] using the GPU textures
+//! [`RenderEngine::egui_texture_id`] gives.
 
+use crate::fast_hash::{FastMap, FastSet};
 use crate::logger::LOGGER;
 use crate::physics::{ColliderOutline, ColliderShape};
 use crate::scene::{Entity, ParentCache, Scene, Tilemap, WorldTransform};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -452,17 +453,19 @@ pub fn game_view(scene: &Scene, viewport_size: (f32, f32)) -> Option<GameView> {
 #[derive(Clone)]
 pub struct RenderEngine {
     viewport_size: (f32, f32),
-    texture_cache: HashMap<Uuid, TextureInfo>,
+    // (The texture maps are asked for every sprite, every frame: hashed
+    // quickly)
+    texture_cache: FastMap<Uuid, TextureInfo>,
     // GPU-side textures, uploaded once per texture and reused every frame.
     // TextureHandle is an Arc internally, so cloning the engine shares them.
-    egui_textures: HashMap<Uuid, egui::TextureHandle>,
+    egui_textures: FastMap<Uuid, egui::TextureHandle>,
     // Images that failed to load; not retried until the cache is cleared
-    failed_textures: HashSet<Uuid>,
+    failed_textures: FastSet<Uuid>,
     // Invalid `tint` values already reported
     reported_tints: HashSet<String>,
     // Texture ids of image paths: hashing a path into its id every frame,
     // for every sprite, would cost more than drawing it
-    texture_ids: HashMap<PathBuf, Uuid>,
+    texture_ids: FastMap<PathBuf, Uuid>,
     // Cell size of the editor grid, in world units
     grid_size: f32,
     // Draw hidden and inactive entities, faded (the editor's scene view)
@@ -489,11 +492,11 @@ impl RenderEngine {
     pub fn new() -> Self {
         Self {
             viewport_size: (0.0, 0.0),
-            texture_cache: HashMap::new(),
-            egui_textures: HashMap::new(),
-            failed_textures: HashSet::new(),
+            texture_cache: FastMap::default(),
+            egui_textures: FastMap::default(),
+            failed_textures: FastSet::default(),
             reported_tints: HashSet::new(),
-            texture_ids: HashMap::new(),
+            texture_ids: FastMap::default(),
             grid_size: DEFAULT_GRID_SIZE,
             show_hidden: false,
             texture_options: egui::TextureOptions::LINEAR,
@@ -503,8 +506,6 @@ impl RenderEngine {
         }
     }
 
-    /// Set the cell size of [`get_grid_lines`](Self::get_grid_lines), in
-    /// world units; sizes below 1 (or not finite) are ignored.
     /// Draw hidden and inactive entities too, faded to
     /// [`HIDDEN_OPACITY`], so they can be seen and picked while editing.
     /// Off by default: games never show them.
@@ -533,6 +534,8 @@ impl RenderEngine {
         self.texture_options == egui::TextureOptions::NEAREST
     }
 
+    /// Set the cell size of [`get_grid_lines`](Self::get_grid_lines), in
+    /// world units; sizes below 1 (or not finite) are ignored.
     pub fn set_grid_size(&mut self, size: f32) {
         if size.is_finite() && size >= 1.0 {
             self.grid_size = size;
@@ -548,8 +551,6 @@ impl RenderEngine {
         Uuid::new_v5(&Uuid::NAMESPACE_URL, path.to_string_lossy().as_bytes())
     }
 
-    /// Decode (once) the image at `path` and return its cache key, or `None`
-    /// if it can't be loaded. Failures are logged once per path.
     /// The GPU texture of an image file and its size in pixels, loading it
     /// the first time; `None` if it can't be loaded (reported once).
     pub fn image_texture(
@@ -559,8 +560,7 @@ impl RenderEngine {
     ) -> Option<(egui::TextureId, (u32, u32))> {
         let texture_id = self.load_texture(path)?;
         let dimensions = self.texture_cache.get(&texture_id)?.dimensions;
-        let handle = self.get_egui_texture(ctx, texture_id)?;
-        Some((handle.id(), dimensions))
+        Some((self.egui_texture_id(ctx, texture_id)?, dimensions))
     }
 
     /// [`path_to_uuid`](Self::path_to_uuid), cached.
@@ -573,6 +573,8 @@ impl RenderEngine {
         id
     }
 
+    /// Decode (once) the image at `path` and return its cache key, or `None`
+    /// if it can't be loaded. Failures are logged once per path.
     fn load_texture(&mut self, path: &Path) -> Option<Uuid> {
         let texture_id = self.texture_id(path);
         if self.texture_cache.contains_key(&texture_id) {
@@ -815,6 +817,24 @@ impl RenderEngine {
                 })
             })
             .collect()
+    }
+
+    /// The id egui draws a cached texture with, uploading it the first time
+    /// (see [`get_egui_texture`](Self::get_egui_texture)): what painting a
+    /// sprite needs, asked for every sprite, every frame. It doesn't copy the
+    /// texture's handle, as every copy locks egui's texture manager, and
+    /// again when it's dropped.
+    pub fn egui_texture_id(
+        &mut self,
+        ctx: &egui::Context,
+        texture_id: Uuid,
+    ) -> Option<egui::TextureId> {
+        match self.egui_textures.get(&texture_id) {
+            Some(handle) => Some(handle.id()),
+            None => self
+                .get_egui_texture(ctx, texture_id)
+                .map(|handle| handle.id()),
+        }
     }
 
     /// Get (or lazily upload) the GPU texture for a cached texture ID.

@@ -315,11 +315,7 @@ impl EditorApp {
             ui.painter(),
             content_rect.min,
             &render_queue,
-            |id| {
-                self.render_engine
-                    .get_egui_texture(&ctx, id)
-                    .map(|texture| texture.id())
-            },
+            |id| self.render_engine.egui_texture_id(&ctx, id),
         );
 
         // Emitters aren't drawn themselves: a marker shows where they are

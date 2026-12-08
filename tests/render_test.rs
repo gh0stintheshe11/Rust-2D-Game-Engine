@@ -95,6 +95,17 @@ fn test_render_queue_and_texture_cache() {
     assert_eq!(queue[1].screen_size, (8.0, 4.0), "pixel size times zoom");
 
     assert_eq!(renderer.get_memory_usage(), (4 * 2 + 8 * 8) * 4);
+
+    // Painting takes a texture's id: the same, uploaded once, as its handle's
+    let ctx = egui::Context::default();
+    let id = renderer.egui_texture_id(&ctx, queue[0].texture_id);
+    assert!(id.is_some());
+    assert_eq!(renderer.egui_texture_id(&ctx, queue[0].texture_id), id);
+    let handle = renderer.get_egui_texture(&ctx, queue[0].texture_id);
+    assert_eq!(handle.map(|handle| handle.id()), id);
+    assert_ne!(renderer.egui_texture_id(&ctx, queue[1].texture_id), id);
+    assert_eq!(renderer.egui_texture_id(&ctx, Uuid::new_v4()), None);
+
     renderer.clear_cache();
     assert_eq!(renderer.get_memory_usage(), 0);
 }

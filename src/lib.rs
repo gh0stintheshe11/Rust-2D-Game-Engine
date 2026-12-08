@@ -15,6 +15,7 @@
 //! | [`logger`] | In-memory log shown in the editor console |
 
 pub mod audio;
+mod fast_hash;
 pub mod input;
 pub mod logger;
 pub mod physics;

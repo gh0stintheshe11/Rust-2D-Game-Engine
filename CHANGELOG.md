@@ -110,6 +110,11 @@ versions may contain breaking changes).
 
 ### Changed
 
+- Painting sprites takes about a third less time: 2000 sprites cost
+  0.20 ms of CPU a frame instead of 0.32 ms in 0.8.0 (the frame bench), as
+  the render engine's texture tables hash quickly and painting takes
+  texture ids (`RenderEngine::egui_texture_id`) instead of copying egui's
+  texture handles, which locks egui's texture manager each time.
 - Hilltop Hop uses the new script features: each checkpoint keeps its
   state in `self`, tells the player where to come back with `send`, and
   shows "Checkpoint!" over its flag, drawn in the world on a box fitted
