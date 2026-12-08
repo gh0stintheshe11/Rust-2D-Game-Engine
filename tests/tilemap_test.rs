@@ -1,7 +1,8 @@
 //! Tilemaps: the grid of tiles, and how scene files store it.
 
 use rust_2d_game_engine::scene::{
-    Entity, MAX_TILEMAP_COORDINATE, MAX_TILEMAP_SIDE, TileAnimation, TileCollision, Tilemap,
+    Entity, MAX_TERRAINS, MAX_TILEMAP_COORDINATE, MAX_TILEMAP_SIDE, TerrainTile, TileAnimation,
+    TileCollision, TileNeighbors, Tilemap,
 };
 use std::path::PathBuf;
 
@@ -390,4 +391,352 @@ fn test_tiles_can_be_animated() {
     map.set_tile_animation(4, None);
     let json = serde_json::to_value(&map).unwrap();
     assert!(json.get("animations").is_none(), "{}", json);
+}
+
+/// Neighbors by name: `"right down"`.
+fn neighbors(names: &str) -> TileNeighbors {
+    names
+        .split_whitespace()
+        .fold(TileNeighbors::NONE, |found, name| {
+            let (neighbor, ..) = TileNeighbors::DIRECTIONS
+                .iter()
+                .find(|(_, known, _)| *known == name)
+                .unwrap_or_else(|| panic!("no neighbor {}", name));
+            found.with(*neighbor)
+        })
+}
+
+/// A "ground" terrain like a tileset's 3 x 3 block of edges and corners
+/// around the middle, with an inner corner (the ground beyond its top-left
+/// corner missing) and a tile on its own: tiles 0 to 10.
+fn ground(map: &mut Tilemap) -> usize {
+    let terrain = map.add_terrain("ground").unwrap();
+    let tiles = [
+        "right down_right down",                                    // 0 top-left
+        "left right down_left down down_right",                     // 1 top
+        "left down_left down",                                      // 2 top-right
+        "up up_right right down_right down",                        // 3 left
+        "up up_right right down_right down down_left left up_left", // 4 middle
+        "up up_left left down_left down",                           // 5 right
+        "up up_right right",                                        // 6 bottom-left
+        "left up_left up up_right right",                           // 7 bottom
+        "left up_left up",                                          // 8 bottom-right
+        "up up_right right down_right down down_left left",         // 9 inner corner
+        "",                                                         // 10 alone
+    ];
+    for (tile, names) in tiles.iter().enumerate() {
+        map.set_terrain_tile(
+            terrain,
+            tile as u32,
+            Some(TerrainTile::Fits(neighbors(names))),
+        )
+        .unwrap();
+    }
+    terrain
+}
+
+/// The tiles of `columns` x `rows` cells from (0, 0), a row per string.
+fn picture(map: &Tilemap, columns: i32, rows: i32) -> Vec<String> {
+    (0..rows)
+        .map(|row| {
+            (0..columns)
+                .map(|column| {
+                    map.get(column, row)
+                        .map_or(".".to_string(), |t| t.to_string())
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
+#[test]
+fn test_neighbors_leave_out_corners_that_dont_matter() {
+    // A corner counts where the ground goes on along both sides beside it
+    assert_eq!(
+        neighbors("up up_right right down_left").reduced(),
+        neighbors("up up_right right")
+    );
+    assert_eq!(TileNeighbors::ALL.reduced(), TileNeighbors::ALL);
+    assert_eq!(
+        neighbors("up_left down_right").reduced(),
+        TileNeighbors::NONE
+    );
+    let some = neighbors("up left");
+    assert!(some.contains(TileNeighbors::UP) && !some.contains(TileNeighbors::RIGHT));
+    assert_eq!(some.toggled(TileNeighbors::UP), TileNeighbors::LEFT);
+    assert_eq!(some.without(TileNeighbors::LEFT), TileNeighbors::UP);
+    assert_eq!(TileNeighbors::from_bits(some.bits()), some);
+}
+
+#[test]
+fn test_terrains_pick_the_tile_that_fits_the_neighbors() {
+    let mut map = tilemap();
+    let terrain = ground(&mut map);
+    assert_eq!(map.terrain_index("ground"), Some(terrain));
+    assert_eq!(
+        map.tile_terrain(4),
+        Some((terrain, TerrainTile::Fits(TileNeighbors::ALL)))
+    );
+    assert_eq!(map.tile_terrain(11), None);
+
+    // A block: its corners, edges and middle
+    let changed = map
+        .fill_rect_terrain((0, 3), (0, 2), Some(terrain))
+        .unwrap();
+    assert_eq!(changed.len(), 12);
+    assert_eq!(picture(&map, 4, 3), vec!["0 1 1 2", "3 4 4 5", "6 7 7 8"]);
+
+    // A cell on its own, and one ground cell taken out of the block: the
+    // cells around it fit it again, the one past its corner as an inner
+    // corner
+    map.paint_terrain(&[(6, 0)], Some(terrain)).unwrap();
+    assert_eq!(map.get(6, 0), Some(10));
+    let changed = map.paint_terrain(&[(0, 0)], None).unwrap();
+    assert_eq!(picture(&map, 4, 3), vec![". 0 1 2", "0 9 4 5", "6 7 7 8"]);
+    assert_eq!(
+        changed,
+        vec![(0, 0), (1, 0), (0, 1), (1, 1)],
+        "the cells that changed, row by row"
+    );
+
+    // Painting it back makes the block again
+    map.paint_terrain(&[(0, 0)], Some(terrain)).unwrap();
+    assert_eq!(picture(&map, 4, 3), vec!["0 1 1 2", "3 4 4 5", "6 7 7 8"]);
+    // ...and painting what's there already changes nothing
+    assert_eq!(map.paint_terrain(&[(1, 1)], Some(terrain)), Ok(Vec::new()));
+
+    // A tile set by hand keeps its place as long as it fits as well: a
+    // second middle tile stays where it was put
+    map.set_terrain_tile(terrain, 11, Some(TerrainTile::Fits(TileNeighbors::ALL)))
+        .unwrap();
+    map.set(2, 1, Some(11)).unwrap();
+    map.paint_terrain(&[(4, 1)], Some(terrain)).unwrap();
+    assert_eq!(map.get(2, 1), Some(11));
+    // New cells get the lowest numbered tile that fits: a row below makes
+    // the bottom row middles
+    map.fill_rect_terrain((0, 3), (3, 3), Some(terrain))
+        .unwrap();
+    assert_eq!(
+        picture(&map, 5, 4)[1..].to_vec(),
+        vec!["3 4 11 4 10", "3 4 4 5 .", "6 7 7 8 ."]
+    );
+}
+
+#[test]
+fn test_terrains_only_fit_to_their_own_tiles() {
+    let mut map = tilemap();
+    let ground = ground(&mut map);
+    let water = map.add_terrain("water").unwrap();
+    // Water: tiles 20 (on its own) and 21 (with water on its left)
+    map.set_terrain_tile(water, 20, Some(TerrainTile::Fits(TileNeighbors::NONE)))
+        .unwrap();
+    map.set_terrain_tile(water, 21, Some(TerrainTile::Fits(neighbors("left"))))
+        .unwrap();
+    map.fill_rect_terrain((0, 1), (0, 0), Some(ground)).unwrap();
+    map.fill_rect_terrain((2, 3), (0, 0), Some(water)).unwrap();
+    // Ground and water side by side don't join: the ground's right end
+    // and the water's left are their ends
+    assert_eq!(picture(&map, 4, 1), vec!["10 10 20 21"]);
+    // (With only ends and lone tiles, a strip of ground is lone tiles)
+    assert_eq!(map.get(2, 0), Some(20));
+
+    // Painting water over ground fits the ground left alone
+    map.paint_terrain(&[(1, 0)], Some(water)).unwrap();
+    assert_eq!(picture(&map, 4, 1), vec!["10 20 21 21"]);
+
+    // A tile is one terrain's at most: given to water, ground loses it
+    map.set_terrain_tile(water, 10, Some(TerrainTile::Joins))
+        .unwrap();
+    assert_eq!(map.tile_terrain(10), Some((water, TerrainTile::Joins)));
+    map.set_terrain_tile(water, 10, None).unwrap();
+    assert_eq!(map.tile_terrain(10), None);
+}
+
+#[test]
+fn test_terrain_buckets_and_rectangles() {
+    let mut map = tilemap();
+    let terrain = ground(&mut map);
+    // A ring of brick (tile 30) with empty cells inside
+    map.fill_rect((0, 4), (0, 4), Some(30)).unwrap();
+    map.fill_rect((1, 3), (1, 3), None).unwrap();
+    let changed = map.flood_fill_terrain(2, 2, Some(terrain)).unwrap();
+    assert_eq!(changed.len(), 9, "the empty cells inside");
+    assert_eq!(
+        picture(&map, 5, 5)[1..4].to_vec(),
+        vec!["30 0 1 2 30", "30 3 4 5 30", "30 6 7 8 30"]
+    );
+    // The bucket fills a terrain's cells, whatever their tiles: emptying
+    // the ground leaves the ring
+    let emptied = map.flood_fill_terrain(1, 1, None).unwrap();
+    assert_eq!(emptied.len(), 9);
+    assert_eq!(map.tile_count(), 16);
+    assert_eq!(map.flood_fill_terrain(9, 9, Some(terrain)), Ok(Vec::new()));
+
+    // Emptying a rectangle reaches only the grid; painting one larger than
+    // a tilemap can be changes nothing
+    assert_eq!(
+        map.fill_rect_terrain((-50, 50), (-50, 50), None)
+            .unwrap()
+            .len(),
+        16
+    );
+    let side = MAX_TILEMAP_SIDE as i32;
+    assert!(
+        map.fill_rect_terrain((0, side), (0, 0), Some(terrain))
+            .is_err()
+    );
+    assert_eq!(map.tile_count(), 0);
+}
+
+#[test]
+fn test_terrains_are_named_and_kept_in_scene_files() {
+    let mut map = tilemap();
+    // Painting needs a terrain with tiles
+    assert!(map.paint_terrain(&[(0, 0)], Some(0)).is_err());
+    let terrain = map.add_terrain("grass").unwrap();
+    assert!(
+        map.paint_terrain(&[(0, 0)], Some(terrain)).is_err(),
+        "no tiles yet"
+    );
+    assert!(map.add_terrain("grass").is_err(), "taken");
+    assert!(map.add_terrain("  ").is_err(), "blank");
+    assert!(map.add_terrain(&"x".repeat(65)).is_err(), "too long");
+    let all = Some(TerrainTile::Fits(TileNeighbors::ALL));
+    assert!(map.set_terrain_tile(5, 0, all).is_err());
+    assert!(map.set_terrain_tile(terrain, u32::MAX, all).is_err());
+    // A tile joining it isn't enough to paint with
+    map.set_terrain_tile(terrain, 9, Some(TerrainTile::Joins))
+        .unwrap();
+    assert!(map.paint_terrain(&[(0, 0)], Some(terrain)).is_err());
+    map.set_terrain_tile(terrain, 7, Some(TerrainTile::Fits(neighbors("left right"))))
+        .unwrap();
+    let dirt = map.add_terrain("dirt").unwrap();
+    assert!(map.rename_terrain(dirt, "grass").is_err(), "taken");
+    map.rename_terrain(dirt, "mud").unwrap();
+    map.rename_terrain(dirt, "mud").unwrap();
+    assert_eq!(map.terrains()[dirt].name(), "mud");
+    map.set(0, 0, Some(7)).unwrap();
+
+    // Scene files list the terrains, and each tile's neighbors by name
+    let json = serde_json::to_value(&map).unwrap();
+    assert_eq!(
+        json["terrains"],
+        serde_json::json!([
+            {"name": "grass", "tiles": {"7": ["right", "left"]}, "joining": [9]},
+            {"name": "mud", "tiles": {}},
+        ])
+    );
+    let loaded: Tilemap = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(loaded, map);
+    // A file a person wrote may have mistakes
+    for (path, value) in [
+        ("/terrains/0/tiles/7", serde_json::json!(["sideways"])),
+        ("/terrains/1/name", serde_json::json!("grass")),
+        ("/terrains/1/name", serde_json::json!("")),
+        ("/terrains/1/tiles", serde_json::json!({"7": []})),
+        ("/terrains/0/joining", serde_json::json!([7])),
+    ] {
+        let mut bad = json.clone();
+        *bad.pointer_mut(path).unwrap() = value.clone();
+        assert!(
+            serde_json::from_value::<Tilemap>(bad).is_err(),
+            "{} = {}",
+            path,
+            value
+        );
+    }
+    let mut many = json.clone();
+    many["terrains"] = serde_json::Value::Array(
+        (0..=MAX_TERRAINS)
+            .map(|n| serde_json::json!({"name": n.to_string()}))
+            .collect(),
+    );
+    assert!(serde_json::from_value::<Tilemap>(many).is_err());
+
+    // Removing a terrain leaves the cells with their tiles
+    assert!(map.remove_terrain(terrain));
+    assert!(!map.remove_terrain(5));
+    assert_eq!(map.terrain_index("mud"), Some(0));
+    assert_eq!(map.get(0, 0), Some(7));
+    let json = serde_json::to_value(&map).unwrap();
+    map.remove_terrain(0);
+    let json_without = serde_json::to_value(&map).unwrap();
+    assert!(json.get("terrains").is_some() && json_without.get("terrains").is_none());
+}
+
+#[test]
+fn test_patterns_fill_rectangles_and_regions() {
+    let mut map = tilemap();
+    // A 2 x 2 pattern repeated from (1, 1)
+    let pattern = |column: i32, row: i32| {
+        Some((column - 1).rem_euclid(2) as u32 + 10 * (row - 1).rem_euclid(2) as u32)
+    };
+    let changed = map.fill_rect_with((1, 3), (1, 2), pattern).unwrap();
+    assert_eq!(changed.len(), 6);
+    assert_eq!(
+        picture(&map, 4, 3),
+        vec![". . . .", ". 0 1 0", ". 10 11 10"]
+    );
+    // Cells holding what they get already don't change
+    assert_eq!(
+        map.fill_rect_with((1, 1), (1, 1), |_, _| Some(0)),
+        Ok(Vec::new())
+    );
+    // Too large, or too large a tile: nothing changes
+    let side = MAX_TILEMAP_SIDE as i32;
+    assert!(
+        map.fill_rect_with((0, side), (0, 0), |_, _| Some(1))
+            .is_err()
+    );
+    assert!(
+        map.fill_rect_with((5, 6), (0, 0), |_, _| Some(u32::MAX))
+            .is_err()
+    );
+    assert_eq!(
+        (map.tile_count(), map.grid_bounds()),
+        (6, Some(((1, 1), (3, 2))))
+    );
+
+    // A bucket with a pattern: the cells holding 0 connected to (1, 1)
+    map.set(1, 2, Some(0)).unwrap();
+    let changed = map
+        .flood_fill_with(1, 1, |column, row| Some(100 + (column + row) as u32))
+        .unwrap();
+    assert_eq!(changed, vec![(1, 1), (1, 2)], "the cell clicked first");
+    assert_eq!(
+        picture(&map, 4, 3)[1..].to_vec(),
+        vec![". 102 1 0", ". 103 11 10"]
+    );
+}
+
+#[test]
+fn test_joining_tiles_count_as_the_terrain_and_stay() {
+    let mut map = tilemap();
+    let terrain = ground(&mut map);
+    // A slope (tile 20) placed by hand at the block's top-left corner,
+    // joining the ground
+    map.set_terrain_tile(terrain, 20, Some(TerrainTile::Joins))
+        .unwrap();
+    map.fill_rect_terrain((0, 3), (0, 2), Some(terrain))
+        .unwrap();
+    map.set(0, 0, Some(20)).unwrap();
+    map.paint_terrain(&[(4, 2)], None).unwrap();
+    // Fitted again, the block is whole around the slope, which stays
+    let cells: Vec<(i32, i32)> = map.tiles().map(|(cell, _)| cell).collect();
+    map.paint_terrain(&cells, Some(terrain)).unwrap();
+    assert_eq!(picture(&map, 4, 3), vec!["20 1 1 2", "3 4 4 5", "6 7 7 8"]);
+    // Next to an empty corner instead, the cell below shows an edge
+    map.paint_terrain(&[(0, 0)], None).unwrap();
+    assert_eq!(picture(&map, 4, 2), vec![". 0 1 2", "0 9 4 5"]);
+    // Painting the terrain over a joining tile keeps it; the eraser and
+    // other terrains replace it
+    map.set(0, 0, Some(20)).unwrap();
+    assert_eq!(
+        map.paint_terrain(&[(0, 0)], Some(terrain)).unwrap().len(),
+        3
+    );
+    assert_eq!(map.get(0, 0), Some(20));
+    // (The bucket spreads through it like the terrain's other tiles)
+    assert_eq!(map.flood_fill_terrain(0, 0, None).unwrap().len(), 12);
 }

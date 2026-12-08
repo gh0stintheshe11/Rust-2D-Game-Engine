@@ -435,6 +435,16 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
                 "Paint bucket: the cell and every cell connected to it holding the same, within the tiles' bounds; returns how many changed",
             ),
             (
+                "set_terrain",
+                "set_terrain(scene_id, tilemap_id, column, row, \"ground\")",
+                "Paint a cell with a terrain of the tilemap (nil empties it); the terrain's tiles around it fit themselves to it (dig, build); returns how many cells changed",
+            ),
+            (
+                "get_terrain",
+                "get_terrain(scene_id, tilemap_id, column, row)",
+                "Name of the terrain whose tile the cell holds, or nil",
+            ),
+            (
                 "get_tile_cell",
                 "get_tile_cell(scene_id, tilemap_id, x, y)",
                 "column, row of the cell containing a world position",

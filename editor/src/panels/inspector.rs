@@ -5,8 +5,8 @@ use rust_2d_game_engine::audio::AudioEngine;
 use rust_2d_game_engine::logger::LOGGER;
 use rust_2d_game_engine::render::{ONE_WAY_OUTLINE_COLOR, parse_frames, sheet_frame};
 use rust_2d_game_engine::scene::{
-    AttributeType, AttributeValue, Entity, TileAnimation, TileCollision, Tilemap,
-    attribute_presets, validate_tag,
+    AttributeType, AttributeValue, Entity, TerrainTile, TileAnimation, TileCollision,
+    TileNeighbors, Tilemap, attribute_presets, validate_tag,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -60,6 +60,37 @@ const MAX_PALETTE_TILES: u32 = 512;
 /// Side of a tile button in the palette, in points.
 const PALETTE_TILE_SIZE: f32 = 32.0;
 
+/// Side of a tile in the palette while a terrain's tiles are edited, in
+/// points: its thirds are clicked.
+const PALETTE_TERRAIN_TILE_SIZE: f32 = 48.0;
+
+/// Color of the outline around the brush's tiles in the palette.
+const PALETTE_SELECTION_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 210, 60);
+
+/// Colors standing for a tilemap's terrains, in turn.
+const TERRAIN_COLORS: [egui::Color32; 6] = [
+    egui::Color32::from_rgb(90, 200, 90),
+    egui::Color32::from_rgb(235, 150, 60),
+    egui::Color32::from_rgb(80, 160, 240),
+    egui::Color32::from_rgb(220, 90, 200),
+    egui::Color32::from_rgb(240, 220, 70),
+    egui::Color32::from_rgb(120, 220, 220),
+];
+
+/// The color standing for a tilemap's terrain.
+fn terrain_color(terrain: usize) -> egui::Color32 {
+    TERRAIN_COLORS[terrain % TERRAIN_COLORS.len()]
+}
+
+/// A terrain's name being typed, and why it was refused.
+struct TerrainRename {
+    terrain: usize,
+    text: String,
+    /// The field takes the focus when it shows up
+    focus: bool,
+    error: Option<String>,
+}
+
 pub struct Inspector {
     editing: Option<FieldEdit>,
     new_attribute: Option<NewAttribute>,
@@ -77,6 +108,14 @@ pub struct Inspector {
     tileset_preview: Option<(PathBuf, ImagePreview)>,
     // The brush tile's animation frames being typed, and why they were refused
     tile_animation_text: Option<TileAnimationText>,
+    // Where the palette showed each tile last frame
+    palette_rects: Vec<(u32, egui::Rect)>,
+    // Tiles dragged across in the palette: the first and the one under the
+    // pointer
+    palette_drag: Option<(u32, u32)>,
+    // Clicking palette tiles edits the terrain chosen as the brush
+    editing_terrain_tiles: bool,
+    terrain_rename: Option<TerrainRename>,
     // Snippet queued for the script editor (clicking an attribute name)
     pending_script_insert: Option<String>,
     // The selected entity's tags being typed, and why they were refused
@@ -111,10 +150,23 @@ impl Inspector {
             preview_audio_duration: None,
             tileset_preview: None,
             tile_animation_text: None,
+            palette_rects: Vec::new(),
+            palette_drag: None,
+            editing_terrain_tiles: false,
+            terrain_rename: None,
             pending_script_insert: None,
             tags_text: None,
             tags_error: None,
         }
+    }
+
+    /// Where the palette showed a tile of the tileset last frame.
+    #[cfg(test)]
+    pub(crate) fn palette_tile_rect(&self, tile: u32) -> Option<egui::Rect> {
+        self.palette_rects
+            .iter()
+            .find(|(number, _)| *number == tile)
+            .map(|(_, rect)| *rect)
     }
 
     /// Forget everything tied to the open project (e.g. when another one
@@ -130,6 +182,10 @@ impl Inspector {
         self.preview_audio_duration = None;
         self.tileset_preview = None;
         self.tile_animation_text = None;
+        self.palette_rects.clear();
+        self.palette_drag = None;
+        self.editing_terrain_tiles = false;
+        self.terrain_rename = None;
         self.pending_script_insert = None;
         self.tags_text = None;
         self.tags_error = None;
@@ -145,6 +201,8 @@ impl Inspector {
             self.commit_pending_edit(gui_state);
             self.new_attribute = None;
             self.delete_mode = false;
+            self.palette_drag = None;
+            self.terrain_rename = None;
             self.shown_entity = selected_entity;
         }
 
@@ -622,7 +680,8 @@ impl Inspector {
             ui.horizontal(|ui| {
                 ui.toggle_value(painting, "🖌 Paint")
                     .on_hover_text(
-                        "Left-drag in the viewport to paint with the selected tile; Esc stops",
+                        "Left-drag in the viewport to paint with the brush (a tile, tiles dragged \
+                         across in the palette, a terrain or an eraser); Esc stops",
                     )
                     .on_disabled_hover_text("Choose a tileset first");
                 if ui
@@ -635,6 +694,7 @@ impl Inspector {
             ui.horizontal(|ui| {
                 let hints = [
                     "Left-drag across cells",
+                    "Left-drag from one end to the other",
                     "Left-drag from one corner to the other",
                     "Click a cell: it and every cell connected to it holding the same, within \
                      the tiles' bounds",
@@ -652,8 +712,146 @@ impl Inspector {
             });
         });
         self.show_tile_palette(ui, ctx, tilemap, brush);
+        self.show_terrains(ui, tilemap, brush);
         self.show_tile_collision(ui, tilemap, *brush);
         self.show_tile_animation(ui, tilemap, *brush);
+    }
+
+    /// The tilemap's terrains, each a brush, renamed and removed here; a new
+    /// one; the terrain eraser; and editing the chosen terrain's tiles in
+    /// the palette.
+    fn show_terrains(&mut self, ui: &mut egui::Ui, tilemap: &mut Tilemap, brush: &mut TileBrush) {
+        if tilemap.tileset.as_os_str().is_empty() {
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.label("Terrains").on_hover_text(
+                "Tiles that fit together, like ground with its edges and corners: painting a \
+                 terrain gives each cell the terrain's tile that fits the cells around it",
+            );
+            if ui
+                .button("➕ Terrain")
+                .on_hover_text("A new terrain; then click its tiles in the palette")
+                .clicked()
+            {
+                let name = (1..=tilemap.terrains().len() + 1)
+                    .map(|number| format!("terrain {}", number))
+                    .find(|name| tilemap.terrain_index(name).is_none())
+                    .unwrap_or_default();
+                match tilemap.add_terrain(&name) {
+                    Ok(terrain) => {
+                        *brush = TileBrush::Terrain(terrain);
+                        self.editing_terrain_tiles = true;
+                        self.data_updated = true;
+                    }
+                    Err(e) => LOGGER.warning(format!("Can't add a terrain: {}", e)),
+                }
+            }
+        });
+        let mut removed = None;
+        let mut renamed = None;
+        for terrain in 0..tilemap.terrains().len() {
+            ui.horizontal(|ui| {
+                let (swatch, _) =
+                    ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(swatch, 2.0, terrain_color(terrain));
+                if let Some(rename) = self
+                    .terrain_rename
+                    .as_mut()
+                    .filter(|rename| rename.terrain == terrain)
+                {
+                    let field =
+                        ui.add(egui::TextEdit::singleline(&mut rename.text).desired_width(140.0));
+                    if rename.focus {
+                        field.request_focus();
+                        rename.focus = false;
+                    }
+                    if field.lost_focus() {
+                        renamed = Some((terrain, rename.text.trim().to_string()));
+                    }
+                    return;
+                }
+                let name = tilemap.terrains()[terrain].name().to_string();
+                let label = if tilemap.terrains()[terrain].is_empty() {
+                    format!("{} (no tiles yet)", name)
+                } else {
+                    name.clone()
+                };
+                if ui
+                    .selectable_label(*brush == TileBrush::Terrain(terrain), label)
+                    .on_hover_text("Paint with this terrain")
+                    .clicked()
+                {
+                    *brush = TileBrush::Terrain(terrain);
+                }
+                if ui.small_button("✏").on_hover_text("Rename").clicked() {
+                    self.terrain_rename = Some(TerrainRename {
+                        terrain,
+                        text: name,
+                        focus: true,
+                        error: None,
+                    });
+                }
+                if ui
+                    .small_button("🗑")
+                    .on_hover_text("Remove the terrain; the cells keep their tiles")
+                    .clicked()
+                {
+                    removed = Some(terrain);
+                }
+            });
+        }
+        if let Some((terrain, name)) = renamed {
+            match tilemap.rename_terrain(terrain, &name) {
+                Ok(()) => {
+                    self.terrain_rename = None;
+                    self.data_updated = true;
+                }
+                Err(e) => {
+                    if let Some(rename) = self.terrain_rename.as_mut() {
+                        rename.error = Some(e);
+                    }
+                }
+            }
+        }
+        if let Some(error) = self.terrain_rename.as_ref().and_then(|r| r.error.as_ref()) {
+            ui.colored_label(egui::Color32::RED, error);
+        }
+        if let Some(terrain) = removed {
+            tilemap.remove_terrain(terrain);
+            // The terrains after it moved up
+            *brush = match *brush {
+                TileBrush::Terrain(chosen) if chosen == terrain => TileBrush::Tile(0),
+                TileBrush::Terrain(chosen) if chosen > terrain => TileBrush::Terrain(chosen - 1),
+                other => other,
+            };
+            self.terrain_rename = None;
+            self.data_updated = true;
+        }
+        if tilemap.terrains().is_empty() {
+            return;
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .selectable_label(*brush == TileBrush::TerrainEraser, "Terrain eraser")
+                .on_hover_text("Empties cells, and fits the terrain tiles around them again")
+                .clicked()
+            {
+                *brush = TileBrush::TerrainEraser;
+            }
+            let chosen = matches!(*brush, TileBrush::Terrain(_));
+            ui.add_enabled_ui(chosen, |ui| {
+                ui.toggle_value(&mut self.editing_terrain_tiles, "Edit tiles")
+                    .on_hover_text(
+                        "Click tiles in the palette: a tile's middle puts it in the terrain, \
+                         makes it join the terrain (counted as the terrain, never painted: a \
+                         slope), or takes it out; its edges and corners mark the neighbors it \
+                         connects to (where the terrain goes on)",
+                    )
+                    .on_disabled_hover_text("Choose a terrain first");
+            });
+        });
     }
 
     /// The brush tile's animation: frames typed like a sprite animation's
@@ -771,12 +969,16 @@ impl Inspector {
         });
     }
 
-    /// The tileset's tiles as buttons; clicking one makes it the brush.
+    /// The tileset's tiles, laid out as in the tileset. Clicking one makes
+    /// it the brush, dragging across several a stamp of them. While a
+    /// terrain's tiles are edited, clicking a tile's middle puts it in the
+    /// terrain or takes it out, and its edges and corners mark the neighbors
+    /// it connects to.
     fn show_tile_palette(
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-        tilemap: &Tilemap,
+        tilemap: &mut Tilemap,
         brush: &mut TileBrush,
     ) {
         if tilemap.tileset.as_os_str().is_empty() {
@@ -791,77 +993,171 @@ impl Inspector {
         let columns = (image_size.0 / tilemap.tile_size.0).max(1);
         let rows = (image_size.1 / tilemap.tile_size.1).max(1);
         let count = columns.saturating_mul(rows);
-        // The brush is one of this tileset's tiles (it may come from a
-        // larger one)
-        if matches!(*brush, TileBrush::Tile(number) if number >= count) {
+        // The brush is one of this tilemap's tiles, stamps or terrains (it
+        // may come from another one), and the terrain eraser goes with the
+        // last terrain
+        let stale = match *brush {
+            TileBrush::Tile(number) => number >= count,
+            TileBrush::Stamp(stamp) => !stamp.fits(columns, count),
+            TileBrush::Terrain(terrain) => terrain >= tilemap.terrains().len(),
+            TileBrush::TerrainEraser => tilemap.terrains().is_empty(),
+            TileBrush::Eraser => false,
+        };
+        if stale {
             *brush = TileBrush::Tile(0);
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
-            for number in 0..count.min(MAX_PALETTE_TILES) {
-                let (uv, _) = sheet_frame(image_size, tile, number as i64);
-                let image =
-                    egui::Image::new((texture.id(), egui::Vec2::splat(PALETTE_TILE_SIZE))).uv(uv);
-                let selected = *brush == TileBrush::Tile(number);
-                let collision = tilemap.tile_collision(number);
-                let response = ui
-                    .add(egui::Button::image(image).selected(selected))
-                    .on_hover_text(format!("Tile {} · {}", number, collision_label(collision)));
-                if response.clicked() {
-                    *brush = TileBrush::Tile(number);
-                }
-                // Animated tiles are marked with a small triangle ("play")
-                if tilemap.tile_animation(number).is_some() {
-                    let corner = response.rect.shrink(4.0).right_bottom();
-                    ui.painter().add(egui::Shape::convex_polygon(
-                        vec![
-                            corner + egui::vec2(-7.0, -8.0),
-                            corner + egui::vec2(0.0, -4.0),
-                            corner + egui::vec2(-7.0, 0.0),
-                        ],
-                        ANIMATED_TILE_COLOR,
-                        egui::Stroke::NONE,
-                    ));
-                }
-                // Tiles that aren't solid are marked: one-way ones with
-                // their top edge, as in collider outlines, slopes with their
-                // line
-                let rect = response.rect.shrink(3.0);
-                match collision {
-                    TileCollision::Solid => {}
-                    TileCollision::OneWay => {
-                        ui.painter().line_segment(
-                            [rect.left_top(), rect.right_top()],
-                            egui::Stroke::new(2.0, ONE_WAY_OUTLINE_COLOR),
-                        );
-                    }
-                    TileCollision::Passable => {
-                        let corners = [
-                            rect.left_top(),
-                            rect.right_top(),
-                            rect.right_bottom(),
-                            rect.left_bottom(),
-                            rect.left_top(),
-                        ];
-                        ui.painter().extend(egui::Shape::dashed_line(
-                            &corners,
-                            egui::Stroke::new(1.0, egui::Color32::LIGHT_GRAY),
-                            3.0,
-                            3.0,
-                        ));
-                    }
-                    slope => {
-                        if let Some([left, right]) = slope.surface() {
-                            let at = |(x, y): (f32, f32)| rect.lerp_inside(egui::vec2(x, y));
-                            ui.painter().line_segment(
-                                [at(left), at(right)],
-                                egui::Stroke::new(2.0, SLOPE_MARK_COLOR),
+        let editing = match *brush {
+            TileBrush::Terrain(terrain) if self.editing_terrain_tiles => Some(terrain),
+            _ => None,
+        };
+        let side = if editing.is_some() {
+            PALETTE_TERRAIN_TILE_SIZE
+        } else {
+            PALETTE_TILE_SIZE
+        };
+        let shown = count.min(MAX_PALETTE_TILES);
+        let mut rects = Vec::with_capacity(shown as usize);
+        // A tile pressed (to select from), or clicked in a terrain's third
+        let mut pressed = None;
+        let mut clicked = None;
+        let area = egui::ScrollArea::horizontal()
+            .id_salt("tile_palette")
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+                for row in 0..shown.div_ceil(columns) {
+                    ui.horizontal(|ui| {
+                        let first = row * columns;
+                        for number in first..(first + columns).min(shown) {
+                            let (rect, response) = ui.allocate_exact_size(
+                                egui::Vec2::splat(side),
+                                egui::Sense::click_and_drag(),
                             );
+                            let (uv, _) = sheet_frame(image_size, tile, number as i64);
+                            ui.painter()
+                                .image(texture.id(), rect, uv, egui::Color32::WHITE);
+                            mark_palette_tile(ui.painter(), rect, tilemap, number, editing);
+                            if response.hovered() {
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    2.0,
+                                    egui::Stroke::new(1.0, egui::Color32::WHITE),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            if editing.is_some() {
+                                if response.clicked()
+                                    && let Some(pos) = response.interact_pointer_pos()
+                                {
+                                    clicked = Some((number, neighbor_at(rect, pos)));
+                                }
+                            } else if response.is_pointer_button_down_on()
+                                && ui.input(|i| i.pointer.primary_pressed())
+                            {
+                                pressed = Some(number);
+                            }
+                            rects.push((number, rect));
+                            let collision = collision_label(tilemap.tile_collision(number));
+                            let terrain = tilemap
+                                .tile_terrain(number)
+                                .map_or(String::new(), |(terrain, _)| {
+                                    format!(" · {}", tilemap.terrains()[terrain].name())
+                                });
+                            response.on_hover_text(if editing.is_some() {
+                                format!(
+                                    "Tile {}{} · its middle puts it in the terrain, makes it \
+                                     join the terrain (counted as the terrain, never painted: a \
+                                     slope) or takes it out; its edges and corners mark the \
+                                     neighbors it connects to",
+                                    number, terrain
+                                )
+                            } else {
+                                format!("Tile {} · {}{}", number, collision, terrain)
+                            });
                         }
-                    }
+                    });
                 }
+            });
+        let painter = ui.painter().with_clip_rect(area.inner_rect);
+        let span = |first: u32, last: u32| {
+            let rect = |number: u32| {
+                rects
+                    .iter()
+                    .find(|(shown, _)| *shown == number)
+                    .map(|(_, rect)| *rect)
+            };
+            Some(rect(first)?.union(rect(last)?))
+        };
+
+        // A tile clicked while a terrain's tiles are edited: its middle puts
+        // it in the terrain, then makes it join the terrain, then takes it
+        // out; an edge or a corner, the neighbor it connects to
+        if let (Some(terrain), Some((number, neighbor))) = (editing, clicked) {
+            let kind = tilemap
+                .terrains()
+                .get(terrain)
+                .and_then(|chosen| chosen.tile(number));
+            let new = match (neighbor, kind) {
+                (None, None) => Some(TerrainTile::Fits(TileNeighbors::NONE)),
+                (None, Some(TerrainTile::Fits(_))) => Some(TerrainTile::Joins),
+                (None, Some(TerrainTile::Joins)) => None,
+                (Some(neighbor), Some(TerrainTile::Fits(connects))) => {
+                    Some(TerrainTile::Fits(connects.toggled(neighbor)))
+                }
+                (Some(neighbor), _) => Some(TerrainTile::Fits(neighbor)),
+            };
+            match tilemap.set_terrain_tile(terrain, number, new) {
+                Ok(()) => self.data_updated = true,
+                Err(e) => LOGGER.warning(format!("Can't change the terrain: {}", e)),
             }
-        });
+        }
+
+        // Dragging across tiles: the tile under the pointer is the other
+        // corner of the stamp; let go, it's the brush
+        if let Some(number) = pressed {
+            self.palette_drag = Some((number, number));
+        }
+        if let Some((first, _)) = self.palette_drag {
+            if let Some(pointer) = ui.input(|i| i.pointer.latest_pos())
+                && let Some((number, _)) = rects.iter().find(|(_, rect)| rect.contains(pointer))
+            {
+                self.palette_drag = Some((first, *number));
+            }
+            let (first, last) = self.palette_drag.unwrap_or((first, first));
+            if ui.input(|i| i.pointer.primary_down()) {
+                let corners = selection_corners(first, last, columns);
+                if let Some(rect) = span(corners.0, corners.1) {
+                    painter.rect_stroke(
+                        rect,
+                        2.0,
+                        egui::Stroke::new(2.0, PALETTE_SELECTION_COLOR),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+            } else {
+                *brush = selection_brush(first, last, columns);
+                self.palette_drag = None;
+            }
+        }
+        // The brush's tiles
+        let chosen = match *brush {
+            TileBrush::Tile(number) => Some((number, number)),
+            TileBrush::Stamp(stamp) => Some((
+                stamp.first,
+                stamp.tile(i64::from(stamp.size.0) - 1, i64::from(stamp.size.1) - 1),
+            )),
+            _ => None,
+        };
+        if self.palette_drag.is_none()
+            && let Some(rect) = chosen.and_then(|(first, last)| span(first, last))
+        {
+            painter.rect_stroke(
+                rect,
+                2.0,
+                egui::Stroke::new(2.0, PALETTE_SELECTION_COLOR),
+                egui::StrokeKind::Outside,
+            );
+        }
+        self.palette_rects = rects;
         if count > MAX_PALETTE_TILES {
             ui.label(format!(
                 "The first {} of {} tiles",
@@ -1292,9 +1588,215 @@ fn parse_tags(text: &str) -> Result<Vec<String>, String> {
     Ok(tags)
 }
 
+/// The marks on a tile of the palette: how it collides when it isn't solid
+/// (one-way ones with their top edge, as in collider outlines, slopes with
+/// their line), whether it's animated, and its terrain's color. While the
+/// terrain `editing` is edited, its tiles show the neighbors they connect
+/// to, and other terrains' tiles are dimmed.
+fn mark_palette_tile(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    tilemap: &Tilemap,
+    number: u32,
+    editing: Option<usize>,
+) {
+    // Animated tiles are marked with a small triangle ("play")
+    if tilemap.tile_animation(number).is_some() {
+        let corner = rect.shrink(4.0).right_bottom();
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                corner + egui::vec2(-7.0, -8.0),
+                corner + egui::vec2(0.0, -4.0),
+                corner + egui::vec2(-7.0, 0.0),
+            ],
+            ANIMATED_TILE_COLOR,
+            egui::Stroke::NONE,
+        ));
+    }
+    let inner = rect.shrink(3.0);
+    match tilemap.tile_collision(number) {
+        TileCollision::Solid => {}
+        TileCollision::OneWay => {
+            painter.line_segment(
+                [inner.left_top(), inner.right_top()],
+                egui::Stroke::new(2.0, ONE_WAY_OUTLINE_COLOR),
+            );
+        }
+        TileCollision::Passable => {
+            let corners = [
+                inner.left_top(),
+                inner.right_top(),
+                inner.right_bottom(),
+                inner.left_bottom(),
+                inner.left_top(),
+            ];
+            painter.extend(egui::Shape::dashed_line(
+                &corners,
+                egui::Stroke::new(1.0, egui::Color32::LIGHT_GRAY),
+                3.0,
+                3.0,
+            ));
+        }
+        slope => {
+            if let Some([left, right]) = slope.surface() {
+                let at = |(x, y): (f32, f32)| inner.lerp_inside(egui::vec2(x, y));
+                painter.line_segment(
+                    [at(left), at(right)],
+                    egui::Stroke::new(2.0, SLOPE_MARK_COLOR),
+                );
+            }
+        }
+    }
+    let terrain = tilemap.tile_terrain(number);
+    let Some(edited) = editing else {
+        // A terrain's tiles have a dot of its color, hollow for those that
+        // join it
+        let dot = rect.left_top() + egui::vec2(6.0, 6.0);
+        match terrain {
+            Some((terrain, TerrainTile::Fits(_))) => {
+                painter.circle_filled(dot, 3.5, terrain_color(terrain));
+            }
+            Some((terrain, TerrainTile::Joins)) => {
+                painter.circle_stroke(dot, 3.0, egui::Stroke::new(1.5, terrain_color(terrain)));
+            }
+            None => {}
+        }
+        return;
+    };
+    // Its thirds, for the clicks
+    let third = rect.size() / 3.0;
+    let grid = egui::Stroke::new(1.0, egui::Color32::from_white_alpha(70));
+    for step in [1.0, 2.0] {
+        painter.line_segment(
+            [
+                rect.left_top() + egui::vec2(third.x * step, 0.0),
+                rect.left_bottom() + egui::vec2(third.x * step, 0.0),
+            ],
+            grid,
+        );
+        painter.line_segment(
+            [
+                rect.left_top() + egui::vec2(0.0, third.y * step),
+                rect.right_top() + egui::vec2(0.0, third.y * step),
+            ],
+            grid,
+        );
+    }
+    let cell = |(column, row): (i32, i32)| {
+        egui::Rect::from_min_size(
+            rect.left_top() + egui::vec2(third.x * (column + 1) as f32, third.y * (row + 1) as f32),
+            third,
+        )
+    };
+    match terrain {
+        Some((terrain, TerrainTile::Fits(connects))) if terrain == edited => {
+            let fill = terrain_color(terrain).gamma_multiply(0.65);
+            painter.rect_filled(cell((0, 0)), 0.0, fill);
+            for (neighbor, _, offset) in TileNeighbors::DIRECTIONS {
+                if connects.contains(neighbor) {
+                    painter.rect_filled(cell(offset), 0.0, fill);
+                }
+            }
+        }
+        // Joining: its middle outlined
+        Some((terrain, TerrainTile::Joins)) if terrain == edited => {
+            painter.rect_stroke(
+                cell((0, 0)),
+                0.0,
+                egui::Stroke::new(2.0, terrain_color(terrain)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        // Another terrain's
+        Some(_) => {
+            painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(140));
+        }
+        None => {}
+    }
+}
+
+/// Which neighbor a point on a palette tile stands for, by the third of the
+/// tile it's in; `None` for the middle.
+fn neighbor_at(rect: egui::Rect, pos: egui::Pos2) -> Option<TileNeighbors> {
+    let third = |offset: f32, side: f32| ((offset / side * 3.0).floor() as i32).clamp(0, 2) - 1;
+    let at = (
+        third(pos.x - rect.min.x, rect.width()),
+        third(pos.y - rect.min.y, rect.height()),
+    );
+    TileNeighbors::DIRECTIONS
+        .iter()
+        .find(|(_, _, offset)| *offset == at)
+        .map(|(neighbor, ..)| *neighbor)
+}
+
+/// The top-left and bottom-right tiles of the rectangle of a tileset of
+/// `columns` columns with `first` and `last` at two of its corners.
+fn selection_corners(first: u32, last: u32, columns: u32) -> (u32, u32) {
+    let columns = columns.max(1);
+    let (a, b) = (
+        (first % columns, first / columns),
+        (last % columns, last / columns),
+    );
+    (
+        a.1.min(b.1) * columns + a.0.min(b.0),
+        a.1.max(b.1) * columns + a.0.max(b.0),
+    )
+}
+
+/// The brush for tiles selected in the palette from `first` to `last`: the
+/// tile, or a stamp of the rectangle they span.
+fn selection_brush(first: u32, last: u32, columns: u32) -> TileBrush {
+    let columns = columns.max(1);
+    let (top_left, bottom_right) = selection_corners(first, last, columns);
+    if top_left == bottom_right {
+        return TileBrush::Tile(top_left);
+    }
+    TileBrush::Stamp(crate::state::TileStamp {
+        first: top_left,
+        size: (
+            bottom_right % columns - top_left % columns + 1,
+            bottom_right / columns - top_left / columns + 1,
+        ),
+        tileset_columns: columns,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_palette_selections_and_terrain_thirds() {
+        // A tileset of 4 columns: from tile 6 to tile 1, either way round,
+        // is the rectangle from tile 1 to tile 6
+        assert_eq!(selection_corners(6, 1, 4), (1, 6));
+        assert_eq!(selection_corners(5, 2, 4), (1, 6));
+        assert_eq!(selection_brush(5, 5, 4), TileBrush::Tile(5));
+        assert_eq!(
+            selection_brush(2, 5, 4),
+            TileBrush::Stamp(crate::state::TileStamp {
+                first: 1,
+                size: (2, 2),
+                tileset_columns: 4
+            })
+        );
+        // A tile's thirds: its middle, then the neighbors around it
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(30.0, 30.0));
+        assert_eq!(neighbor_at(rect, egui::pos2(25.0, 25.0)), None);
+        assert_eq!(
+            neighbor_at(rect, egui::pos2(12.0, 12.0)),
+            Some(TileNeighbors::UP_LEFT)
+        );
+        assert_eq!(
+            neighbor_at(rect, egui::pos2(38.0, 25.0)),
+            Some(TileNeighbors::RIGHT)
+        );
+        assert_eq!(
+            neighbor_at(rect, egui::pos2(25.0, 40.0)),
+            Some(TileNeighbors::DOWN),
+            "the edge belongs to the last third"
+        );
+    }
 
     #[test]
     fn test_parse_attribute_value() {

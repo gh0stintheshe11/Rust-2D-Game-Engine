@@ -18,6 +18,7 @@ mod entity;
 mod hierarchy;
 mod manager;
 mod size;
+mod terrain;
 mod tilemap;
 
 pub use archetype::{AttributePreset, PHYSICS_ATTRIBUTES, attribute_presets};
@@ -26,6 +27,7 @@ pub use entity::{Entity, MAX_TAG_CHARS, PhysicsProperties, validate_tag};
 pub use hierarchy::{MAX_HIERARCHY_DEPTH, ParentCache, WorldTransform, with_new_ids};
 pub use manager::SceneManager;
 pub use size::{entity_size, forget_image_sizes, image_size};
+pub use terrain::{MAX_TERRAIN_NAME_LENGTH, MAX_TERRAINS, Terrain, TerrainTile, TileNeighbors};
 pub use tilemap::{
     MAX_TILE_ANIMATION_FRAMES, MAX_TILEMAP_COORDINATE, MAX_TILEMAP_SIDE, TileAnimation,
     TileCollision, Tilemap,

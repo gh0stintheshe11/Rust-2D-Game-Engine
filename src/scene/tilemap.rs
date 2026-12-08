@@ -1,8 +1,9 @@
 //! Tilemaps: a grid of tiles drawn from one tileset image, attached to an
 //! entity.
 
+use super::terrain::{MAX_TERRAINS, Terrain, TerrainTile, TileNeighbors, check_terrain_name};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 /// Most columns, or rows, a tilemap can span.
@@ -188,6 +189,9 @@ pub struct Tilemap {
     collision: BTreeMap<u32, TileCollision>,
     /// Tiles of the tileset that are animated
     animations: BTreeMap<u32, TileAnimation>,
+    /// Sets of tiles that fit together, for auto-tiling; a tile is in one
+    /// at most
+    terrains: Vec<Terrain>,
 }
 
 impl Tilemap {
@@ -201,7 +205,314 @@ impl Tilemap {
             cells: Vec::new(),
             collision: BTreeMap::new(),
             animations: BTreeMap::new(),
+            terrains: Vec::new(),
         }
+    }
+
+    /// The tilemap's terrains, in order: sets of its tileset's tiles that
+    /// fit together, which [`paint_terrain`](Self::paint_terrain) picks
+    /// among.
+    pub fn terrains(&self) -> &[Terrain] {
+        &self.terrains
+    }
+
+    /// The index of the terrain with this name.
+    pub fn terrain_index(&self, name: &str) -> Option<usize> {
+        self.terrains
+            .iter()
+            .position(|terrain| terrain.name() == name)
+    }
+
+    /// Add a terrain without tiles, last; returns its index. Its name can't
+    /// be blank or another terrain's, and a tilemap has at most
+    /// [`MAX_TERRAINS`].
+    pub fn add_terrain(&mut self, name: &str) -> Result<usize, String> {
+        if self.terrains.len() >= MAX_TERRAINS {
+            return Err(format!("a tilemap has at most {} terrains", MAX_TERRAINS));
+        }
+        check_terrain_name(name, self.terrains.iter().map(Terrain::name))?;
+        self.terrains.push(Terrain::new(name.to_string()));
+        Ok(self.terrains.len() - 1)
+    }
+
+    /// Rename a terrain, as for [`add_terrain`](Self::add_terrain).
+    pub fn rename_terrain(&mut self, terrain: usize, name: &str) -> Result<(), String> {
+        let current = self
+            .terrains
+            .get(terrain)
+            .ok_or_else(|| no_terrain(terrain))?;
+        if current.name() == name {
+            return Ok(());
+        }
+        check_terrain_name(name, self.terrains.iter().map(Terrain::name))?;
+        self.terrains[terrain].set_name(name.to_string());
+        Ok(())
+    }
+
+    /// Remove a terrain (those after it move up); cells holding its tiles
+    /// keep them. Returns whether there was one.
+    pub fn remove_terrain(&mut self, terrain: usize) -> bool {
+        if terrain >= self.terrains.len() {
+            return false;
+        }
+        self.terrains.remove(terrain);
+        true
+    }
+
+    /// Make a tile of the tileset one of a terrain's (fitting some
+    /// neighbors, or joining it), and no other terrain's; or with `None`,
+    /// take it out of the terrain.
+    pub fn set_terrain_tile(
+        &mut self,
+        terrain: usize,
+        tile: u32,
+        kind: Option<TerrainTile>,
+    ) -> Result<(), String> {
+        if terrain >= self.terrains.len() {
+            return Err(no_terrain(terrain));
+        }
+        stored(Some(tile))?;
+        if kind.is_some() {
+            for other in &mut self.terrains {
+                other.set_tile(tile, None);
+            }
+        }
+        self.terrains[terrain].set_tile(tile, kind);
+        Ok(())
+    }
+
+    /// The terrain a tile of the tileset is one of, by index, and how.
+    pub fn tile_terrain(&self, tile: u32) -> Option<(usize, TerrainTile)> {
+        self.terrains
+            .iter()
+            .enumerate()
+            .find_map(|(index, terrain)| terrain.tile(tile).map(|kind| (index, kind)))
+    }
+
+    /// Paint cells with a terrain (by index), or with `None` empty them,
+    /// then fit the terrain tiles of these cells and those around them to
+    /// their neighbors: each gets the tile of its terrain that best fits
+    /// the neighbors holding that terrain too ([`Terrain::best_tile`]), and
+    /// keeps its own when it fits as well as any. Cells holding a tile that
+    /// joins a terrain ([`TerrainTile::Joins`]) count as that terrain and
+    /// keep their tile, painted with it or not. Returns the cells that
+    /// changed, the neighbors fitted again included. The grid grows as for
+    /// [`set`](Self::set); cells it can't take change nothing, and neither
+    /// does a terrain without tiles to put in cells.
+    pub fn paint_terrain(
+        &mut self,
+        cells: &[(i32, i32)],
+        terrain: Option<usize>,
+    ) -> Result<Vec<(i32, i32)>, String> {
+        let painted = self.terrain_to_paint(terrain)?;
+        // Emptying changes only cells of the grid
+        let within: Vec<(i32, i32)>;
+        let cells = if painted.is_none() {
+            within = cells
+                .iter()
+                .copied()
+                .filter(|&(column, row)| self.index(column, row).is_some())
+                .collect();
+            &within[..]
+        } else {
+            cells
+        };
+        let Some(&(column, row)) = cells.first() else {
+            return Ok(Vec::new());
+        };
+        let (mut first, mut last) = ((column, row), (column, row));
+        for &(column, row) in cells {
+            first = (first.0.min(column), first.1.min(row));
+            last = (last.0.max(column), last.1.max(row));
+        }
+        if painted.is_some() {
+            // The grid grows once, for every cell
+            self.include_area(first, last)?;
+        }
+
+        // The area that can change: the cells and those around them, within
+        // the grid (which isn't empty now), as it was
+        let grid_first = (i64::from(self.origin.0), i64::from(self.origin.1));
+        let grid_last = (
+            grid_first.0 + i64::from(self.size.0) - 1,
+            grid_first.1 + i64::from(self.size.1) - 1,
+        );
+        let area_first = (
+            (i64::from(first.0) - 1).max(grid_first.0),
+            (i64::from(first.1) - 1).max(grid_first.1),
+        );
+        let area_last = (
+            (i64::from(last.0) + 1).min(grid_last.0),
+            (i64::from(last.1) + 1).min(grid_last.1),
+        );
+        let width = (area_last.0 - area_first.0 + 1) as usize;
+        let height = (area_last.1 - area_first.1 + 1) as usize;
+        let grid_width = self.size.0 as usize;
+        // Where the area's cell (x, y) is in the grid
+        let grid_index = |x: usize, y: usize| {
+            (area_first.1 - grid_first.1) as usize * grid_width
+                + y * grid_width
+                + (area_first.0 - grid_first.0) as usize
+                + x
+        };
+        let before: Vec<u32> = (0..height)
+            .flat_map(|y| {
+                let start = grid_index(0, y);
+                self.cells[start..start + width].iter().copied()
+            })
+            .collect();
+        // The cells painted and those around them
+        let mut touched = vec![false; width * height];
+        for &(column, row) in cells {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let x = i64::from(column) + dx - area_first.0;
+                    let y = i64::from(row) + dy - area_first.1;
+                    if (0..width as i64).contains(&x) && (0..height as i64).contains(&y) {
+                        touched[y as usize * width + x as usize] = true;
+                    }
+                }
+            }
+        }
+
+        let terrain_of = self.terrain_lookup();
+        let terrain_at = |map: &Self, column: i32, row: i32| {
+            map.get(column, row)
+                .and_then(|tile| terrain_of.get(&tile).copied())
+        };
+        for &(column, row) in cells {
+            let Some(index) = self.index(column, row) else {
+                continue;
+            };
+            match painted {
+                // A cell of the terrain already keeps its tile, if it fits
+                Some((terrain, _)) if terrain_at(self, column, row) == Some(terrain) => {}
+                // Any of the terrain's tiles, fitted below
+                Some((_, tile)) => self.cells[index] = tile + 1,
+                None => self.cells[index] = 0,
+            }
+        }
+        // Fitting a cell changes its tile but not its terrain, so the cells
+        // can be fitted in any order
+        let cell_at = |x: usize, y: usize| {
+            (
+                (area_first.0 + x as i64) as i32,
+                (area_first.1 + y as i64) as i32,
+            )
+        };
+        for (place, _) in touched.iter().enumerate().filter(|(_, touched)| **touched) {
+            let (column, row) = cell_at(place % width, place / width);
+            let Some(tile) = self.get(column, row) else {
+                continue;
+            };
+            let Some(&terrain) = terrain_of.get(&tile) else {
+                continue;
+            };
+            if self.terrains[terrain].tile(tile) == Some(TerrainTile::Joins) {
+                continue;
+            }
+            let mut neighbors = TileNeighbors::NONE;
+            for (neighbor, _, (dx, dy)) in TileNeighbors::DIRECTIONS {
+                let (next_column, next_row) = (column.saturating_add(dx), row.saturating_add(dy));
+                if terrain_at(self, next_column, next_row) == Some(terrain) {
+                    neighbors = neighbors.with(neighbor);
+                }
+            }
+            if let Some(best) = self.terrains[terrain].best_tile(neighbors, Some(tile))
+                && let Some(index) = self.index(column, row)
+            {
+                self.cells[index] = best + 1;
+            }
+        }
+        Ok(touched
+            .iter()
+            .enumerate()
+            .filter(|&(place, touched)| {
+                *touched && self.cells[grid_index(place % width, place / width)] != before[place]
+            })
+            .map(|(place, _)| cell_at(place % width, place / width))
+            .collect())
+    }
+
+    /// [`paint_terrain`](Self::paint_terrain) every cell from `columns.0`
+    /// to `columns.1` and from `rows.0` to `rows.1` (inclusive, either way
+    /// round). Emptying, only cells of the grid change; painting, a
+    /// rectangle the grid can't take changes nothing.
+    pub fn fill_rect_terrain(
+        &mut self,
+        columns: (i32, i32),
+        rows: (i32, i32),
+        terrain: Option<usize>,
+    ) -> Result<Vec<(i32, i32)>, String> {
+        self.terrain_to_paint(terrain)?;
+        let mut first = (columns.0.min(columns.1), rows.0.min(rows.1));
+        let mut last = (columns.0.max(columns.1), rows.0.max(rows.1));
+        if terrain.is_some() {
+            // Checked before listing the cells (the grid can't be larger)
+            check_span(first, last)?;
+        } else {
+            let Some((origin, size)) = self.grid_bounds() else {
+                return Ok(Vec::new());
+            };
+            let end = (
+                (i64::from(origin.0) + i64::from(size.0) - 1) as i32,
+                (i64::from(origin.1) + i64::from(size.1) - 1) as i32,
+            );
+            first = (first.0.max(origin.0), first.1.max(origin.1));
+            last = (last.0.min(end.0), last.1.min(end.1));
+        }
+        let cells: Vec<(i32, i32)> = (first.1..=last.1)
+            .flat_map(|row| (first.0..=last.0).map(move |column| (column, row)))
+            .collect();
+        self.paint_terrain(&cells, terrain)
+    }
+
+    /// A paint bucket for terrains: [`paint_terrain`](Self::paint_terrain)
+    /// the cell and every cell connected to it through sides, within
+    /// [`bounds`](Self::bounds), that holds what it holds: a tile of the
+    /// same terrain, or for a cell holding no terrain's tile, the same tile
+    /// (or nothing). None change when the cell is beyond the bounds.
+    pub fn flood_fill_terrain(
+        &mut self,
+        column: i32,
+        row: i32,
+        terrain: Option<usize>,
+    ) -> Result<Vec<(i32, i32)>, String> {
+        self.terrain_to_paint(terrain)?;
+        let terrain_of = self.terrain_lookup();
+        // What a cell holds, as far as terrains go
+        let kind = |stored: u32| match stored.checked_sub(1).and_then(|tile| terrain_of.get(&tile))
+        {
+            Some(terrain) => (Some(*terrain), 0),
+            None => (None, stored),
+        };
+        let region = self.region(column, row, |start, cell| kind(start) == kind(cell));
+        self.paint_terrain(&region, terrain)
+    }
+
+    /// The terrain painted, checked, and the tile its cells start with
+    /// before they're fitted; `None` for emptying.
+    fn terrain_to_paint(&self, terrain: Option<usize>) -> Result<Option<(usize, u32)>, String> {
+        let Some(index) = terrain else {
+            return Ok(None);
+        };
+        let terrain = self.terrains.get(index).ok_or_else(|| no_terrain(index))?;
+        let tile = terrain.first_fitting_tile().ok_or_else(|| {
+            format!(
+                "terrain {:?} has no tiles to put in cells yet",
+                terrain.name()
+            )
+        })?;
+        Ok(Some((index, tile)))
+    }
+
+    /// Each terrain tile's terrain.
+    fn terrain_lookup(&self) -> BTreeMap<u32, usize> {
+        self.terrains
+            .iter()
+            .enumerate()
+            .flat_map(|(index, terrain)| terrain.tiles().map(move |(tile, _)| (tile, index)))
+            .collect()
     }
 
     /// How a tile of the tileset is animated, if it is.
@@ -319,6 +630,48 @@ impl Tilemap {
         Ok(changed)
     }
 
+    /// Put in every cell from `columns.0` to `columns.1` and from `rows.0`
+    /// to `rows.1` (inclusive, either way round) the tile `tile_at(column,
+    /// row)` gives it, or with `None` empty it: a pattern, like a
+    /// multi-tile brush repeated. Returns the cells that changed. The grid
+    /// grows to take the whole rectangle, as for [`set`](Self::set), and a
+    /// rectangle it can't take changes nothing.
+    pub fn fill_rect_with(
+        &mut self,
+        columns: (i32, i32),
+        rows: (i32, i32),
+        mut tile_at: impl FnMut(i32, i32) -> Option<u32>,
+    ) -> Result<Vec<(i32, i32)>, String> {
+        let first = (columns.0.min(columns.1), rows.0.min(rows.1));
+        let last = (columns.0.max(columns.1), rows.0.max(rows.1));
+        // Checked before `tile_at` runs for every cell (the grid can't be
+        // larger)
+        check_span(first, last)?;
+        let mut tiles = Vec::new();
+        for row in first.1..=last.1 {
+            for column in first.0..=last.0 {
+                tiles.push(stored(tile_at(column, row))?);
+            }
+        }
+        self.include_area(first, last)?;
+        let mut tiles = tiles.into_iter();
+        let mut changed = Vec::new();
+        for row in first.1..=last.1 {
+            for column in first.0..=last.0 {
+                let Some(stored) = tiles.next() else {
+                    break;
+                };
+                if let Some(index) = self.index(column, row)
+                    && self.cells[index] != stored
+                {
+                    self.cells[index] = stored;
+                    changed.push((column, row));
+                }
+            }
+        }
+        Ok(changed)
+    }
+
     /// Put `tile` (or with `None`, nothing) in the cell and every cell
     /// connected to it through sides, not corners, that holds what it holds,
     /// within [`bounds`](Self::bounds): a paint bucket. Returns the cells
@@ -331,8 +684,52 @@ impl Tilemap {
         tile: Option<u32>,
     ) -> Result<Vec<(i32, i32)>, String> {
         let stored = stored(tile)?;
-        let Some((origin, size)) = self.bounds() else {
+        if self.stored_at(column, row) == stored {
             return Ok(Vec::new());
+        }
+        let region = self.region(column, row, |start, cell| start == cell);
+        for &(column, row) in &region {
+            if let Some(index) = self.index(column, row) {
+                self.cells[index] = stored;
+            }
+        }
+        Ok(region)
+    }
+
+    /// Like [`flood_fill`](Self::flood_fill), each cell of the region
+    /// getting the tile `tile_at(column, row)` gives it (a pattern). Returns
+    /// the cells that changed.
+    pub fn flood_fill_with(
+        &mut self,
+        column: i32,
+        row: i32,
+        mut tile_at: impl FnMut(i32, i32) -> Option<u32>,
+    ) -> Result<Vec<(i32, i32)>, String> {
+        let region = self.region(column, row, |start, cell| start == cell);
+        let tiles = region
+            .iter()
+            .map(|&(column, row)| stored(tile_at(column, row)))
+            .collect::<Result<Vec<u32>, String>>()?;
+        let mut changed = Vec::new();
+        for ((column, row), stored) in region.into_iter().zip(tiles) {
+            if let Some(index) = self.index(column, row)
+                && self.cells[index] != stored
+            {
+                self.cells[index] = stored;
+                changed.push((column, row));
+            }
+        }
+        Ok(changed)
+    }
+
+    /// The cell and every cell connected to it through sides, within
+    /// [`bounds`](Self::bounds), holding what `same(start, cell)` says is
+    /// like what the cell holds (as stored: 0 for nothing, a tile + 1): the
+    /// region a paint bucket fills. Empty when the cell is beyond the
+    /// bounds.
+    fn region(&self, column: i32, row: i32, same: impl Fn(u32, u32) -> bool) -> Vec<(i32, i32)> {
+        let Some((origin, size)) = self.bounds() else {
+            return Vec::new();
         };
         let (width, height) = (i64::from(size.0), i64::from(size.1));
         // A cell's place in the bounds, if it's in them
@@ -342,25 +739,18 @@ impl Tilemap {
             (x >= 0 && y >= 0 && x < width && y < height).then(|| (y * width + x) as usize)
         };
         let Some(start) = place(column, row) else {
-            return Ok(Vec::new());
+            return Vec::new();
         };
-        let target = self.get(column, row).map_or(0, |tile| tile + 1);
-        if target == stored {
-            return Ok(Vec::new());
-        }
+        let target = self.stored_at(column, row);
         let mut seen = vec![false; (width * height) as usize];
         seen[start] = true;
         let mut pending = vec![(column, row)];
-        let mut changed = Vec::new();
+        let mut region = Vec::new();
         while let Some((column, row)) = pending.pop() {
-            let Some(index) = self.index(column, row) else {
-                continue;
-            };
-            if self.cells[index] != target {
+            if !same(target, self.stored_at(column, row)) {
                 continue;
             }
-            self.cells[index] = stored;
-            changed.push((column, row));
+            region.push((column, row));
             for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let (next_column, next_row) = (column.wrapping_add(dx), row.wrapping_add(dy));
                 if let Some(next) = place(next_column, next_row)
@@ -371,7 +761,12 @@ impl Tilemap {
                 }
             }
         }
-        Ok(changed)
+        region
+    }
+
+    /// What a cell holds as stored: 0 for nothing, a tile + 1.
+    fn stored_at(&self, column: i32, row: i32) -> u32 {
+        self.index(column, row).map_or(0, |index| self.cells[index])
     }
 
     /// Every cell with a tile: `((column, row), tile)`, row by row.
@@ -548,6 +943,25 @@ impl Tilemap {
     }
 }
 
+/// The error for a terrain index a tilemap doesn't have.
+fn no_terrain(terrain: usize) -> String {
+    format!("the tilemap has no terrain {}", terrain)
+}
+
+/// Why the grid can't take the cells from `first` to `last` (columns and
+/// rows, `first` the smaller), if it can't for its size alone.
+fn check_span(first: (i32, i32), last: (i32, i32)) -> Result<(), String> {
+    let columns = i64::from(last.0) - i64::from(first.0) + 1;
+    let rows = i64::from(last.1) - i64::from(first.1) + 1;
+    if columns > i64::from(MAX_TILEMAP_SIDE) || rows > i64::from(MAX_TILEMAP_SIDE) {
+        return Err(format!(
+            "a tilemap can't span more than {} columns or rows",
+            MAX_TILEMAP_SIDE
+        ));
+    }
+    Ok(())
+}
+
 /// How a cell stores `tile`: 0 for none, the tile + 1 otherwise.
 fn stored(tile: Option<u32>) -> Result<u32, String> {
     match tile {
@@ -576,6 +990,9 @@ struct StoredTilemap {
     /// Animated tiles
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     animations: BTreeMap<u32, StoredAnimation>,
+    /// Sets of tiles that fit together
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    terrains: Vec<Terrain>,
     origin: (i32, i32),
     rows: Vec<String>,
 }
@@ -615,6 +1032,7 @@ impl Serialize for Tilemap {
                     (*tile, stored)
                 })
                 .collect(),
+            terrains: self.terrains.clone(),
             origin,
             rows,
         }
@@ -674,6 +1092,29 @@ impl<'de> Deserialize<'de> for Tilemap {
                 .map_err(|e| D::Error::custom(format!("tile {}: {}", tile, e)))?;
             tilemap.set_tile_animation(tile, Some(animation));
         }
+        if stored.terrains.len() > MAX_TERRAINS {
+            return Err(D::Error::custom(format!(
+                "a tilemap has at most {} terrains",
+                MAX_TERRAINS
+            )));
+        }
+        let mut terrain_tiles = BTreeSet::new();
+        for (index, terrain) in stored.terrains.iter().enumerate() {
+            let before = stored.terrains[..index].iter().map(Terrain::name);
+            check_terrain_name(terrain.name(), before).map_err(D::Error::custom)?;
+            for (tile, _) in terrain.tiles() {
+                if tile.checked_add(1).is_none() {
+                    return Err(D::Error::custom(format!("tile {} is too large", tile)));
+                }
+                if !terrain_tiles.insert(tile) {
+                    return Err(D::Error::custom(format!(
+                        "tile {} is in two terrains",
+                        tile
+                    )));
+                }
+            }
+        }
+        tilemap.terrains = stored.terrains;
         if !cells.is_empty() {
             tilemap.origin = stored.origin;
             tilemap.size = (columns as u32, rows.len() as u32);

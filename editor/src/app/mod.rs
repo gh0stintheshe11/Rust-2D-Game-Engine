@@ -2369,6 +2369,235 @@ mod tests {
         assert_eq!(entity(&app).tilemap.unwrap().tile_count(), 7);
     }
 
+    /// What [`app_painting_a_tilemap`] makes: the project's folder, the
+    /// context, the editor, the scene, the tilemap, and where a world
+    /// position is on screen.
+    type PaintingApp = (
+        tempfile::TempDir,
+        egui::Context,
+        EditorApp,
+        uuid::Uuid,
+        uuid::Uuid,
+        Box<dyn Fn(f32, f32) -> egui::Pos2>,
+    );
+
+    /// A project with a tilemap "ground" of 32 x 32 tiles from a tileset of
+    /// 4 x 2 tiles, selected, in paint mode.
+    fn app_painting_a_tilemap() -> PaintingApp {
+        let (guard, ctx, mut app, project) = app_with_project();
+        let tileset = project.join("assets").join("images").join("tiles.png");
+        image::RgbaImage::new(128, 64).save(&tileset).unwrap();
+        let (scene_id, ground) = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene_id = manager.active_scene.unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            let id = scene.create_entity("ground").unwrap();
+            scene.get_entity_mut(id).unwrap().tilemap = Some(Box::new(
+                rust_2d_game_engine::scene::Tilemap::new(tileset, (32, 32)),
+            ));
+            (scene_id, id)
+        };
+        app.gui_state.commit_change();
+        app.gui_state.select_entity(scene_id, ground);
+        app.gui_state.painting_tiles = true;
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let hint =
+            label_rect(&output, "🖌 Painting 'ground' · Esc to stop").expect("the paint hint");
+        let view_origin = hint.min - egui::vec2(8.0, 36.0);
+        let camera = app.render_engine.camera;
+        let on_screen = Box::new(move |x: f32, y: f32| {
+            let (sx, sy) = camera.world_to_screen((x, y));
+            view_origin + egui::vec2(sx, sy)
+        });
+        (guard, ctx, app, scene_id, ground, on_screen)
+    }
+
+    /// The tilemap of an entity.
+    fn tilemap_of(
+        app: &EditorApp,
+        scene_id: uuid::Uuid,
+        id: uuid::Uuid,
+    ) -> rust_2d_game_engine::scene::Tilemap {
+        let manager = app.gui_state.scene_manager.as_ref().unwrap();
+        let scene = manager.get_scene(scene_id).unwrap();
+        *scene.get_entity(id).unwrap().tilemap.clone().unwrap()
+    }
+
+    #[test]
+    fn test_tiles_are_painted_as_stamps_and_lines() {
+        use crate::state::{TileBrush, TileStamp, TileTool};
+
+        let (_guard, ctx, mut app, scene_id, ground, on_screen) = app_painting_a_tilemap();
+        let left = egui::PointerButton::Primary;
+        // Dragging across tiles 1 to 6 in the palette (tiles 1, 2 over 5,
+        // 6) makes them a stamp
+        let tile = |app: &EditorApp, number| app.inspector.palette_tile_rect(number).unwrap();
+        let (from, to) = (tile(&app, 1).center(), tile(&app, 6).center());
+        drag(&mut app, &ctx, from, to - from, egui::Modifiers::NONE);
+        assert_eq!(
+            app.gui_state.tile_brush,
+            TileBrush::Stamp(TileStamp {
+                first: 1,
+                size: (2, 2),
+                tileset_columns: 4
+            })
+        );
+
+        // A click puts the stamp down whole, from the cell clicked
+        click_at(&mut app, &ctx, on_screen(48.0, 48.0), left);
+        let map = tilemap_of(&app, scene_id, ground);
+        assert_eq!(
+            map.tiles().collect::<Vec<_>>(),
+            vec![((1, 1), 1), ((2, 1), 2), ((1, 2), 5), ((2, 2), 6)]
+        );
+        // Dragged along a row, its copies go side by side
+        let from = on_screen(16.0, 144.0);
+        drag(
+            &mut app,
+            &ctx,
+            from,
+            on_screen(112.0, 144.0) - from,
+            egui::Modifiers::NONE,
+        );
+        let map = tilemap_of(&app, scene_id, ground);
+        let row = |map: &rust_2d_game_engine::scene::Tilemap, row| {
+            (0..5)
+                .map(|column| map.get(column, row))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(row(&map, 4), vec![Some(1), Some(2), Some(1), Some(2), None]);
+        assert_eq!(row(&map, 5), vec![Some(5), Some(6), Some(5), Some(6), None]);
+
+        // A click on a tile makes it the brush again
+        let third_tile = tile(&app, 3).center();
+        click_at(&mut app, &ctx, third_tile, left);
+        assert_eq!(app.gui_state.tile_brush, TileBrush::Tile(3));
+
+        // L: a line, painted once it's dragged out, in one undo step
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key_press(egui::Key::L, egui::Modifiers::NONE)],
+        );
+        assert_eq!(app.gui_state.tile_tool, TileTool::Line);
+        let before = tilemap_of(&app, scene_id, ground).tile_count();
+        let from = on_screen(16.0, 272.0);
+        drag(
+            &mut app,
+            &ctx,
+            from,
+            on_screen(144.0, 336.0) - from,
+            egui::Modifiers::NONE,
+        );
+        let map = tilemap_of(&app, scene_id, ground);
+        let line: Vec<(i32, i32)> = map
+            .tiles()
+            .filter(|(_, tile)| *tile == 3)
+            .map(|(cell, _)| cell)
+            .collect();
+        assert_eq!(line, vec![(0, 8), (1, 9), (2, 9), (3, 10), (4, 10)]);
+        app.gui_state.undo();
+        app.gui_state.select_entity(scene_id, ground);
+        assert_eq!(tilemap_of(&app, scene_id, ground).tile_count(), before);
+    }
+
+    #[test]
+    fn test_terrains_are_set_up_and_painted() {
+        use crate::state::TileBrush;
+        use rust_2d_game_engine::scene::{TerrainTile, TileNeighbors};
+
+        let (_guard, ctx, mut app, scene_id, ground, on_screen) = app_painting_a_tilemap();
+        let left = egui::PointerButton::Primary;
+        let terrains = |app: &EditorApp| tilemap_of(app, scene_id, ground).terrains().to_vec();
+
+        // A new terrain is the brush, its tiles edited in the palette
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "➕ Terrain", left);
+        assert_eq!(terrains(&app).len(), 1);
+        assert_eq!(app.gui_state.tile_brush, TileBrush::Terrain(0));
+        // Tile 2's middle: it's the terrain's, on its own. Tile 3's middle,
+        // left and right: it goes on to the left and the right.
+        let tile = |app: &EditorApp, number| app.inspector.palette_tile_rect(number).unwrap();
+        let lone = tile(&app, 2).center();
+        click_at(&mut app, &ctx, lone, left);
+        let middle = tile(&app, 3);
+        let third = middle.width() / 3.0;
+        for pos in [
+            middle.center(),
+            middle.center() - egui::vec2(third, 0.0),
+            middle.center() + egui::vec2(third, 0.0),
+        ] {
+            click_at(&mut app, &ctx, pos, left);
+        }
+        let terrain = terrains(&app)[0].clone();
+        assert_eq!(
+            terrain.tile(2),
+            Some(TerrainTile::Fits(TileNeighbors::NONE))
+        );
+        assert_eq!(
+            terrain.tile(3),
+            Some(TerrainTile::Fits(
+                TileNeighbors::LEFT.with(TileNeighbors::RIGHT)
+            ))
+        );
+        // Clicking a middle again makes the tile join the terrain, once
+        // more takes it out
+        let first = tile(&app, 1).center();
+        click_at(&mut app, &ctx, first, left);
+        click_at(&mut app, &ctx, first, left);
+        assert_eq!(terrains(&app)[0].tile(1), Some(TerrainTile::Joins));
+        click_at(&mut app, &ctx, first, left);
+        assert_eq!(terrains(&app)[0].tile(1), None);
+
+        // Renamed
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "✏", left);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key_press(egui::Key::A, egui::Modifiers::COMMAND)],
+        );
+        frame_with(&mut app, &ctx, vec![egui::Event::Text("dirt".to_string())]);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key_press(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        assert_eq!(terrains(&app)[0].name(), "dirt");
+
+        // Painted along a row: the middles go on to their neighbors, the
+        // ends (with no tile of their own) are lone tiles
+        let from = on_screen(16.0, 80.0);
+        drag(
+            &mut app,
+            &ctx,
+            from,
+            on_screen(112.0, 80.0) - from,
+            egui::Modifiers::NONE,
+        );
+        let row = |app: &EditorApp| {
+            let map = tilemap_of(app, scene_id, ground);
+            (0..4).map(|column| map.get(column, 2)).collect::<Vec<_>>()
+        };
+        assert_eq!(row(&app), vec![Some(2), Some(3), Some(3), Some(2)]);
+
+        // The terrain eraser digs a cell out: the one left alone becomes a
+        // lone tile
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "Terrain eraser", left);
+        assert_eq!(app.gui_state.tile_brush, TileBrush::TerrainEraser);
+        click_at(&mut app, &ctx, on_screen(48.0, 80.0), left);
+        assert_eq!(row(&app), vec![Some(2), None, Some(3), Some(2)]);
+
+        // Removed: the cells keep their tiles, the brush is a tile again
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "🗑", left);
+        assert!(terrains(&app).is_empty());
+        assert_eq!(app.gui_state.tile_brush, TileBrush::Tile(0));
+        assert_eq!(row(&app), vec![Some(2), None, Some(3), Some(2)]);
+    }
+
     #[test]
     fn test_particle_emitters_have_a_marker_and_preview_when_selected() {
         use crate::state::SelectedItem;

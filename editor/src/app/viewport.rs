@@ -4,6 +4,7 @@ use super::EditorApp;
 use super::gizmos::{self, Gizmo, Handle, ViewportDrag};
 use crate::panels::files::DraggedAsset;
 use crate::project::AssetType;
+use crate::state::TileTool;
 use eframe::egui;
 use rust_2d_game_engine::logger::LOGGER;
 use rust_2d_game_engine::runtime::{CameraMode, RuntimeState};
@@ -834,10 +835,10 @@ impl EditorApp {
     }
 
     /// Paint mode: the left button puts the brush into the tilemap with the
-    /// tool chosen (B, R and F pick one), one undo step each time: into the
-    /// cells under the pointer while it's down (brush), into the rectangle
-    /// dragged out once the button is released (rectangle), or into the
-    /// region clicked (fill). Esc ends paint mode.
+    /// tool chosen (B, L, R and F pick one), one undo step each time: into
+    /// the cells under the pointer while it's down (brush), into the line or
+    /// the rectangle dragged out once the button is released (line,
+    /// rectangle), or into the region clicked (fill). Esc ends paint mode.
     fn paint_tiles(
         &mut self,
         ui: &mut egui::Ui,
@@ -854,7 +855,7 @@ impl EditorApp {
         // Keys pick the tool, unless they're being typed somewhere
         if ui.ctx().memory(|m| m.focused().is_none()) {
             let picked = ui.input(|i| {
-                crate::state::TileTool::ALL
+                TileTool::ALL
                     .into_iter()
                     .find(|(_, _, key)| i.key_pressed(*key) && i.modifiers.is_none())
                     .map(|(tool, ..)| tool)
@@ -875,9 +876,11 @@ impl EditorApp {
         let down = ui.input(|i| i.pointer.primary_down() && !i.modifiers.alt);
         let pressing = response.is_pointer_button_down_on() && down;
         let pressed_now = pressing && ui.input(|i| i.pointer.primary_pressed());
-        let brush = match self.gui_state.tile_brush {
-            crate::state::TileBrush::Tile(tile) => Some(tile),
-            crate::state::TileBrush::Eraser => None,
+        let brush = self.gui_state.tile_brush;
+        // A stamp covers more than a cell
+        let stamp = match brush {
+            crate::state::TileBrush::Stamp(stamp) => Some(stamp),
+            _ => None,
         };
         let Some(scene) = self
             .gui_state
@@ -928,10 +931,34 @@ impl EditorApp {
             );
         };
 
-        // The cell under the pointer
+        // The cells a stamp put at `place` covers
+        let stamp_rect = |place: (i32, i32), stamp: crate::state::TileStamp| {
+            let last = |first: i32, count: u32| {
+                (i64::from(first) + i64::from(count) - 1).min(i64::from(i32::MAX)) as i32
+            };
+            cells_rect(
+                place,
+                (last(place.0, stamp.size.0), last(place.1, stamp.size.1)),
+            )
+        };
+        // The cell under the pointer, or the stamp put there: with the
+        // brush, where the stroke's stamps go
         if let Some(pointer) = response.hover_pos() {
             let cell = tilemap.cell_at(origin, to_world(pointer));
-            outline(cells_rect(cell, cell), egui::Color32::WHITE);
+            match stamp {
+                Some(stamp) if matches!(tool, TileTool::Brush | TileTool::Line) => {
+                    let anchor = self
+                        .tile_stroke
+                        .as_ref()
+                        .and_then(|stroke| stroke.start)
+                        .filter(|_| tool == TileTool::Brush)
+                        .unwrap_or(cell);
+                    for place in stamp.places(&[cell], anchor) {
+                        outline(stamp_rect(place, stamp), egui::Color32::WHITE);
+                    }
+                }
+                _ => outline(cells_rect(cell, cell), egui::Color32::WHITE),
+            }
         }
         let hint = |offset: f32, text: String| {
             ui.painter().text(
@@ -945,51 +972,78 @@ impl EditorApp {
         hint(36.0, format!("🖌 Painting '{}' · Esc to stop", name));
         hint(
             54.0,
-            format!("{} · B brush, R rectangle, F fill", tool.name()),
+            format!("{} · B brush, L line, R rectangle, F fill", tool.name()),
         );
 
         let pointer_cell = ui
             .input(|i| i.pointer.interact_pos())
             .map(|pointer| tilemap.cell_at(origin, to_world(pointer)));
         match (tool, pointer_cell) {
-            (crate::state::TileTool::Brush, Some(cell)) if pressing => {
+            (TileTool::Brush, Some(cell)) if pressing => {
                 let stroke = self.tile_stroke.get_or_insert_default();
-                // Fill the cells between this frame's and the last one's, so
-                // fast strokes have no gaps
-                for (column, row) in cells_on_line(stroke.last_cell.unwrap_or(cell), cell) {
-                    match tilemap.set(column, row, brush) {
-                        Ok(changed) => stroke.changed |= changed,
-                        Err(e) if !stroke.reported => {
-                            LOGGER.warning(format!("Can't paint there: {}", e));
-                            stroke.reported = true;
-                        }
-                        Err(_) => {}
-                    }
+                // The stroke's stamps are laid side by side from its first
+                let anchor = *stroke.start.get_or_insert(cell);
+                // Paint the cells between this frame's and the last one's,
+                // so fast strokes have no gaps
+                let path = cells_on_line(stroke.last_cell.unwrap_or(cell), cell);
+                let (changed, error) = brush.paint_path(tilemap, &path, anchor);
+                stroke.changed |= changed;
+                if let Some(e) = error
+                    && !stroke.reported
+                {
+                    LOGGER.warning(format!("Can't paint there: {}", e));
+                    stroke.reported = true;
                 }
                 stroke.last_cell = Some(cell);
             }
-            (crate::state::TileTool::Rectangle, Some(cell)) if pressing => {
+            (TileTool::Line | TileTool::Rectangle, Some(cell)) if pressing => {
                 let stroke = self.tile_stroke.get_or_insert_default();
                 let start = *stroke.start.get_or_insert(cell);
                 stroke.last_cell = Some(cell);
-                outline(cells_rect(start, cell), egui::Color32::YELLOW);
+                if tool == TileTool::Rectangle {
+                    outline(cells_rect(start, cell), egui::Color32::YELLOW);
+                } else {
+                    let path = cells_on_line(start, cell);
+                    match stamp {
+                        Some(stamp) => {
+                            for place in stamp.places(&path, start) {
+                                outline(stamp_rect(place, stamp), egui::Color32::YELLOW);
+                            }
+                        }
+                        None => {
+                            for cell in path {
+                                outline(cells_rect(cell, cell), egui::Color32::YELLOW);
+                            }
+                        }
+                    }
+                }
             }
-            (crate::state::TileTool::Fill, Some((column, row))) if pressed_now => {
-                match tilemap.flood_fill(column, row, brush) {
-                    Ok(changed) if !changed.is_empty() => self.gui_state.commit_change(),
-                    Ok(_) => {}
+            (TileTool::Fill, Some(cell)) if pressed_now => {
+                match brush.paint_region(tilemap, cell) {
+                    Ok(true) => self.gui_state.commit_change(),
+                    Ok(false) => {}
                     Err(e) => LOGGER.warning(format!("Can't fill there: {}", e)),
                 }
             }
             _ if pressing => {}
             _ => {
-                // Released: a rectangle dragged out is filled
+                // Released: the line or the rectangle dragged out is painted
                 if let Some(stroke) = self.tile_stroke.as_mut()
+                    && matches!(tool, TileTool::Line | TileTool::Rectangle)
                     && let (Some(start), Some(end)) = (stroke.start, stroke.last_cell)
                 {
-                    match tilemap.fill_rect((start.0, end.0), (start.1, end.1), brush) {
-                        Ok(changed) => stroke.changed |= !changed.is_empty(),
-                        Err(e) => LOGGER.warning(format!("Can't fill that: {}", e)),
+                    if tool == TileTool::Line {
+                        let (changed, error) =
+                            brush.paint_path(tilemap, &cells_on_line(start, end), start);
+                        stroke.changed |= changed;
+                        if let Some(e) = error {
+                            LOGGER.warning(format!("Can't paint all of that line: {}", e));
+                        }
+                    } else {
+                        match brush.paint_rect(tilemap, start, end) {
+                            Ok(changed) => stroke.changed |= changed,
+                            Err(e) => LOGGER.warning(format!("Can't fill that: {}", e)),
+                        }
                     }
                 }
                 self.finish_tile_stroke();
@@ -1029,9 +1083,11 @@ const MAX_PREVIEW_DT: f32 = 0.1;
 /// A tilemap stroke in progress.
 #[derive(Default)]
 pub(super) struct TileStroke {
-    /// The cell painted last, or the rectangle's corner under the pointer
+    /// The cell painted last, or the end of the line or the corner of the
+    /// rectangle under the pointer
     last_cell: Option<(i32, i32)>,
-    /// The rectangle's corner where the drag started
+    /// Where the drag started: the line's other end, the rectangle's other
+    /// corner, or the brush's first cell
     start: Option<(i32, i32)>,
     /// Whether any cell changed
     changed: bool,

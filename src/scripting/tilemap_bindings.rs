@@ -161,6 +161,58 @@ impl LuaScripting {
         )?;
         globals.set("flood_fill_tiles", flood_fill_tiles)?;
 
+        // set_terrain(scene_id, entity_id, column, row, terrain) -> how many
+        // cells changed: paint the cell with the named terrain (nil empties
+        // it), and fit the terrain tiles of the cells around it to their
+        // neighbors
+        let manager = Rc::clone(scene_manager);
+        let physics = Rc::clone(physics_engine);
+        let set_terrain = self.lua.create_function(
+            move |_,
+                  (scene_id, entity_id, column, row, terrain): (
+                String,
+                String,
+                i32,
+                i32,
+                Option<String>,
+            )| {
+                let mut manager = manager.borrow_mut();
+                let entity = tilemap_entity(&mut manager, "set_terrain", &scene_id, &entity_id)?;
+                let map = entity.tilemap.as_mut().expect("checked by tilemap_entity");
+                let terrain = match terrain {
+                    Some(name) => Some(map.terrain_index(&name).ok_or_else(|| {
+                        tile_error(
+                            "set_terrain",
+                            format!("the tilemap has no terrain {:?}", name),
+                        )
+                    })?),
+                    None => None,
+                };
+                let changed = map
+                    .paint_terrain(&[(column, row)], terrain)
+                    .map_err(|e| tile_error("set_terrain", e))?;
+                physics.borrow_mut().update_tilemap_cells(entity, &changed);
+                Ok(changed.len())
+            },
+        )?;
+        globals.set("set_terrain", set_terrain)?;
+
+        // get_terrain(scene_id, entity_id, column, row) -> the name of the
+        // terrain whose tile the cell holds, or nil
+        let manager = Rc::clone(scene_manager);
+        let get_terrain = self.lua.create_function(
+            move |_, (scene_id, entity_id, column, row): (String, String, i32, i32)| {
+                let mut manager = manager.borrow_mut();
+                let entity = tilemap_entity(&mut manager, "get_terrain", &scene_id, &entity_id)?;
+                let map = entity.tilemap.as_ref().expect("checked by tilemap_entity");
+                Ok(map
+                    .get(column, row)
+                    .and_then(|tile| map.tile_terrain(tile))
+                    .map(|(terrain, _)| map.terrains()[terrain].name().to_string()))
+            },
+        )?;
+        globals.set("get_terrain", get_terrain)?;
+
         // get_tile_cell(scene_id, entity_id, x, y) -> column, row of the cell
         // containing the world position
         let manager = Rc::clone(scene_manager);

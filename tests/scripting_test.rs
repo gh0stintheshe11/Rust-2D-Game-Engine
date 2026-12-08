@@ -2207,6 +2207,115 @@ mod session_tests {
     }
 
     #[test]
+    fn test_terrain_bindings() {
+        use rust_2d_game_engine::scene::{PhysicsProperties, TerrainTile, TileNeighbors, Tilemap};
+
+        let session = setup("terrain_bindings");
+        // A solid tilemap at (100, 200) with a "dirt" terrain for strips:
+        // tile 4 on its own, 2 and 3 the left and right ends, 1 between
+        let ground = {
+            let mut manager = session.scene_manager.borrow_mut();
+            let scene = manager.get_scene_mut(session.scene_id).unwrap();
+            let ground = scene
+                .create_physical_entity("ground", (100.0, 200.0, 0.0), PhysicsProperties::default())
+                .unwrap();
+            let mut map = Tilemap::new("tiles.png".into(), (16, 16));
+            let dirt = map.add_terrain("dirt").unwrap();
+            let (left, right) = (TileNeighbors::LEFT, TileNeighbors::RIGHT);
+            for (tile, neighbors) in [
+                (1, left.with(right)),
+                (2, right),
+                (3, left),
+                (4, TileNeighbors::NONE),
+            ] {
+                map.set_terrain_tile(dirt, tile, Some(TerrainTile::Fits(neighbors)))
+                    .unwrap();
+            }
+            map.add_terrain("sand").unwrap();
+            let entity = scene.get_entity_mut(ground).unwrap();
+            entity.tilemap = Some(Box::new(map));
+            session.physics.borrow_mut().add_entity(entity);
+            ground
+        };
+        let lua = session.lua.lua();
+        let globals = lua.globals();
+        globals.set("SCENE", session.scene_id.to_string()).unwrap();
+        globals.set("GROUND", ground.to_string()).unwrap();
+
+        let results: String = lua
+            .load(
+                r#"
+                local function row()
+                    local tiles = {}
+                    for column = 0, 2 do
+                        tiles[#tiles + 1] = tostring(get_tile(SCENE, GROUND, column, 0))
+                    end
+                    return table.concat(tiles, ",")
+                end
+                local shown = {}
+                local function note(value) shown[#shown + 1] = tostring(value) end
+                note(set_terrain(SCENE, GROUND, 0, 0, "dirt"))
+                note(row())
+                note(set_terrain(SCENE, GROUND, 1, 0, "dirt"))
+                note(set_terrain(SCENE, GROUND, 2, 0, "dirt"))
+                note(row())
+                note(get_terrain(SCENE, GROUND, 1, 0))
+                note(get_terrain(SCENE, GROUND, 5, 0))
+                -- Dug out of the middle: both ends are on their own
+                note(set_terrain(SCENE, GROUND, 1, 0, nil))
+                note(row())
+                note(set_terrain(SCENE, GROUND, 1, 0, nil))
+                return table.concat(shown, " ")
+                "#,
+            )
+            .eval()
+            .unwrap();
+        assert_eq!(results, "1 4,nil,nil 2 2 2,1,3 dirt nil 3 4,nil,4 0");
+
+        // The collider follows: rays pass through the dug cell
+        {
+            let mut manager = session.scene_manager.borrow_mut();
+            let scene = manager.get_scene_mut(session.scene_id).unwrap();
+            session.physics.borrow_mut().step(scene);
+        }
+        let physics = session.physics.borrow();
+        assert!(
+            physics
+                .raycast((124.0, 150.0), (124.0, 600.0), None)
+                .is_none()
+        );
+        assert!(
+            physics
+                .raycast((140.0, 150.0), (140.0, 600.0), None)
+                .is_some()
+        );
+        drop(physics);
+
+        let errors: Vec<String> = lua
+            .load(
+                r#"
+                local function message(...) return tostring(select(2, pcall(...))) end
+                return {
+                    message(set_terrain, SCENE, GROUND, 0, 0, "lava"),
+                    message(set_terrain, SCENE, GROUND, 0, 0, "sand"),
+                    message(set_terrain, SCENE, GROUND, 5000, 0, "dirt"),
+                    message(get_terrain, SCENE, SCENE, 0, 0),
+                }
+                "#,
+            )
+            .eval()
+            .unwrap();
+        for (error, expected) in errors.iter().zip([
+            "no terrain \"lava\"",
+            "no tiles to put in cells yet",
+            "more than 1024 columns",
+            "not found",
+        ]) {
+            assert!(error.contains(expected), "{}", error);
+        }
+    }
+
+    #[test]
     fn test_emit_particles() {
         use rust_2d_game_engine::render::{MAX_BURST, ParticleSettings};
 

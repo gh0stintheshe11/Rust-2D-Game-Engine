@@ -110,29 +110,56 @@ console.
   32 px tiles and `has_collision` (a solid ground; turn it off for
   decoration). Its inspector section picks the tileset among the project's
   images, sets the tile size, counts the tiles, and has a palette of the
-  tileset's tiles (the first 512) plus an Eraser. Below the palette, the
-  brush's tile is set to collide as solid, as a one-way platform, not at
-  all (passable) or as a slope (45° or gentle, rising to the right or the
-  left; a gentle one is a lower and an upper half, side by side), and
-  animated: its frames typed like a sprite animation's (`5,9` or `5-8`,
-  applied with Enter, emptied to stop) and their speed. In the palette,
-  one-way tiles have a cyan top edge, passable ones a dashed border, slopes
-  their line in blue and animated ones an orange triangle; the selected
-  tilemap plays
-  its animations in the viewport. Once the tilemap has a
-  tileset (tiles painted without one would be invisible, yet solid),
-  🖌 Paint turns on paint mode for the selected tilemap, with the chosen tile
-  (or the eraser) and a tool, picked in the inspector or with a key: **Brush**
-  (B) paints the cells the pointer drags across, filling the cells between
-  two frames' positions; **Rectangle** (R) fills the rectangle dragged from
-  one corner to the other once the button is released, outlined meanwhile;
-  **Fill** (F) fills the cell clicked and every cell connected to it holding
-  the same, within the tiles' bounds (`Tilemap::flood_fill`). Each stroke,
-  rectangle or fill is one undo step. The cell under the pointer is
-  outlined, the tool is named under the paint hint, selecting and
-  dragging entities is off (a drag that began before, like the one that
-  selected the tilemap, still moves it), right-drag still pans, and Esc ends
-  paint mode. See [scene.md](scene.md#tilemaps).
+  tileset's tiles (the first 512), laid out in the tileset's columns
+  (scrolling sideways when they don't fit), plus an Eraser. Clicking a tile
+  makes it the brush; dragging across tiles makes the rectangle they span a
+  **stamp**, painted as the tiles are laid out in the tileset (a tree, a
+  house). The brush's tiles are outlined in yellow. Below the palette, a
+  single tile is set to collide as solid, as a one-way platform, not at all
+  (passable) or as a slope (45° or gentle, rising to the right or the left;
+  a gentle one is a lower and an upper half, side by side), and animated:
+  its frames typed like a sprite animation's (`5,9` or `5-8`, applied with
+  Enter, emptied to stop) and their speed. In the palette, one-way tiles
+  have a cyan top edge, passable ones a dashed border, slopes their line in
+  blue, animated ones an orange triangle and a terrain's tiles a dot of its
+  color (hollow for tiles joining it); the selected tilemap plays its
+  animations in the viewport.
+- **Terrains** (auto-tiling): under the palette, ➕ Terrain adds a terrain to
+  the tilemap and makes it the brush, with its tiles being edited: the
+  palette's tiles grow, and clicking a tile's middle third puts it in the
+  terrain, then makes it join the terrain (outlined: counted as the
+  terrain, never painted, like a slope), then takes it out; its edges and
+  corners mark the neighbors it connects to (the ground goes on into them),
+  shown in the terrain's color. Other terrains' tiles are dimmed (clicking
+  one moves it to this terrain).
+  Edit tiles turns the editing on and off. Each terrain is listed with its
+  color, to choose as the brush, ✏ rename (applied with Enter) and 🗑
+  remove (its cells keep their tiles); Terrain eraser empties cells and
+  fits the terrain tiles around them again. Painting with a terrain gives
+  each cell the terrain's tile that best fits the cells around it holding
+  the terrain, and fits theirs again (`Tilemap::paint_terrain`, see
+  [scene.md](scene.md#terrains)); painting tiles, stamps or with the Eraser
+  changes the cells painted only, so tiles put by hand stay.
+- **Painting**: once the tilemap has a tileset (tiles painted without one
+  would be invisible, yet solid), 🖌 Paint turns on paint mode for the
+  selected tilemap, with the brush (a tile, a stamp, a terrain or an
+  eraser) and a tool, picked in the inspector or with a key: **Brush** (B)
+  paints the cells the pointer drags across, filling the cells between two
+  frames' positions (a stamp goes down whole, its copies side by side from
+  the first); **Line** (L) paints the cells on the straight line dragged
+  from one end to the other once the button is released, outlined
+  meanwhile; **Rectangle** (R) fills the rectangle dragged from one corner
+  to the other once the button is released, outlined meanwhile (a stamp
+  repeated from the corner where the drag began); **Fill** (F) fills the
+  cell clicked and every cell connected to it holding the same, within the
+  tiles' bounds (`Tilemap::flood_fill`; a stamp repeated from the cell
+  clicked; with a terrain, the cells holding the same terrain, whatever
+  their tiles). Each stroke, line, rectangle or fill is one undo step. The
+  cell under the pointer (or the stamp put there) is outlined, the tool is
+  named under the paint hint, selecting and dragging entities is off (a
+  drag that began before, like the one that selected the tilemap, still
+  moves it), right-drag still pans, and Esc ends paint mode. See
+  [scene.md](scene.md#tilemaps).
 - **Particles**: an emitter (see [render.md](render.md#particles)) shows as
   an orange ring in the viewport, where it can be clicked and dragged; while
   it's selected, it previews its particles, and the viewport keeps
@@ -251,8 +278,10 @@ a window.
   together, but the inspector edits only one at a time, and only a sprite
   selected alone has turn and scale handles. The hierarchy has no
   Shift+click range selection.
-- Tilemaps have no brushes of several tiles, no line tool, and no automatic
-  tile borders (auto-tiling).
+- Stamps are rectangles of the tileset: tiles can't be picked up from the
+  map, turned or mirrored. Terrains match tiles to their eight neighbors
+  only (no transitions from one terrain to another), and among tiles that
+  fit as well a new cell gets the lowest numbered (no random variations).
 - Grid settings (snapping, size) aren't saved: every session starts with
   snapping on and 32 px cells.
 - `rfd` file dialogs block the UI while open.

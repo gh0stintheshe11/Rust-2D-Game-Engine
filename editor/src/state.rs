@@ -3,7 +3,9 @@
 
 use rust_2d_game_engine::logger::LOGGER;
 use rust_2d_game_engine::project::{LoadedProject, ProjectManager, ProjectMetadata};
-use rust_2d_game_engine::scene::{AttributeValue, Entity, MAX_HIERARCHY_DEPTH, SceneManager};
+use rust_2d_game_engine::scene::{
+    AttributeValue, Entity, MAX_HIERARCHY_DEPTH, SceneManager, Tilemap,
+};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -17,8 +19,176 @@ pub const COPY_OFFSET: f32 = 16.0;
 pub enum TileBrush {
     /// This tile of the tileset
     Tile(u32),
+    /// A rectangle of the tileset's tiles, painted as they're laid out
+    /// there (a tree, a house)
+    Stamp(TileStamp),
     /// Nothing: empties the cell
     Eraser,
+    /// A terrain of the tilemap, by index: each cell gets the terrain's
+    /// tile that fits the cells around it, which fit theirs again
+    Terrain(usize),
+    /// Empties cells, and fits the terrain tiles around them again
+    TerrainEraser,
+}
+
+/// A rectangle of a tileset's tiles, to paint with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileStamp {
+    /// The tile at its top-left corner
+    pub first: u32,
+    /// Its columns and rows of tiles
+    pub size: (u32, u32),
+    /// How many columns of tiles the tileset has: the tile under `first`
+    /// is `first + tileset_columns`
+    pub tileset_columns: u32,
+}
+
+impl TileStamp {
+    /// The tile `columns` to the right of its top-left corner and `rows`
+    /// down, the stamp repeated in every direction.
+    pub fn tile(&self, columns: i64, rows: i64) -> u32 {
+        let column = columns.rem_euclid(i64::from(self.size.0.max(1)));
+        let row = rows.rem_euclid(i64::from(self.size.1.max(1)));
+        let tile = i64::from(self.first) + row * i64::from(self.tileset_columns) + column;
+        u32::try_from(tile).unwrap_or(u32::MAX)
+    }
+
+    /// Whether it's a rectangle of a tileset of `columns` columns and
+    /// `count` tiles.
+    pub fn fits(&self, columns: u32, count: u32) -> bool {
+        let (first_column, first_row) = (self.first % columns.max(1), self.first / columns.max(1));
+        let last_row = u64::from(first_row) + u64::from(self.size.1);
+        self.tileset_columns == columns
+            && self.size.0 >= 1
+            && self.size.1 >= 1
+            && u64::from(first_column) + u64::from(self.size.0) <= u64::from(columns)
+            && last_row * u64::from(columns) <= u64::from(count)
+    }
+
+    /// Where whole stamps go to cover a path of cells, side by side from
+    /// the stamp at `anchor` (a drag lays copies next to each other): the
+    /// top-left corner of each, in the order the path reaches them.
+    pub fn places(&self, path: &[(i32, i32)], anchor: (i32, i32)) -> Vec<(i32, i32)> {
+        let (width, height) = (i64::from(self.size.0.max(1)), i64::from(self.size.1.max(1)));
+        let snap = |cell: i32, anchor: i32, side: i64| {
+            let offset = i64::from(cell) - i64::from(anchor);
+            let place = i64::from(anchor) + offset.div_euclid(side) * side;
+            place.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+        };
+        let mut places: Vec<(i32, i32)> = Vec::new();
+        for &(column, row) in path {
+            let place = (snap(column, anchor.0, width), snap(row, anchor.1, height));
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+        places
+    }
+}
+
+impl TileBrush {
+    /// Paint along a path of cells (the brush and line tools), a stamp
+    /// whole at its [`places`](TileStamp::places) from `anchor`. Returns
+    /// whether a cell changed, and why a cell couldn't be painted, if one
+    /// couldn't.
+    pub fn paint_path(
+        self,
+        tilemap: &mut Tilemap,
+        path: &[(i32, i32)],
+        anchor: (i32, i32),
+    ) -> (bool, Option<String>) {
+        let mut changed = false;
+        let mut error = None;
+        let mut note = |result: Result<Vec<(i32, i32)>, String>| match result {
+            Ok(cells) => changed |= !cells.is_empty(),
+            Err(e) => {
+                error.get_or_insert(e);
+            }
+        };
+        match self {
+            TileBrush::Tile(_) | TileBrush::Eraser => {
+                let tile = if let TileBrush::Tile(tile) = self {
+                    Some(tile)
+                } else {
+                    None
+                };
+                for &(column, row) in path {
+                    note(tilemap.set(column, row, tile).map(|changed| {
+                        if changed {
+                            vec![(column, row)]
+                        } else {
+                            Vec::new()
+                        }
+                    }));
+                }
+            }
+            TileBrush::Stamp(stamp) => {
+                for (column, row) in stamp.places(path, anchor) {
+                    let last = |first: i32, count: u32| {
+                        (i64::from(first) + i64::from(count) - 1).min(i64::from(i32::MAX)) as i32
+                    };
+                    note(tilemap.fill_rect_with(
+                        (column, last(column, stamp.size.0)),
+                        (row, last(row, stamp.size.1)),
+                        |x, y| {
+                            Some(stamp.tile(
+                                i64::from(x) - i64::from(column),
+                                i64::from(y) - i64::from(row),
+                            ))
+                        },
+                    ));
+                }
+            }
+            TileBrush::Terrain(terrain) => note(tilemap.paint_terrain(path, Some(terrain))),
+            TileBrush::TerrainEraser => note(tilemap.paint_terrain(path, None)),
+        }
+        (changed, error)
+    }
+
+    /// Paint the rectangle of cells from `start` to `end` (any two
+    /// corners): a stamp repeated from `start`. Returns whether a cell
+    /// changed.
+    pub fn paint_rect(
+        self,
+        tilemap: &mut Tilemap,
+        start: (i32, i32),
+        end: (i32, i32),
+    ) -> Result<bool, String> {
+        let (columns, rows) = ((start.0, end.0), (start.1, end.1));
+        match self {
+            TileBrush::Tile(tile) => tilemap.fill_rect(columns, rows, Some(tile)),
+            TileBrush::Eraser => tilemap.fill_rect(columns, rows, None),
+            TileBrush::Stamp(stamp) => tilemap.fill_rect_with(columns, rows, |x, y| {
+                Some(stamp.tile(
+                    i64::from(x) - i64::from(start.0),
+                    i64::from(y) - i64::from(start.1),
+                ))
+            }),
+            TileBrush::Terrain(terrain) => tilemap.fill_rect_terrain(columns, rows, Some(terrain)),
+            TileBrush::TerrainEraser => tilemap.fill_rect_terrain(columns, rows, None),
+        }
+        .map(|changed| !changed.is_empty())
+    }
+
+    /// Paint the cell and every cell connected to it holding the same (a
+    /// paint bucket): a stamp repeated from the cell, a terrain over the
+    /// cells of the same terrain. Returns whether a cell changed.
+    pub fn paint_region(self, tilemap: &mut Tilemap, cell: (i32, i32)) -> Result<bool, String> {
+        let (column, row) = cell;
+        match self {
+            TileBrush::Tile(tile) => tilemap.flood_fill(column, row, Some(tile)),
+            TileBrush::Eraser => tilemap.flood_fill(column, row, None),
+            TileBrush::Stamp(stamp) => tilemap.flood_fill_with(column, row, |x, y| {
+                Some(stamp.tile(
+                    i64::from(x) - i64::from(column),
+                    i64::from(y) - i64::from(row),
+                ))
+            }),
+            TileBrush::Terrain(terrain) => tilemap.flood_fill_terrain(column, row, Some(terrain)),
+            TileBrush::TerrainEraser => tilemap.flood_fill_terrain(column, row, None),
+        }
+        .map(|changed| !changed.is_empty())
+    }
 }
 
 /// How paint mode puts the brush into a tilemap.
@@ -27,6 +197,9 @@ pub enum TileTool {
     /// Into the cells the pointer drags across
     #[default]
     Brush,
+    /// Into the cells on the straight line dragged from one end to the
+    /// other
+    Line,
     /// Into a rectangle dragged from one corner to the other
     Rectangle,
     /// Into the cell clicked and every cell connected to it holding the
@@ -36,8 +209,9 @@ pub enum TileTool {
 
 impl TileTool {
     /// Every tool, its name, and the key that picks it in paint mode.
-    pub const ALL: [(TileTool, &'static str, egui::Key); 3] = [
+    pub const ALL: [(TileTool, &'static str, egui::Key); 4] = [
         (TileTool::Brush, "Brush", egui::Key::B),
+        (TileTool::Line, "Line", egui::Key::L),
         (TileTool::Rectangle, "Rectangle", egui::Key::R),
         (TileTool::Fill, "Fill", egui::Key::F),
     ];
@@ -699,6 +873,32 @@ impl GuiState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_stamps_repeat_and_go_side_by_side() {
+        // Tiles 1, 2 over 5, 6 of a tileset of 4 columns
+        let stamp = TileStamp {
+            first: 1,
+            size: (2, 2),
+            tileset_columns: 4,
+        };
+        let tiles: Vec<u32> = [(0, 0), (1, 0), (0, 1), (1, 1), (2, 0), (-1, -1)]
+            .iter()
+            .map(|&(column, row)| stamp.tile(column, row))
+            .collect();
+        assert_eq!(tiles, vec![1, 2, 5, 6, 1, 6], "repeated every way");
+        // It fits a tileset of 4 columns with 2 rows, not one of 3 columns
+        // or a single row
+        assert!(stamp.fits(4, 8));
+        assert!(!stamp.fits(3, 9) && !stamp.fits(4, 4));
+        let wider = TileStamp { first: 3, ..stamp };
+        assert!(!wider.fits(4, 8), "past the tileset's last column");
+        // A path across cells 0 to 4 of a row, from cell 0: stamps at 0
+        // and 2, then 4; going left from 0, at -2
+        let path: Vec<(i32, i32)> = (0..5).map(|column| (column, 7)).collect();
+        assert_eq!(stamp.places(&path, (0, 7)), vec![(0, 7), (2, 7), (4, 7)]);
+        assert_eq!(stamp.places(&[(-1, 8)], (0, 7)), vec![(-2, 7)]);
+    }
 
     #[test]
     fn test_undo_stack_semantics() {

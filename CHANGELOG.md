@@ -122,6 +122,23 @@ versions may contain breaking changes).
   `normal_y`; `RayHit::normal`), which says how steep the ground is, and
   `set_gravity_scale(entity_id, scale)` changes how strongly gravity pulls
   a body while the game plays (`PhysicsEngine::set_gravity_scale`).
+- Stamps and a line tool for tilemaps: the palette is laid out as the
+  tileset, and dragging across its tiles makes the rectangle they span the
+  brush, painted as the tiles are laid out (a tree, a house): whole and side
+  by side along a stroke, repeated over a rectangle or a fill. The Line
+  tool (L) paints the straight line dragged out. `Tilemap::fill_rect_with`
+  and `flood_fill_with` fill with a pattern.
+- Terrains (auto-tiling): a tilemap's terrain is a set of its tileset's
+  tiles that fit together, each marking the neighbors it connects to (the
+  inspector's ➕ Terrain, then clicking the tiles' thirds in the palette).
+  Painting with a terrain gives each cell the tile that best fits the cells
+  around it, edges, corners and inner corners, and fits theirs again; a
+  terrain eraser digs cells out the same way. Tiles can join a terrain
+  instead, counted as it but never painted (slopes on a hill). Scripts dig
+  and build with `set_terrain` and read `get_terrain`; in Rust,
+  `Tilemap::paint_terrain`, `fill_rect_terrain` and `flood_fill_terrain`,
+  with `Terrain`, `TerrainTile` and `TileNeighbors`. Scene files keep a
+  tilemap's terrains.
 
 ### Changed
 

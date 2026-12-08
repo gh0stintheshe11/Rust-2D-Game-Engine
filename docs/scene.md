@@ -148,6 +148,8 @@ downwards, and cells can have negative coordinates.
   every cell connected to it through sides (not corners) that holds what it
   holds, within `bounds()`; a cell beyond them fills nothing. Both return the
   cells that changed, for the physics engine to update just those.
+  `fill_rect_with` and `flood_fill_with` take a function giving each cell's
+  tile instead (a pattern: the editor's stamps, repeated).
 - `tiles()` iterates the cells with tiles, `tiles_in(columns, rows)` those of a
   range of cells (what's visible), `tile_count()` counts them,
   `tile_count_bound()` is an upper bound that costs nothing to compute (the
@@ -172,10 +174,60 @@ downwards, and cells can have negative coordinates.
   collide and what scripts read; `shown_tile(tile, seconds)` is the tile
   drawn, and `tile_animations()` lists the animated tiles.
 
+### Terrains
+
+A **terrain** (auto-tiling) is a set of the tileset's tiles that fit
+together, like ground with its edges and corners, each with the neighbors it
+connects to: the cells around it, of its eight, into which its ground goes
+on (`TerrainTile::Fits(TileNeighbors)`, `UP` to `UP_LEFT` clockwise; rows
+grow downwards). Tiles can also **join** a terrain (`TerrainTile::Joins`):
+they count as the terrain for the cells around them, but painting never
+puts them in a cell or changes them, like slopes placed by hand on a hill of
+the terrain, under which the ground stays dirt. A tile is one terrain's at
+most. Painting a cell with a terrain gives it the terrain's tile that best
+fits the cells around it holding the terrain, and fits theirs again:
+
+- `terrains()`, `terrain_index(name)`, `add_terrain(name)` (a name that
+  isn't blank, at most `MAX_TERRAIN_NAME_LENGTH` characters and another
+  terrain's; at most `MAX_TERRAINS` per tilemap), `rename_terrain` and
+  `remove_terrain` (the cells keep their tiles, the terrains after it move
+  up).
+- `set_terrain_tile(terrain, tile, Some(kind) | None)` puts a tile in a
+  terrain, fitting some neighbors or joining it (taking it out of any other
+  terrain), or takes it out; `tile_terrain(tile)` gives its terrain and how
+  it's in it, `Terrain::tile` and `Terrain::tiles` too. A terrain needs a
+  tile that fits to be painted (`Terrain::first_fitting_tile`).
+- `paint_terrain(cells, Some(terrain) | None)` paints the cells with the
+  terrain, or empties them, then fits the terrain tiles of these cells and
+  of those around them; `fill_rect_terrain` and `flood_fill_terrain` do it
+  for a rectangle and for the cells connected to one holding the same terrain
+  (or, outside any terrain, the same tile). They return every cell that
+  changed, the neighbors fitted again included. A cell holding a tile
+  that joins a terrain keeps it, painted with the terrain or fitted;
+  emptying or painting another terrain replaces it. Painting costs about 2 µs
+  for a cell and 0.2 µs per cell of a large area (2.3 ms for 100 × 100), and
+  holds about 5 bytes per cell of the area while it runs.
+- `Terrain::best_tile(neighbors, current)` is the choice: the tile agreeing
+  with the cell on the most of its four sides, then on the most of its
+  corners that matter. A corner counts only where the cell's terrain goes on
+  along both sides beside it (`TileNeighbors::reduced`): a cell inside the
+  ground with the corner beyond empty takes an inner corner tile, and at an
+  outer corner the corner cell doesn't matter. Among tiles that fit as well,
+  the cell's own tile stays (a variant put by hand) and otherwise the lowest
+  numbered wins; a terrain without a tile for every case (a 3 × 3 block of
+  edges and corners, say, without lone tiles) still picks the closest.
+
+Painting tiles with `set` and the fills leaves terrains alone: the cells
+around keep their tiles.
+
+### Scene files
+
 Scene files store the area with tiles only, a string per row with a token
 per cell (`.` for an empty cell, otherwise the tile number), so maps stay
-readable and diffable; `collision` lists the tiles that aren't solid, and
-`animations` the animated ones, each left out when empty:
+readable and diffable; `collision` lists the tiles that aren't solid,
+`animations` the animated ones, and `terrains` the terrains: each tile that
+fits with the names of the neighbors it connects to, and the tiles
+`joining` it; each is left out when empty:
 
 ```json
 "tilemap": {
@@ -183,10 +235,16 @@ readable and diffable; `collision` lists the tiles that aren't solid, and
   "tile_size": [16, 16],
   "collision": {"4": "one_way", "7": "passable"},
   "animations": {"9": {"frames": [9, 10, 11], "fps": 4.0}},
+  "terrains": [
+    {"name": "ground", "tiles": {"0": ["right", "down_right", "down"], "1": ["left", "right"]}, "joining": [16]}
+  ],
   "origin": [0, 3],
   "rows": [". . 4 4", "1 1 1 1"]
 }
 ```
+
+A file with an unknown neighbor, two terrains of one name, or a tile in two
+terrains or both fitting and joining one, fails to load.
 
 Entities without a tilemap have no `tilemap` key. See
 [render.md](render.md#tilemaps) and [physics.md](physics.md#tilemaps) for how
