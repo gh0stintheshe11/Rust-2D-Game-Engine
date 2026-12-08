@@ -14,8 +14,9 @@ use std::path::PathBuf;
 use uuid::Uuid;
 
 const FRAME: f32 = 1.0 / 60.0;
-/// Where the player stands at the start: on the ground, column 3
-const START: (f32, f32) = (98.0, 373.0);
+/// Where the player stands at the start: on the ground, column 3 (its feet
+/// 2 px over it: see HOVER in player.lua)
+const START: (f32, f32) = (98.0, 372.0);
 const TILE: f32 = 32.0;
 
 fn demo_dir() -> PathBuf {
@@ -422,7 +423,7 @@ fn test_down_drops_through_planks() {
     );
     let (_, on_plank) = game.player();
     assert!(
-        close(on_plank, 10.0 * TILE - 42.0, 2.0),
+        close(on_plank, 10.0 * TILE - 44.0, 1.0),
         "on the plank: y = {}",
         on_plank
     );
@@ -489,6 +490,109 @@ fn test_checkpoints_are_where_the_player_comes_back() {
         x,
         y
     );
+    assert!(script_errors().is_empty(), "{:?}", script_errors());
+}
+
+/// The top of the ground at x around the hill from column 66 to 72: a
+/// gentle rise, a 45° step, the top, and two 45° steps down.
+fn hill_top(x: f32) -> f32 {
+    let column = |c: f32| c * TILE;
+    match x {
+        x if (column(66.0)..column(68.0)).contains(&x) => 416.0 - (x - column(66.0)) / 2.0,
+        x if (column(68.0)..column(69.0)).contains(&x) => 384.0 - (x - column(68.0)),
+        x if (column(69.0)..column(71.0)).contains(&x) => 352.0,
+        x if (column(71.0)..column(73.0)).contains(&x) => 352.0 + (x - column(71.0)),
+        _ => 416.0,
+    }
+}
+
+/// How far the player's feet are above the ground under them (below it if
+/// negative), at (x, y).
+fn above_hill(x: f32, y: f32) -> f32 {
+    let ground = (0..=28)
+        .map(|step| hill_top(x + step as f32))
+        .fold(f32::MAX, f32::min);
+    ground - (y + 42.0)
+}
+
+#[test]
+fn test_the_hill_is_walked_up_and_down_its_slopes() {
+    let mut game = Game::new();
+    game.start_level();
+    // Right of the spikes at columns 62 to 64, before the hill
+    game.teleport(65.0 * TILE + 4.0, START.1);
+    game.frames(20);
+    let walk = |game: &mut Game, key: egui::Key, frames: usize| {
+        let (mut floated, mut sank, mut slowest) = (0.0_f32, 0.0_f32, f32::MAX);
+        game.frame(vec![Game::key(key, true)]);
+        for _ in 0..frames {
+            let before = game.player().0;
+            game.frame(vec![]);
+            let (x, y) = game.player();
+            floated = floated.max(above_hill(x, y));
+            sank = sank.max(-above_hill(x, y));
+            slowest = slowest.min((x - before).abs());
+        }
+        game.frame(vec![Game::key(key, false)]);
+        (floated, sank, slowest)
+    };
+
+    // Up the gentle rise and the 45° step, over the top, down the other
+    // side: on its slopes all along, as fast as on the flat. (On the
+    // ground, the player's feet are 2 px above it, out of the physics' way;
+    // at a corner, they may be up to 2 px higher for a moment.)
+    let (floated, sank, slowest) = walk(&mut game, egui::Key::ArrowRight, 72);
+    let (x, _) = game.player();
+    assert!(x > 73.0 * TILE, "over the hill: x = {}", x);
+    assert!(
+        floated < 5.0 && sank <= 0.5,
+        "floated {} px, sank {} px",
+        floated,
+        sank
+    );
+    assert!(slowest > 3.0, "{} px in a frame", slowest);
+    // ...and back
+    let (floated, sank, slowest) = walk(&mut game, egui::Key::ArrowLeft, 72);
+    let (x, _) = game.player();
+    assert!(x < 66.0 * TILE, "back over the hill: x = {}", x);
+    assert!(
+        floated < 5.0 && sank <= 0.5,
+        "floated {} px, sank {} px",
+        floated,
+        sank
+    );
+    assert!(slowest > 3.0, "{} px in a frame", slowest);
+
+    // Standing on a 45° slope, it doesn't slide down
+    game.teleport(72.0 * TILE + 6.0, 390.0 - 42.0);
+    game.frames(10);
+    let still = game.player();
+    game.frames(60);
+    let now = game.player();
+    assert!(
+        (now.0 - still.0).abs() < 0.5 && (now.1 - still.1).abs() < 0.5,
+        "slid from {:?} to {:?}",
+        still,
+        now
+    );
+    let above = above_hill(now.0, now.1);
+    assert!(
+        (1.0..3.0).contains(&above),
+        "on the slope: {:?}, {} px above",
+        now,
+        above
+    );
+    // ...and jumps off it
+    game.frame(vec![Game::key(egui::Key::Space, true)]);
+    game.frames(10);
+    game.frame(vec![Game::key(egui::Key::Space, false)]);
+    assert!(
+        game.player().1 < now.1 - 40.0,
+        "jumped: y = {}",
+        game.player().1
+    );
+    game.frames(60);
+    assert_eq!(game.state("lives"), 3.0);
     assert!(script_errors().is_empty(), "{:?}", script_errors());
 }
 
@@ -592,7 +696,7 @@ fn test_gamepads_play_too() {
     game.frames(30);
     let (_, on_plank) = game.player();
     assert!(
-        close(on_plank, 10.0 * TILE - 42.0, 2.0),
+        close(on_plank, 10.0 * TILE - 44.0, 1.0),
         "still on a plank: y = {}",
         on_plank
     );

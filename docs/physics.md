@@ -187,6 +187,20 @@ tiles collide changed, and wakes the bodies that touched them.
 Debug outlines draw a square per solid tile, its polygon per slope
 (`ColliderShape::Slope`) and the top edge of each one-way tile.
 
+### Characters on slopes
+
+A body pushed sideways into the foot of a slope goes up it, lifted by the
+slope's contact, and with gravity it runs off the top of a slope going down,
+as it would off a ramp. A platformer character follows the ground instead,
+like Hilltop Hop's player (`player.lua`): on the ground, rays under its
+bottom corners where its next step takes them (`raycast`, whose `normal`
+says how steep the ground is) give the ground's height there, its vertical
+speed takes it to that height, and `set_gravity_scale(id, 0)` keeps it from
+sliding down a slope while standing. Its feet stay 2 px above the ground,
+at the edge of rapier's reach for contacts (its prediction distance, 2 px
+at the engine's scale): the rays find the ground, and the contacts at the
+corners of slopes don't push it about.
+
 ## Raycasts
 
 `raycast(from, to, exclude)` returns the first collider the segment from
@@ -262,7 +276,8 @@ let touching = physics.get_colliding_entities(player_id);
   into it by up to three frames' way before its contact lifts it (a rounded
   one, half that); and within 2 px of a slope's corners, contacts can push
   a body back for a frame (parry clamps their normals to the faces around
-  the corner).
+  the corner). Characters that follow the ground with rays don't meet
+  either (see [Characters on slopes](#characters-on-slopes)).
 - Slopes rise a cell over one or two cells; there are no steeper ones, nor
   slopes under ceilings.
 - One-way tiles only face up, and raycasts hit them from every side.
