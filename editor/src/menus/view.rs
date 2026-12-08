@@ -28,6 +28,8 @@ impl ViewMenu {
             ui.checkbox(&mut gui_state.show_console, "Console Panel");
             ui.checkbox(&mut gui_state.show_timeline, "Animation")
                 .on_hover_text("The selected entity's keyframe clip on a timeline");
+            ui.checkbox(&mut gui_state.show_debugger, "Debugger")
+                .on_hover_text("The playing game's frame times, live entities and breakpoints");
         });
 
         ui.checkbox(&mut gui_state.show_debug_overlay, "Debug Overlay");

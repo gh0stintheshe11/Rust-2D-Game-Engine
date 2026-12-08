@@ -155,6 +155,9 @@ pub struct LuaScripting {
     id_strings: HashMap<Uuid, mlua::LuaString>,
     // When the running script call must be aborted (see SCRIPT_TIME_LIMIT)
     deadline: Rc<Cell<Option<Instant>>>,
+    // The lines scripts stop at (see set_breakpoints), and the first one
+    // reached since the hit was last taken
+    breakpoints: Rc<RefCell<Breakpoints>>,
     // accumulated_time, for bindings (timers are due at a time)
     clock: Rc<Cell<f64>>,
     // Timers and tweens (see timers.rs)
@@ -236,6 +239,88 @@ pub fn check_syntax(source: &str) -> Option<String> {
     }
 }
 
+/// The time calls into a script file took (see
+/// [`LuaScripting::take_script_times`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScriptTime {
+    pub file: PathBuf,
+    pub time: std::time::Duration,
+    pub calls: u32,
+}
+
+/// A call on the stack when a breakpoint was reached.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StackFrame {
+    /// The function's name, when Lua knows it from the call (a local's, a
+    /// global's); not for hooks the engine calls (`update`)
+    pub function: Option<String>,
+    /// The file (or chunk) it's in
+    pub source: String,
+    /// The line it's at
+    pub line: Option<usize>,
+    /// The line the function's definition starts at
+    pub defined: Option<usize>,
+}
+
+/// A breakpoint a script reached: where, and the calls that led there,
+/// innermost first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BreakpointHit {
+    pub file: PathBuf,
+    pub line: usize,
+    pub stack: Vec<StackFrame>,
+}
+
+/// Most calls a breakpoint's stack lists.
+const MAX_STACK: usize = 32;
+
+/// The lines scripts stop at, by line then file name (as scripts are
+/// loaded), and the first reached.
+#[derive(Debug, Default)]
+struct Breakpoints {
+    lines: HashMap<usize, HashSet<String>>,
+    hit: Option<BreakpointHit>,
+}
+
+impl Breakpoints {
+    /// A script reached `line` (in `debug`'s function): keep it if it's a
+    /// breakpoint and none was reached yet.
+    fn reach(&mut self, lua: &Lua, debug: &mlua::debug::Debug, line: usize) {
+        if self.hit.is_some() {
+            return;
+        }
+        let Some(files) = self.lines.get(&line) else {
+            return;
+        };
+        let Some(source) = debug.source().source.map(|source| source.into_owned()) else {
+            return;
+        };
+        if !files.contains(&source) {
+            return;
+        }
+        let stack = (0..MAX_STACK)
+            .map_while(|level| {
+                lua.inspect_stack(level, |frame| {
+                    let source = frame.source();
+                    StackFrame {
+                        function: frame.names().name.map(|name| name.into_owned()),
+                        source: source
+                            .source
+                            .map_or_else(String::new, |source| source.into_owned()),
+                        line: frame.current_line(),
+                        defined: source.line_defined,
+                    }
+                })
+            })
+            .collect();
+        self.hit = Some(BreakpointHit {
+            file: PathBuf::from(source),
+            line,
+            stack,
+        });
+    }
+}
+
 impl Default for LuaScripting {
     fn default() -> Self {
         Self::new()
@@ -267,6 +352,7 @@ impl LuaScripting {
             save_data: Rc::new(RefCell::new(SaveData::in_memory())),
             id_strings: HashMap::new(),
             deadline,
+            breakpoints: Rc::default(),
             clock: Rc::new(Cell::new(0.0)),
             scheduler: Rc::new(RefCell::new(timers::Scheduler::default())),
         }
@@ -361,6 +447,8 @@ impl LuaScripting {
         self.lua = self.new_sandboxed_vm()?;
         self.id_strings.clear();
         self.runner.reset();
+        // A breakpoint reached in the last game doesn't pause this one
+        self.breakpoints.borrow_mut().hit = None;
         self.previous_contacts.clear();
         self.clear_drawings();
         // Font files are read again: they may have changed since
@@ -459,20 +547,79 @@ impl LuaScripting {
         })?;
         lua.globals().set("print", print)?;
 
-        // A global hook (unlike a per-thread one) is inherited by coroutines
-        // that scripts create, so they can't escape the time limit
+        self.install_hook(&lua)?;
+        Ok(lua)
+    }
+
+    /// The hook every Lua call runs under: the time limit, checked every
+    /// few instructions, and with breakpoints, every line checked against
+    /// them. A global hook (unlike a per-thread one) is inherited by
+    /// coroutines that scripts create, so they can't escape either.
+    fn install_hook(&self, lua: &Lua) -> mlua::Result<()> {
         let deadline = Rc::clone(&self.deadline);
-        lua.set_global_hook(
-            HookTriggers::new().every_nth_instruction(TIME_CHECK_INTERVAL),
-            move |_, _| match deadline.get() {
+        let breakpoints = Rc::clone(&self.breakpoints);
+        let mut triggers = HookTriggers::new().every_nth_instruction(TIME_CHECK_INTERVAL);
+        if !self.breakpoints.borrow().lines.is_empty() {
+            triggers = triggers.every_line();
+        }
+        lua.set_global_hook(triggers, move |lua, debug| {
+            if debug.event() == mlua::debug::DebugEvent::Line {
+                if let Some(line) = debug.current_line() {
+                    breakpoints.borrow_mut().reach(lua, debug, line);
+                }
+                return Ok(VmState::Continue);
+            }
+            match deadline.get() {
                 Some(deadline) if Instant::now() > deadline => Err(mlua::Error::runtime(format!(
                     "script ran for more than {} s (infinite loop?)",
                     SCRIPT_TIME_LIMIT.as_secs()
                 ))),
                 _ => Ok(VmState::Continue),
-            },
-        )?;
-        Ok(lua)
+            }
+        })
+    }
+
+    /// Stop at these lines of these script files (1 the first line): the
+    /// first one a frame's scripts reach is kept, with the calls that led
+    /// there, for [`take_breakpoint_hit`](Self::take_breakpoint_hit). The
+    /// scripts run on (Lua can't wait in the middle of a call): the runtime
+    /// pauses after the frame. Every line is checked while there are
+    /// breakpoints, which slows scripts down.
+    pub fn set_breakpoints(&mut self, lines: &[(PathBuf, usize)]) -> mlua::Result<()> {
+        {
+            let mut breakpoints = self.breakpoints.borrow_mut();
+            breakpoints.lines.clear();
+            for (file, line) in lines {
+                breakpoints
+                    .lines
+                    .entry(*line)
+                    .or_default()
+                    .insert(file.display().to_string());
+            }
+        }
+        self.install_hook(&self.lua)
+    }
+
+    /// The first breakpoint scripts reached since the last call, if any.
+    pub fn take_breakpoint_hit(&self) -> Option<BreakpointHit> {
+        self.breakpoints.borrow_mut().hit.take()
+    }
+
+    /// Time the calls into each script file, or stop (see
+    /// [`take_script_times`](Self::take_script_times)).
+    pub fn set_script_profiling(&mut self, on: bool) {
+        self.runner.set_profiling(on);
+    }
+
+    /// While profiling, the time calls into each script file took since the
+    /// last call (a call from a script into another counts in its caller's)
+    /// and how many there were, the slowest first.
+    pub fn take_script_times(&self) -> Vec<ScriptTime> {
+        self.runner
+            .take_profile()
+            .into_iter()
+            .map(|(file, time, calls)| ScriptTime { file, time, calls })
+            .collect()
     }
 
     /// Returns true (once) if a script requested the game to stop since the

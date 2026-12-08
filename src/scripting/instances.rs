@@ -14,13 +14,16 @@ use std::collections::hash_map::Entry;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use mlua::{FromLuaMulti, Function as LuaFunction, IntoLuaMulti, Lua, MultiValue, Table, Value};
 use uuid::Uuid;
 
 use super::SCRIPT_TIME_LIMIT;
 use crate::logger::LOGGER;
+
+/// The time calls into each script file took, and how many there were.
+type ScriptProfile = HashMap<ScriptId, (Duration, u32)>;
 
 /// A script file of the session, by number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -162,6 +165,10 @@ pub(crate) struct Runner {
     current: Rc<Cell<Option<InstanceKey>>>,
     /// When the running call must be aborted (see [`SCRIPT_TIME_LIMIT`])
     deadline: Rc<Cell<Option<Instant>>>,
+    /// While profiling: the time each file's calls took since it was last
+    /// taken, and how many there were (calls from other calls count in
+    /// their caller's)
+    profile: Rc<RefCell<Option<ScriptProfile>>>,
 }
 
 impl Runner {
@@ -170,7 +177,33 @@ impl Runner {
             host: Rc::default(),
             current: Rc::default(),
             deadline,
+            profile: Rc::default(),
         }
+    }
+
+    /// Time the calls into each file (see [`take_profile`](Self::take_profile)), or stop.
+    pub(crate) fn set_profiling(&self, on: bool) {
+        let mut profile = self.profile.borrow_mut();
+        match (on, profile.is_some()) {
+            (true, false) => *profile = Some(HashMap::new()),
+            (false, _) => *profile = None,
+            _ => {}
+        }
+    }
+
+    /// The time calls into each file took since the last call, and how
+    /// many there were, the slowest first; empty when not profiling.
+    pub(crate) fn take_profile(&self) -> Vec<(PathBuf, Duration, u32)> {
+        let taken: Vec<(ScriptId, (Duration, u32))> = match self.profile.borrow_mut().as_mut() {
+            Some(profile) => profile.drain().collect(),
+            None => return Vec::new(),
+        };
+        let mut times: Vec<(PathBuf, Duration, u32)> = taken
+            .into_iter()
+            .map(|(id, (time, calls))| (self.path(id), time, calls))
+            .collect();
+        times.sort_by_key(|(_, time, _)| std::cmp::Reverse(*time));
+        times
     }
 
     /// Forget every file and instance: a new session, in a new VM.
@@ -447,11 +480,20 @@ impl Runner {
             None => None,
         };
         let previous = self.current.replace(Some(key));
+        // Calls from Lua into other instances count in their caller's time
+        let timed = (previous.is_none() && self.profile.borrow().is_some()).then(Instant::now);
         let result = match (binding, &me) {
             (Some((env, call)), Some(me)) => self.call_bound(key, env, call, me, function, args),
             _ => self.limited(|| function.call(args)),
         };
         self.current.set(previous);
+        if let Some(started) = timed
+            && let Some(profile) = self.profile.borrow_mut().as_mut()
+        {
+            let entry = profile.entry(key.script).or_default();
+            entry.0 += started.elapsed();
+            entry.1 += 1;
+        }
         result
     }
 

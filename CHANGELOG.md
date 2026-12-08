@@ -212,6 +212,17 @@ versions may contain breaking changes).
   values at the playhead, easing, events, its length and looping, played
   and scrubbed in the viewport; edits are saved at once, and a game
   playing the clip picks them up.
+- Debugging the game in the editor: the Debugger window (View → Panels)
+  profiles its frames (scripts, fixed scripts, physics, animation,
+  painting; the last 240 frames' graph) and, when asked, each script
+  file; lists its entities live, their attributes editable while it runs;
+  and shows breakpoints. A click on a line number in the script editor
+  (or F9) sets a breakpoint: the game pauses after a frame reaching it,
+  showing the line and the calls that led there (each opening its line),
+  to resume or step a frame at a time. `GameRuntime::profile`,
+  `set_script_profiling`, `set_breakpoints`, `breakpoint`, `step` and
+  `set_entity_attribute` are the engine's side; profiling the frame costs
+  nothing measurable.
 
 ### Changed
 

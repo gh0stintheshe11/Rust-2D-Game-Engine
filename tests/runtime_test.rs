@@ -757,6 +757,118 @@ fn test_clips_play_move_bodies_and_send_events_to_scripts() {
 }
 
 #[test]
+fn test_breakpoints_pause_after_the_frame_with_the_stack() {
+    let (mut manager, box_id) = falling_box_scene();
+    let script = with_script(
+        &mut manager,
+        box_id,
+        r#"
+local function hop(state)
+    state.hops = (state.hops or 0) + 1
+end
+
+function update(scene_id, entity_id)
+    local state = script_state.state
+    hop(state)
+    state.after = (state.after or 0) + 1
+end
+"#,
+    );
+    let mut runtime = runtime(manager);
+    runtime.set_breakpoints(&[(script.to_path_buf(), 3)]);
+    runtime.run().unwrap();
+    runtime.tick(FRAME);
+
+    // The frame ran to its end, then the game paused
+    assert_eq!(runtime.get_state(), RuntimeState::Paused);
+    assert_eq!(lua_number(&runtime, "script_state.state.after"), 1.0);
+    let hit = runtime.breakpoint().unwrap().clone();
+    assert_eq!((hit.file.as_path(), hit.line), (script.as_ref(), 3));
+    // hop at line 3, called from update (defined at line 6) at line 8;
+    // the engine calls update, so Lua has no name for it
+    let calls: Vec<(Option<&str>, Option<usize>, Option<usize>)> = hit
+        .stack
+        .iter()
+        .map(|frame| (frame.function.as_deref(), frame.line, frame.defined))
+        .collect();
+    assert_eq!(
+        calls[..2],
+        [(Some("hop"), Some(3), Some(2)), (None, Some(8), Some(6))],
+        "{:?}",
+        hit.stack
+    );
+    // Paused, nothing runs; a step plays one frame (and stops again there)
+    runtime.tick(FRAME);
+    assert_eq!(lua_number(&runtime, "script_state.state.hops"), 1.0);
+    runtime.step();
+    assert!(runtime.breakpoint().is_none());
+    runtime.tick(FRAME);
+    assert_eq!(lua_number(&runtime, "script_state.state.hops"), 2.0);
+    assert_eq!(runtime.get_state(), RuntimeState::Paused);
+    // Without breakpoints it plays on
+    runtime.set_breakpoints(&[]);
+    runtime.resume();
+    runtime.tick(FRAME);
+    runtime.tick(FRAME);
+    assert_eq!(runtime.get_state(), RuntimeState::Playing);
+    assert_eq!(lua_number(&runtime, "script_state.state.hops"), 4.0);
+}
+
+#[test]
+fn test_the_profile_times_frames_and_scripts() {
+    let (mut manager, box_id) = falling_box_scene();
+    let script = with_script(
+        &mut manager,
+        box_id,
+        "function update(scene_id, entity_id) local n = 0 for i = 1, 1000 do n = n + i end end",
+    );
+    let mut runtime = runtime(manager);
+    runtime.run().unwrap();
+    runtime.tick(FRAME);
+    let frame = *runtime.profile().last().unwrap();
+    assert!(frame.tick > std::time::Duration::ZERO);
+    assert!(frame.scripts > std::time::Duration::ZERO);
+    assert!(frame.tick >= frame.scripts + frame.physics);
+    assert!(
+        runtime.profile().scripts().is_empty(),
+        "scripts aren't timed"
+    );
+
+    runtime.set_script_profiling(true);
+    runtime.tick(FRAME);
+    let scripts = runtime.profile().scripts();
+    assert_eq!(scripts.len(), 1);
+    assert_eq!(
+        (scripts[0].file.as_path(), scripts[0].calls),
+        (script.as_ref(), 1)
+    );
+    runtime.set_script_profiling(false);
+    assert!(runtime.profile().scripts().is_empty());
+
+    // An attribute of the running game set, the body goes along
+    runtime
+        .set_entity_attribute(
+            box_id,
+            "x",
+            rust_2d_game_engine::scene::AttributeValue::Float(50.0),
+        )
+        .unwrap();
+    runtime.tick(FRAME);
+    assert!(
+        (runtime
+            .get_scene_manager()
+            .get_active_scene()
+            .unwrap()
+            .get_entity(box_id)
+            .unwrap()
+            .get_x()
+            - 50.0)
+            .abs()
+            < 0.01
+    );
+}
+
+#[test]
 fn test_particles_play_with_the_game() {
     use rust_2d_game_engine::render::ParticleSettings;
 

@@ -347,6 +347,11 @@ pub struct GuiState {
     pub show_debug_overlay: bool,
     /// The Animation window (the selected entity's clip on a timeline)
     pub show_timeline: bool,
+    /// The Debugger window (the playing game's profile, entities and
+    /// breakpoints)
+    pub show_debugger: bool,
+    /// Lines of script files the game pauses after reaching (1 the first)
+    pub breakpoints: std::collections::BTreeSet<(PathBuf, usize)>,
     /// Draw physics collider outlines while the game plays
     pub show_colliders: bool,
     /// Round dragged entities' positions to the grid (Shift inverts it)
@@ -378,6 +383,9 @@ pub struct GuiState {
     /// Set by any panel that wants a script opened in the code editor;
     /// consumed by the editor shell each frame.
     pub open_script_request: Option<PathBuf>,
+    /// The line to put the cursor on in the script `open_script_request`
+    /// opens (1 the first)
+    pub open_script_line: Option<usize>,
 
     /// Snippet to insert at the script editor's cursor (e.g. clicking an
     /// attribute in the inspector); consumed by the editor shell each frame.
@@ -432,6 +440,8 @@ impl GuiState {
             show_console: true,
             show_debug_overlay: false,
             show_timeline: false,
+            show_debugger: false,
+            breakpoints: std::collections::BTreeSet::new(),
             show_colliders: true,
             snap_to_grid: true,
             grid_size: rust_2d_game_engine::render::DEFAULT_GRID_SIZE,
@@ -449,6 +459,7 @@ impl GuiState {
 
             exit_request: ExitRequest::None,
             open_script_request: None,
+            open_script_line: None,
             script_insert_request: None,
             save_requested: false,
             export_requested: None,

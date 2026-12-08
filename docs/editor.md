@@ -339,6 +339,28 @@ on a timeline (`panels/timeline.rs`):
   `on_collision_end`.
 - Saving: Ctrl+S (Cmd+S), focus loss, switching files or tabs, Play, Save
   Project, Export Game. Unsaved changes show a ● marker.
+- Breakpoints: a click on a line's number (or F9 on the cursor's line) sets
+  or removes one, a red dot (`GuiState::breakpoints`); the game is given
+  them as they change (see [Debugger window](#debugger-window)).
+
+## Debugger window
+
+View → Panels → Debugger (`panels/debugger.rs`), for the game playing in
+the editor:
+
+- **Profiler**: the last frame's CPU time and the average of the last 60,
+  part by part (scripts, fixed scripts, physics, animation, the rest of
+  the tick, painting) as bars against a 60 fps frame, and a graph of the
+  last 240 frames' times with the 1/60 s line. **Time each script file**
+  lists the last frame's time in each script file, the slowest first
+  (scripts are timed only while it's on and the profiler shows).
+- **Entities**: the running game's active scene as it is, found by name;
+  the selected entity's attributes, live and editable (numbers dragged,
+  booleans checked, text typed): the game changes at once.
+- **Breakpoints**: those set, each opening its line, removable. When the
+  game pauses at one, the window opens on this tab: where it paused, the
+  calls that led there (each opening its line), **Resume** (to the next
+  breakpoint reached) and **Step Frame**.
 
 ## Exit
 
@@ -355,6 +377,8 @@ a window.
 
 ## Known limitations
 
+- The Debugger shows the CPU's side of frames, not the GPU's; it shows
+  the game's active scene only, and up to 500 entities of it.
 - The Animation window edits one clip, the selected entity's, without
   undo (each change is saved to its file at once), copying keys or
   selecting several; its keys move by dragging one at a time.

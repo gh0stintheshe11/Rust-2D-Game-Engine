@@ -73,6 +73,15 @@ pub struct EditorApp {
     tile_stroke: Option<viewport::TileStroke>,
     /// The Animation window
     timeline: crate::panels::timeline::Timeline,
+    /// The Debugger window
+    debugger: crate::panels::debugger::Debugger,
+    /// The breakpoints the game was last given
+    applied_breakpoints: Vec<(PathBuf, usize)>,
+    /// Where the game was last seen paused at a breakpoint
+    seen_breakpoint: Option<(PathBuf, usize)>,
+    /// The line to put the script editor's cursor on, once it shows
+    /// (1 the first)
+    editor_cursor_line: Option<usize>,
 }
 
 impl EditorApp {
@@ -135,6 +144,10 @@ impl EditorApp {
             system_drops: Vec::new(),
             tile_stroke: None,
             timeline: crate::panels::timeline::Timeline::default(),
+            debugger: crate::panels::debugger::Debugger::default(),
+            applied_breakpoints: Vec::new(),
+            seen_breakpoint: None,
+            editor_cursor_line: None,
         }
     }
 
@@ -225,7 +238,26 @@ impl EditorApp {
         // Another panel (hierarchy, inspector, files) asked to open a script
         if let Some(path) = self.gui_state.open_script_request.take() {
             self.open_script(path);
+            self.editor_cursor_line = self.gui_state.open_script_line.take();
         }
+
+        // The game stops at the breakpoints set in the script editor
+        let breakpoints: Vec<(PathBuf, usize)> =
+            self.gui_state.breakpoints.iter().cloned().collect();
+        if breakpoints != self.applied_breakpoints {
+            self.game_runtime.set_breakpoints(&breakpoints);
+            self.applied_breakpoints = breakpoints;
+        }
+        // Paused at one: the Debugger shows where
+        let paused_at = self
+            .game_runtime
+            .breakpoint()
+            .map(|hit| (hit.file.clone(), hit.line));
+        if paused_at.is_some() && paused_at != self.seen_breakpoint {
+            self.gui_state.show_debugger = true;
+            self.debugger.tab = crate::panels::debugger::DebuggerTab::Breakpoints;
+        }
+        self.seen_breakpoint = paused_at;
 
         if let Some(path) = self.gui_state.deleted_file.take()
             && self.current_edited_file.as_ref() == Some(&path)
@@ -500,6 +532,8 @@ impl EditorApp {
 
         // Floating windows, over the panels
         self.timeline.show(ctx, &mut self.gui_state);
+        self.debugger
+            .show(ctx, &mut self.gui_state, &mut self.game_runtime);
     }
 
     fn get_background_color(&self) -> egui::Color32 {
@@ -1659,6 +1693,105 @@ mod tests {
         let output = hover_label(&mut app, &ctx, &output, "Grid");
         click_label(&mut app, &ctx, &output, "16 px", left);
         assert_eq!(app.gui_state.grid_size, 16.0);
+    }
+
+    #[test]
+    fn test_breakpoints_set_in_the_script_editor_pause_the_game() {
+        let (_guard, ctx, mut app, project) = app_with_project();
+        let left = egui::PointerButton::Primary;
+        let script = project.join("assets").join("scripts").join("counter.lua");
+        std::fs::write(
+            &script,
+            "function update(scene_id, entity_id)\n    script_state.state.n = (script_state.state.n or 0) + 1\nend\n",
+        )
+        .unwrap();
+        {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene = manager.get_active_scene_mut().unwrap();
+            let id = scene.create_entity("counter").unwrap();
+            scene
+                .get_entity_mut(id)
+                .unwrap()
+                .set_script(script.clone())
+                .unwrap();
+        }
+
+        // The script open in the editor: a click on line 2's number
+        app.open_script(script.clone());
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "2", left);
+        assert!(app.gui_state.breakpoints.contains(&(script.clone(), 2)));
+
+        // Played, the game pauses after a frame reaching it, and the
+        // Debugger shows where
+        app.show_editor = false;
+        app.sync_scene_manager_to_runtime();
+        app.game_runtime.run().unwrap();
+        run_frames(&mut app, &ctx, 1280.0, 3);
+        assert_eq!(app.game_runtime.get_state(), RuntimeState::Paused);
+        assert_eq!(app.game_runtime.breakpoint().map(|hit| hit.line), Some(2));
+        assert!(app.gui_state.show_debugger);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(label_rect(&output, "⏸ Paused at counter.lua:2").is_some());
+
+        // Without the breakpoint, Resume plays on
+        app.gui_state.breakpoints.clear();
+        click_label(&mut app, &ctx, &output, "▶ Resume", left);
+        run_frames(&mut app, &ctx, 1280.0, 2);
+        assert_eq!(app.game_runtime.get_state(), RuntimeState::Playing);
+        app.game_runtime.reset();
+    }
+
+    #[test]
+    fn test_the_debugger_profiles_the_game_and_shows_its_entities() {
+        let (_guard, ctx, mut app, _project) = app_with_project();
+        let left = egui::PointerButton::Primary;
+        let crate_id = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene = manager.get_active_scene_mut().unwrap();
+            scene.create_entity("crate").unwrap()
+        };
+        app.gui_state.show_debugger = true;
+        // (A window is drawn from its second frame, sized in the first)
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(label_rect(&output, "Play the game to see how long its frames take.").is_some());
+
+        app.sync_scene_manager_to_runtime();
+        app.game_runtime.run().unwrap();
+        run_frames(&mut app, &ctx, 1280.0, 3);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(
+            label_rect(&output, "scripts").is_some(),
+            "the frame's parts"
+        );
+        // Scripts timed while asked
+        let output = click_label(&mut app, &ctx, &output, "Time each script file", left);
+
+        // The game's entities, live: one picked, its x set
+        let output = click_label(&mut app, &ctx, &output, "🔎 Entities", left);
+        let output = click_label(&mut app, &ctx, &output, "crate", left);
+        assert!(label_rect(&output, "x").is_some(), "its attributes");
+        app.game_runtime
+            .set_entity_attribute(crate_id, "x", AttributeValue::Float(12.0))
+            .unwrap();
+        frame_with(&mut app, &ctx, vec![]);
+        let x = app
+            .game_runtime
+            .get_scene_manager()
+            .get_active_scene()
+            .unwrap()
+            .get_entity(crate_id)
+            .unwrap()
+            .get_x();
+        assert_eq!(x, 12.0);
+        // Closed, scripts aren't timed any more
+        app.gui_state.show_debugger = false;
+        frame_with(&mut app, &ctx, vec![]);
+        app.game_runtime.tick(1.0 / 60.0);
+        assert!(app.game_runtime.profile().scripts().is_empty());
+        app.game_runtime.reset();
     }
 
     #[test]

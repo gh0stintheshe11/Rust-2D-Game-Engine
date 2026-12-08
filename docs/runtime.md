@@ -119,6 +119,23 @@ is skipped; a
 tick goes on. Script
 errors are logged to the editor console and never stop the loop.
 
+## Debugging
+
+- **Profile**: `tick` times its parts every frame (`FrameTimes`: scripts'
+  `update`, `fixed_update` and collision hooks, physics steps, animation,
+  the whole tick), and `paint` its painting; `profile()` keeps the last
+  `PROFILE_FRAMES` (240) frames (`Profile::frames`, `last`, `average`).
+  With `set_script_profiling(true)` it also has the last frame's time in
+  each script file (`Profile::scripts`).
+- **Breakpoints**: `set_breakpoints(&[(file, line)])` hands them to the
+  scripts (see [scripting.md](scripting.md#breakpoints-and-profiling)); after
+  a frame whose scripts reached one, the game pauses and `breakpoint()`
+  tells where and the calls that led there, until it resumes. `step()`
+  plays one frame of a paused game and pauses again.
+- **Live editing**: `set_entity_attribute(entity, name, value)` sets an
+  attribute of the running game's active scene (made if missing); a body
+  follows a new `x` or `y`.
+
 ## Switching scenes
 
 A game can span several scenes: a title screen, levels, a game-over screen.

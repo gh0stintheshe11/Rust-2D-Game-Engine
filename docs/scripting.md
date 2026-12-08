@@ -130,6 +130,28 @@ entity of the playing scene defines, as that script's instance (with its
 The sandbox keeps mistakes from damaging the editor or the machine; it is not
 a guarantee against deliberately malicious code. Only open projects you trust.
 
+## Breakpoints and profiling
+
+`set_breakpoints(&[(file, line)])` makes scripts stop at lines of their
+files (1 the first). Lua can't wait in the middle of a call, so the
+scripts run on: the first breakpoint a frame's scripts reach is kept, with
+the calls that led there (`BreakpointHit`: the file, the line, and the
+stack, innermost first, each `StackFrame` with the function's name when
+Lua knows it from the call, its file, its line and the line its
+definition starts at), and the runtime pauses after the frame (see
+[runtime.md](runtime.md#debugging)). `take_breakpoint_hit()` gives it.
+Breakpoints are checked by the hook that keeps the time limit: with any
+set, it runs on every line (`HookTriggers::every_line`), which slows
+scripts down; without, only every few thousand instructions, as before.
+They're kept across games and checked against the path a script was
+loaded from.
+
+`set_script_profiling(true)` times the calls into each script file
+(`take_script_times()`: the time and the number of calls since the last
+take, the slowest first): only outermost calls are timed, so what a
+script's `send` runs in another counts in the caller's time. Off, it costs
+one check per call.
+
 ## Globals
 
 | Global | Meaning |
@@ -669,6 +691,12 @@ end
 for live error reporting.
 
 ## Known limitations
+
+- Breakpoints pause the game after the frame, not on the line (Lua can't
+  wait mid-call), show the calls but not local variables (the engine's Lua
+  runs without its `debug` library, which needs unsafe code), and stay on
+  their line numbers when a file is edited. Functions the engine calls
+  (`update`, hooks) have no name in the stack, only where they start.
 
 - The focus moves among widgets in drawing order, not by direction on
   screen, and the keys and gamepad buttons that move and press it (and

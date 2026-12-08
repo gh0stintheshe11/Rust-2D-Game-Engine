@@ -862,6 +862,15 @@ impl EditorApp {
         }
     }
 
+    /// Set a breakpoint on a line of a script file, or remove the one
+    /// there.
+    pub(super) fn toggle_breakpoint(&mut self, file: PathBuf, line: usize) {
+        let breakpoint = (file, line);
+        if !self.gui_state.breakpoints.remove(&breakpoint) {
+            self.gui_state.breakpoints.insert(breakpoint);
+        }
+    }
+
     /// Drop the buffer without saving (its file is gone, or the project
     /// changed after saving).
     pub(super) fn close_script(&mut self) {
@@ -918,9 +927,42 @@ impl EditorApp {
         ui.painter()
             .rect_filled(content_rect, 0.0, egui::Color32::from_gray(40));
 
-        // A newly opened file starts with the cursor at the top
+        // A newly opened file starts with the cursor at the top, or on the
+        // line asked for (a breakpoint's, a call's)
         if std::mem::take(&mut self.reset_editor_cursor) {
             egui::text_edit::TextEditState::default().store(ui.ctx(), editor_id());
+        }
+        if let Some(line) = self.editor_cursor_line.take() {
+            let index: usize = self
+                .editor_content
+                .split_inclusive('\n')
+                .take(line.saturating_sub(1))
+                .map(|text| text.chars().count())
+                .sum();
+            let mut state =
+                egui::text_edit::TextEditState::load(ui.ctx(), editor_id()).unwrap_or_default();
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(
+                    egui::text::CCursor::new(index),
+                )));
+            state.store(ui.ctx(), editor_id());
+            ui.ctx()
+                .memory_mut(|memory| memory.request_focus(editor_id()));
+        }
+        // F9: a breakpoint on the cursor's line, or none
+        if ui.input(|i| i.key_pressed(egui::Key::F9))
+            && let Some(file) = self.current_edited_file.clone()
+            && let Some(state) = egui::text_edit::TextEditState::load(ui.ctx(), editor_id())
+            && let Some(range) = state.cursor.char_range()
+        {
+            let line = 1 + self
+                .editor_content
+                .chars()
+                .take(range.primary.index.0)
+                .filter(|c| *c == '\n')
+                .count();
+            self.toggle_breakpoint(file, line);
         }
 
         // Ctrl+S (Cmd+S on macOS) saves the current file
@@ -1032,25 +1074,45 @@ impl EditorApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.horizontal_top(|ui| {
-                    // Line number gutter (same monospace metrics as the code)
-                    let numbers: String = (1..=line_count)
-                        .map(|n| n.to_string())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(gutter_width, row_height * line_count as f32),
-                        egui::Layout::top_down(egui::Align::Max),
-                        |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(numbers)
-                                        .monospace()
-                                        .color(egui::Color32::from_gray(110)),
-                                )
-                                .wrap_mode(egui::TextWrapMode::Extend),
-                            );
-                        },
+                    // Line number gutter (same monospace metrics as the
+                    // code): a click on a number sets or removes a
+                    // breakpoint there, a red dot
+                    let (gutter, clicked) = ui.allocate_exact_size(
+                        egui::vec2(gutter_width + 12.0, row_height * line_count as f32),
+                        egui::Sense::click(),
                     );
+                    let painter = ui.painter_at(gutter);
+                    let font = egui::TextStyle::Monospace.resolve(ui.style());
+                    for line in 1..=line_count {
+                        let top = gutter.top() + (line - 1) as f32 * row_height;
+                        painter.text(
+                            egui::pos2(gutter.right() - 2.0, top),
+                            egui::Align2::RIGHT_TOP,
+                            line.to_string(),
+                            font.clone(),
+                            egui::Color32::from_gray(110),
+                        );
+                        let marked = self.current_edited_file.as_ref().is_some_and(|file| {
+                            self.gui_state.breakpoints.contains(&(file.clone(), line))
+                        });
+                        if marked {
+                            painter.circle_filled(
+                                egui::pos2(gutter.left() + 6.0, top + row_height / 2.0),
+                                4.5,
+                                egui::Color32::from_rgb(220, 50, 50),
+                            );
+                        }
+                    }
+                    if clicked.clicked()
+                        && let Some(pointer) = clicked.interact_pointer_pos()
+                        && let Some(file) = self.current_edited_file.clone()
+                    {
+                        let line = ((pointer.y - gutter.top()) / row_height) as usize + 1;
+                        if line <= line_count {
+                            self.toggle_breakpoint(file, line);
+                        }
+                    }
+                    clicked.on_hover_text("Click a line's number: the game pauses after a frame that reaches it (F9 on the cursor's line)");
 
                     let response = ui.add_sized(
                         egui::vec2(

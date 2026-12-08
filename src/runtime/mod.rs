@@ -12,14 +12,19 @@ use crate::{
     physics::PhysicsEngine,
     render::{Camera, GameView, RenderEngine, Transition},
     save::SaveData,
-    scene::{Scene, SceneManager},
-    scripting::LuaScripting,
+    scene::{AttributeValue, Scene, SceneManager},
+    scripting::{BreakpointHit, LuaScripting},
 };
 use egui::Rect;
 use std::cell::{Ref, RefCell, RefMut};
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::Instant;
 use uuid::Uuid;
+
+mod profile;
+
+pub use profile::{FrameTimes, PROFILE_FRAMES, Profile};
 
 /// At most this many fixed physics steps run per rendered frame; slower
 /// frames make the whole game (scripts included) run in slow motion instead
@@ -82,6 +87,16 @@ pub struct GameRuntime {
     reported_animation_problems: HashSet<String>,
     // The keyframe clips entities play, read from their files
     clips: crate::animation::ClipLibrary,
+    // How long the last frames' parts took
+    profile: Profile,
+    // The frame being timed
+    timing: FrameTimes,
+    // Scripts' calls are timed per file (see set_script_profiling)
+    script_profiling: bool,
+    // The breakpoint the game paused at, if it did
+    breakpoint: Option<BreakpointHit>,
+    // Play one frame, then pause (see step)
+    stepping: bool,
     // Fixed-timestep accumulator: real time not yet consumed by physics steps
     time_accumulator: f32,
     // Gamepad events for the next frame (see queue_gamepad_events)
@@ -130,6 +145,11 @@ impl GameRuntime {
             show_colliders: false,
             reported_animation_problems: HashSet::new(),
             clips: crate::animation::ClipLibrary::default(),
+            profile: Profile::default(),
+            timing: FrameTimes::default(),
+            script_profiling: false,
+            breakpoint: None,
+            stepping: false,
             time_accumulator: 0.0,
             queued_gamepad_events: Vec::new(),
             use_gamepads: false,
@@ -202,6 +222,9 @@ impl GameRuntime {
         self.reported_animation_problems.clear();
         // Clip files are read again: they may have changed since
         self.clips.clear();
+        self.profile = Profile::default();
+        self.breakpoint = None;
+        self.stepping = false;
         self.state = RuntimeState::Playing;
         Ok(())
     }
@@ -219,7 +242,71 @@ impl GameRuntime {
         if self.state == RuntimeState::Paused {
             self.audio_engine.borrow_mut().resume_all();
             self.state = RuntimeState::Playing;
+            self.breakpoint = None;
         }
+    }
+
+    /// Play one frame of a paused game, then pause again.
+    pub fn step(&mut self) {
+        if self.state == RuntimeState::Paused {
+            self.stepping = true;
+            self.resume();
+        }
+    }
+
+    /// How long the last frames' parts took (see [`Profile`]).
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+
+    /// Time scripts' calls per file each frame ([`Profile::scripts`]), or
+    /// stop: it costs a little in every call into a script.
+    pub fn set_script_profiling(&mut self, on: bool) {
+        self.script_profiling = on;
+        self.lua_scripting.set_script_profiling(on);
+        if !on {
+            self.profile.scripts.clear();
+        }
+    }
+
+    /// Stop at these lines of these script files: the game pauses after a
+    /// frame whose scripts reached one, and [`breakpoint`](Self::breakpoint)
+    /// tells where (see [`LuaScripting::set_breakpoints`]).
+    pub fn set_breakpoints(&mut self, lines: &[(std::path::PathBuf, usize)]) {
+        if let Err(error) = self.lua_scripting.set_breakpoints(lines) {
+            LOGGER.error(format!("Breakpoints not set: {}", error));
+        }
+    }
+
+    /// The breakpoint the game paused at, until it resumes.
+    pub fn breakpoint(&self) -> Option<&BreakpointHit> {
+        self.breakpoint.as_ref()
+    }
+
+    /// Set an attribute of an entity of the game's active scene while it
+    /// runs (made when the entity hasn't it); a body follows a new `x` or
+    /// `y`.
+    pub fn set_entity_attribute(
+        &mut self,
+        entity: Uuid,
+        name: &str,
+        value: AttributeValue,
+    ) -> Result<(), String> {
+        let mut manager = self.scene_manager.borrow_mut();
+        let scene = manager
+            .get_active_scene_mut()
+            .ok_or_else(|| "no active scene".to_string())?;
+        scene
+            .get_entity_mut(entity)?
+            .set_or_create_attribute(name, value)?;
+        if matches!(name, "x" | "y")
+            && let Some(world) = scene.world_transform(entity)
+        {
+            self.physics_engine
+                .borrow_mut()
+                .set_position(entity, world.x, world.y);
+        }
+        Ok(())
     }
 
     /// Stop the game and restore the scenes to how they were when it
@@ -313,6 +400,30 @@ impl GameRuntime {
         if self.state != RuntimeState::Playing {
             return;
         }
+        let started = Instant::now();
+        self.timing = FrameTimes::default();
+        self.run_frame(frame_dt);
+        self.timing.tick = started.elapsed();
+        self.profile.push(self.timing);
+        if self.script_profiling {
+            self.profile.scripts = self.lua_scripting.take_script_times();
+        }
+        if let Some(hit) = self.lua_scripting.take_breakpoint_hit() {
+            LOGGER.info(format!(
+                "Breakpoint at {}:{}: the game paused",
+                hit.file.display(),
+                hit.line
+            ));
+            self.pause();
+            self.breakpoint = Some(hit);
+        }
+        if std::mem::take(&mut self.stepping) {
+            self.pause();
+        }
+    }
+
+    /// One frame of the playing game (see [`tick`](Self::tick)).
+    fn run_frame(&mut self, frame_dt: f32) {
         let step_dt = self.physics_engine.borrow().get_time_step();
         let longest = step_dt * MAX_STEPS_PER_FRAME as f32;
         // Scripts and physics see the same (clamped) time: real time, and
@@ -329,6 +440,7 @@ impl GameRuntime {
         };
         self.physics_engine.borrow_mut().begin_frame(frame_dt);
 
+        let scripts_started = Instant::now();
         if let Err(e) = self.lua_scripting.update_time(frame_dt, real_dt) {
             LOGGER.error(format!("Failed to update Lua time: {}", e));
         }
@@ -352,6 +464,7 @@ impl GameRuntime {
                 scene_id, e
             ));
         }
+        self.timing.scripts = scripts_started.elapsed();
         if self.end_if_requested() || self.switch_if_requested() {
             return;
         }
@@ -359,12 +472,15 @@ impl GameRuntime {
         self.time_accumulator += frame_dt;
         while self.time_accumulator >= step_dt {
             self.time_accumulator -= step_dt;
+            let fixed_started = Instant::now();
             if let Err(e) = self.lua_scripting.run_fixed_update(scene_id, step_dt) {
                 LOGGER.error(format!("Error running fixed_update hooks: {}", e));
             }
+            self.timing.fixed_scripts += fixed_started.elapsed();
             if self.end_if_requested() || self.switch_if_requested() {
                 return;
             }
+            let physics_started = Instant::now();
             {
                 let mut manager = self.scene_manager.borrow_mut();
                 let Some(scene) = manager.get_scene_mut(scene_id) else {
@@ -372,9 +488,12 @@ impl GameRuntime {
                 };
                 self.physics_engine.borrow_mut().step(scene);
             }
+            self.timing.physics += physics_started.elapsed();
+            let collisions_started = Instant::now();
             if let Err(e) = self.lua_scripting.dispatch_collision_events(scene_id) {
                 LOGGER.error(format!("Error dispatching collision events: {}", e));
             }
+            self.timing.fixed_scripts += collisions_started.elapsed();
             if self.end_if_requested() || self.switch_if_requested() {
                 return;
             }
@@ -382,6 +501,7 @@ impl GameRuntime {
 
         // Clips, sprite sheet animations, particles and animated tiles move
         // on by the frame's time
+        let animation_started = Instant::now();
         let mut clip_events = Vec::new();
         {
             let mut manager = self.scene_manager.borrow_mut();
@@ -419,9 +539,10 @@ impl GameRuntime {
         if !clip_events.is_empty() {
             self.lua_scripting
                 .dispatch_animation_events(scene_id, &clip_events);
-            if self.end_if_requested() || self.switch_if_requested() {
-                return;
-            }
+        }
+        self.timing.animation = animation_started.elapsed();
+        if !clip_events.is_empty() && (self.end_if_requested() || self.switch_if_requested()) {
+            return;
         }
 
         self.audio_engine.borrow_mut().update();
@@ -628,6 +749,15 @@ impl GameRuntime {
     /// circles, images, buttons), then collider outlines when enabled with
     /// [`set_show_colliders`](Self::set_show_colliders).
     pub fn paint(&mut self, ui: &mut egui::Ui, viewport_rect: Rect) {
+        let started = Instant::now();
+        self.paint_frame(ui, viewport_rect);
+        if let Some(frame) = self.profile.frames.back_mut() {
+            frame.paint = started.elapsed();
+        }
+    }
+
+    /// Paint the game (see [`paint`](Self::paint)).
+    fn paint_frame(&mut self, ui: &mut egui::Ui, viewport_rect: Rect) {
         let manager = self.scene_manager.borrow();
         let Some(scene) = manager.get_active_scene() else {
             return;
