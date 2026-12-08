@@ -31,6 +31,7 @@ binds `self`, and applies the time limit.
 |---|---|
 | `init(scene_id, entity_id)` | Once per instance (an entity's script) and visit of its scene, before any other hook of that instance (spawned entities get it on their first frame, or when `send` reaches them first) |
 | `update(scene_id, entity_id)` | Every rendered frame |
+| `fixed_update(scene_id, entity_id)` | Before every physics step: at the physics' fixed rate (60 a second of game time), so zero to a few times a frame; `delta_time` is the step meanwhile. For physics code that must not depend on the frame rate. Read input in `update` (an action just pressed in a frame without a step would be missed here) |
 | `on_collision(scene_id, entity_id, other_id)` | When a contact with another physics entity **begins**, or an overlap with a sensor (checked after every physics step; skipped if either entity was removed meanwhile) |
 | `on_collision_end(scene_id, entity_id, other_id)` | When such a contact **ends**: the entities separated, or the other one was removed (`get_entity_name` then returns nil). An entity's ended contacts are reported before its new ones |
 | `on_destroy(scene_id, entity_id)` | When a script removes the entity with `remove_entity`, **before** it goes, so the hook still reads it (where it was, for an explosion). It runs inside the `remove_entity` call; removing the entity again from it doesn't run it again, and an error in it is logged without stopping the removal. Not called when the scene changes or the game stops |
@@ -129,7 +130,8 @@ a guarantee against deliberately malicious code. Only open projects you trust.
 | Global | Meaning |
 |---|---|
 | `accumulated_time` | Game seconds since the session started (paused time and the Editor tab excluded) |
-| `delta_time` | Seconds since the previous frame |
+| `delta_time` | Game seconds since the previous frame (scaled by the time scale: 0 while paused); in `fixed_update`, the physics step |
+| `real_delta_time` | Real seconds since the previous frame, whatever the time scale: for a pause menu's animations |
 | `script_state` | Persistent table shared by all scripts; convention: `script_state.state.<key>`. Reset on each Play |
 | `keys_pressed` | Sorted array of everything held this frame: `"Ctrl"`, `"Shift"`, `"Alt"`, `"Cmd"` (macOS), key names (`"Space"`, `"A"`, `"ArrowLeft"`, `"ShiftLeft"`, …), `"MouseLeft"` / `"MouseRight"` / `"MouseMiddle"` |
 
@@ -389,6 +391,30 @@ Attributes:
 
 Game flow: `end_game()` ends the game; the runtime freezes on the current frame
 in the `Ended` state.
+
+## Pausing and the time scale
+
+`set_time_scale(scale)` sets how fast game time goes by, from 0 to 10
+(`MAX_TIME_SCALE`): 0.5 is slow motion, 2 fast forward, and 0 pauses the
+game. Game time drives `delta_time` and `accumulated_time`, physics,
+`fixed_update`, timers and tweens, animations, particles and the camera's
+following and shaking. `update` hooks still run every frame, so a pause
+menu keeps working: it reads input and draws as usual, and animates with
+`real_delta_time`. Scene transitions and sounds go on in real time.
+`get_time_scale()` reads it; every run of the game starts at 1. The
+simulation runs at most 5 physics steps a frame, so fast forward beyond
+that slows down.
+
+```lua
+function update(scene_id, entity_id)
+    if is_action_just_pressed("pause") then
+        set_time_scale(get_time_scale() == 0 and 1 or 0)
+    end
+    if get_time_scale() == 0 then
+        draw_text("Paused", 480, 250, {size = 48, align = "center"})
+    end
+end
+```
 
 ## Timers and tweens
 

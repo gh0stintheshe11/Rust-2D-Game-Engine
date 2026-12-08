@@ -295,10 +295,14 @@ impl GameRuntime {
             return;
         }
         let step_dt = self.physics_engine.borrow().get_time_step();
-        // Scripts and physics see the same (clamped) time
-        let frame_dt = frame_dt.clamp(0.0, step_dt * MAX_STEPS_PER_FRAME as f32);
-        // A transition may change the scene before this frame plays
-        self.advance_transition(frame_dt);
+        let longest = step_dt * MAX_STEPS_PER_FRAME as f32;
+        // Scripts and physics see the same (clamped) time: real time, and
+        // game time, which goes by as fast as scripts' time scale says
+        let real_dt = frame_dt.clamp(0.0, longest);
+        let frame_dt = (real_dt * self.lua_scripting.time_scale()).min(longest);
+        // A transition may change the scene before this frame plays. It
+        // goes by in real time, so a paused game can change scenes.
+        self.advance_transition(real_dt);
         let Some(scene_id) = self.scene_manager.borrow().active_scene else {
             LOGGER.error("The active scene is gone; stopping the game");
             self.reset();
@@ -306,7 +310,7 @@ impl GameRuntime {
         };
         self.physics_engine.borrow_mut().begin_frame(frame_dt);
 
-        if let Err(e) = self.lua_scripting.update_global_time(frame_dt) {
+        if let Err(e) = self.lua_scripting.update_time(frame_dt, real_dt) {
             LOGGER.error(format!("Failed to update Lua time: {}", e));
         }
         self.input_handler.borrow_mut().update_actions();
@@ -331,6 +335,12 @@ impl GameRuntime {
         self.time_accumulator += frame_dt;
         while self.time_accumulator >= step_dt {
             self.time_accumulator -= step_dt;
+            if let Err(e) = self.lua_scripting.run_fixed_update(scene_id, step_dt) {
+                LOGGER.error(format!("Error running fixed_update hooks: {}", e));
+            }
+            if self.end_if_requested() || self.switch_if_requested() {
+                return;
+            }
             {
                 let mut manager = self.scene_manager.borrow_mut();
                 let Some(scene) = manager.get_scene_mut(scene_id) else {

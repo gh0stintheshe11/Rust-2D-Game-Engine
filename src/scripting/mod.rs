@@ -37,6 +37,9 @@ mod ui_bindings;
 
 pub use timers::{EASES, Ease, MAX_TIMERS};
 
+/// Fastest the game can run: `set_time_scale` takes 0 (paused) to this.
+pub const MAX_TIME_SCALE: f32 = 10.0;
+
 /// Longest a single call into a script (a hook, or a file's top-level
 /// code) may run before it is aborted with an error. Guards the editor
 /// against infinite loops.
@@ -147,6 +150,8 @@ pub struct LuaScripting {
     camera_rig: Rc<RefCell<CameraRig>>,
     // The frame's time step, as given to update_global_time
     frame_dt: f32,
+    // How fast game time goes by (set_time_scale): 0 pauses it
+    time_scale: Rc<Cell<f32>>,
 }
 
 /// A scene change a script asked for with `change_scene`.
@@ -219,6 +224,7 @@ impl LuaScripting {
             scene_change_request: Rc::new(Cell::new(None)),
             camera_rig: Rc::new(RefCell::new(CameraRig::new())),
             frame_dt: 0.0,
+            time_scale: Rc::new(Cell::new(1.0)),
             hud: Rc::new(RefCell::new(Vec::new())),
             particle_bursts: Rc::new(RefCell::new(Vec::new())),
             button_focus: Rc::new(RefCell::new(button_focus::ButtonFocus::default())),
@@ -286,6 +292,7 @@ impl LuaScripting {
         *self.button_focus.borrow_mut() = button_focus::ButtonFocus::default();
         *self.scheduler.borrow_mut() = timers::Scheduler::default();
         self.camera_rig.borrow_mut().reset();
+        self.time_scale.set(1.0);
         self.accumulated_time = 0.0;
         self.clock.set(0.0);
         self.scene_manager = Some(Rc::clone(&scene_manager));
@@ -296,6 +303,7 @@ impl LuaScripting {
         let globals = self.lua.globals();
         globals.set("accumulated_time", 0.0)?;
         globals.set("delta_time", 0.0)?;
+        globals.set("real_delta_time", 0.0)?;
 
         // script_state.state is the persistent, shared store for script data
         let script_state = self.lua.create_table()?;
@@ -312,6 +320,25 @@ impl LuaScripting {
             Ok(())
         })?;
         globals.set("end_game", end_game)?;
+
+        // set_time_scale(scale): how fast game time goes by from the next
+        // frame on: 0 pauses the game (scripts' update hooks still run, for
+        // a pause menu), 0.5 is slow motion, up to MAX_TIME_SCALE. Back to 1
+        // when the game stops.
+        let time_scale = Rc::clone(&self.time_scale);
+        let set_time_scale = self.lua.create_function(move |_, scale: f32| {
+            check_time_scale(scale)
+                .map(|scale| time_scale.set(scale))
+                .map_err(|e| mlua::Error::external(format!("set_time_scale: {}", e)))
+        })?;
+        globals.set("set_time_scale", set_time_scale)?;
+
+        // get_time_scale() -> how fast game time goes by
+        let time_scale = Rc::clone(&self.time_scale);
+        let get_time_scale = self
+            .lua
+            .create_function(move |_, ()| Ok(time_scale.get()))?;
+        globals.set("get_time_scale", get_time_scale)?;
 
         self.register_physics_bindings(&physics_engine, &scene_manager)?;
         self.register_input_bindings(&input_handler)?;
@@ -404,8 +431,17 @@ impl LuaScripting {
         self.scheduler.borrow().len()
     }
 
-    /// Advance the game clock: `accumulated_time` grows by `delta_time`.
+    /// Advance the game clock: `accumulated_time` grows by `delta_time`
+    /// (game time), and real time by the same.
     pub fn update_global_time(&mut self, delta_time: f32) -> Result<(), String> {
+        self.update_time(delta_time, delta_time)
+    }
+
+    /// Advance the clocks by a frame: `accumulated_time` grows by
+    /// `delta_time`, the frame's game time (see
+    /// [`time_scale`](Self::time_scale)), and `real_delta_time` is the
+    /// frame's real time.
+    pub fn update_time(&mut self, delta_time: f32, real_delta_time: f32) -> Result<(), String> {
         self.accumulated_time += f64::from(delta_time);
         self.clock.set(self.accumulated_time);
         self.frame_dt = delta_time;
@@ -413,7 +449,20 @@ impl LuaScripting {
         globals
             .set("accumulated_time", self.accumulated_time)
             .and_then(|_| globals.set("delta_time", f64::from(delta_time)))
+            .and_then(|_| globals.set("real_delta_time", f64::from(real_delta_time)))
             .map_err(|e| e.to_string())
+    }
+
+    /// How fast game time goes by, as scripts set it with
+    /// `set_time_scale`: 0 pauses the game, 1 is real time.
+    pub fn time_scale(&self) -> f32 {
+        self.time_scale.get()
+    }
+
+    /// Set how fast game time goes by: 0 (paused) to [`MAX_TIME_SCALE`].
+    pub fn set_time_scale(&self, scale: f32) -> Result<(), String> {
+        self.time_scale.set(check_time_scale(scale)?);
+        Ok(())
     }
 
     /// Refresh the `keys_pressed` array global from the input handler.
@@ -521,6 +570,83 @@ impl LuaScripting {
         }
 
         Ok(())
+    }
+
+    /// Run the `fixed_update(scene_id, entity_id)` hook of every script
+    /// instance that has one, before a physics step of `step_dt` seconds;
+    /// `delta_time` is `step_dt` meanwhile. Called by the runtime before
+    /// each step, so these hooks run at the physics' fixed rate (zero to a
+    /// few times a frame).
+    pub fn run_fixed_update(&mut self, active_scene_id: Uuid, step_dt: f32) -> Result<(), String> {
+        if !self
+            .runner
+            .any_script(|script| script.fixed_update_fn.is_some())
+        {
+            return Ok(());
+        }
+        let scene_manager = self
+            .scene_manager
+            .clone()
+            .ok_or_else(|| "Lua session not started".to_string())?;
+        let ScriptedEntities { files, instances } = {
+            let manager = scene_manager.borrow();
+            let Some(scene) = manager.get_scene(active_scene_id) else {
+                return Ok(());
+            };
+            ScriptedEntities::of(scene)
+        };
+        let scripts: Vec<Option<(ScriptId, CompiledScript)>> = files
+            .iter()
+            .map(|path| {
+                let id = self.runner.id(path);
+                let script = self
+                    .runner
+                    .script(id)
+                    .filter(|script| script.fixed_update_fn.is_some());
+                script.map(|script| (id, script))
+            })
+            .collect();
+        let globals = self.lua.globals();
+        globals
+            .set("delta_time", f64::from(step_dt))
+            .map_err(|e| e.to_string())?;
+        let scene_arg = self.lua_id(active_scene_id).map_err(|e| e.to_string())?;
+        for (entity_id, file) in instances {
+            let Some((script_id, script)) = &scripts[file] else {
+                continue;
+            };
+            let Some(hook) = &script.fixed_update_fn else {
+                continue;
+            };
+            if !entity_exists(&scene_manager, active_scene_id, entity_id) {
+                continue;
+            }
+            let key = InstanceKey {
+                entity: entity_id,
+                script: *script_id,
+            };
+            if !self
+                .runner
+                .ensure_initialized(&self.lua, key, active_scene_id, script)
+            {
+                continue;
+            }
+            let entity_arg = self.lua_id(entity_id).map_err(|e| e.to_string())?;
+            let result = self.runner.call_in(&self.lua, key, script, || {
+                hook.call::<()>((&scene_arg, &entity_arg))
+            });
+            if let Err(e) = result {
+                LOGGER.error(format!(
+                    "Script fixed_update() error for entity {} ({}): {}",
+                    entity_id,
+                    files[file].display(),
+                    e
+                ));
+            }
+        }
+        globals
+            .set("delta_time", f64::from(self.frame_dt))
+            .map_err(|e| e.to_string())
     }
 
     /// An entity or scene id as a Lua string, cached for the scene.
@@ -662,6 +788,18 @@ impl LuaScripting {
         }
 
         Ok(())
+    }
+}
+
+/// A time scale from 0 to [`MAX_TIME_SCALE`].
+fn check_time_scale(scale: f32) -> Result<f32, String> {
+    if (0.0..=MAX_TIME_SCALE).contains(&scale) {
+        Ok(scale)
+    } else {
+        Err(format!(
+            "the time scale goes from 0 to {}, not {}",
+            MAX_TIME_SCALE, scale
+        ))
     }
 }
 

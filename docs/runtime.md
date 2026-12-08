@@ -74,24 +74,29 @@ graph TD
 
 1. The frame time is capped at 5 physics steps (1/12 s at 60 Hz). Slower
    frames run the whole game in slow motion, so scripts and physics always
-   see the same time. A scene transition under way moves on by it, and
-   halfway through changes the scene before the frame plays (see
-   [below](#switching-scenes)).
+   see the same time. That's the frame's real time; its game time is that
+   times the scripts' time scale (`LuaScripting::time_scale`, set with
+   `set_time_scale`: 0 pauses the game), capped the same way, and drives
+   everything below. A scene transition under way moves on by the real
+   time (a paused game still changes scenes), and halfway through changes
+   the scene before the frame plays (see [below](#switching-scenes)).
 2. `physics.begin_frame(frame_dt)` — forces scripts apply this frame act for
    this frame's duration.
 3. Input actions are worked out from the frame's input
-   (`InputHandler::update_actions`), then Lua: `accumulated_time +=
-   frame_dt`, `keys_pressed` refreshed, timers that came due fire and tweens
+   (`InputHandler::update_actions`), then Lua (`update_time`):
+   `accumulated_time += frame_dt`, `delta_time` and `real_delta_time` set,
+   `keys_pressed` refreshed, timers that came due fire and tweens
    move on (see [scripting.md](scripting.md#timers-and-tweens)), the camera
    moves as `camera_follow` and `camera_shake` say (to where the entity it
    follows got in the last frame; see
    [render.md](render.md#following-shaking-and-transitions)), and every
-   active entity's scripts' `update` runs (once per rendered frame), seeing
-   the camera where it will be painted.
-4. Physics runs as many fixed steps (`1/target_fps`) as the accumulated time
-   allows. After **each step**, `on_collision_end` and `on_collision` fire for
-   the contacts that step ended and started, so short contacts aren't missed
-   between frames.
+   active entity's scripts' `update` runs (once per rendered frame, even
+   while paused), seeing the camera where it will be painted.
+4. Physics runs as many fixed steps (`1/target_fps`) as the accumulated game
+   time allows. Before each, the scripts' `fixed_update` hooks run
+   (`run_fixed_update`, skipped when no script has one); after **each step**,
+   `on_collision_end` and `on_collision` fire for the contacts that step
+   ended and started, so short contacts aren't missed between frames.
 5. Sprite sheet animations advance by the frame time, and so do particles,
    adding the bursts scripts asked for (see
    [render.md](render.md#particles)), and animated tiles.
@@ -99,7 +104,8 @@ graph TD
 
 When a script calls `end_game()` or `change_scene()`, the request takes
 effect as soon as the pass of hooks that made it finishes (step 3, or one
-physics step's collision hooks), and the rest of the tick is skipped; a
+physics step's `fixed_update` or collision hooks), and the rest of the tick
+is skipped; a
 `change_scene` with a transition starts the transition instead, and the
 tick goes on. Script
 errors are logged to the editor console and never stop the loop.

@@ -1652,3 +1652,107 @@ fn test_scenes_change_through_transitions() {
         "not running"
     );
 }
+
+#[test]
+fn test_time_scale_slows_and_pauses_the_game() {
+    let (mut manager, box_id) = falling_box_scene();
+    let _script = with_script(
+        &mut manager,
+        box_id,
+        r#"
+        function init(scene_id, entity_id)
+            set_gravity(0, 600)
+            every(0.25, function()
+                script_state.state.beats = (script_state.state.beats or 0) + 1
+            end)
+        end
+        function update(scene_id, entity_id)
+            local state = script_state.state
+            state.updates = (state.updates or 0) + 1
+            state.dt, state.real = delta_time, real_delta_time
+        end
+        function fixed_update(scene_id, entity_id)
+            local state = script_state.state
+            state.fixed = (state.fixed or 0) + 1
+            state.fixed_dt = delta_time
+        end
+        "#,
+    );
+    let mut runtime = runtime(manager);
+    runtime.run().unwrap();
+    let number = |runtime: &GameRuntime, name: &str| {
+        lua_number(runtime, &format!("script_state.state.{} or 0", name))
+    };
+    ticks(&mut runtime, 1.0);
+    // fixed_update runs before every physics step: once a frame at 60 Hz,
+    // twice in a frame twice as long
+    let fixed = number(&runtime, "fixed");
+    assert!((59.0..=60.0).contains(&fixed), "{}", fixed);
+    runtime.tick(1.0 / 30.0);
+    assert_eq!(number(&runtime, "fixed"), fixed + 2.0);
+    assert!((number(&runtime, "fixed_dt") - 1.0 / 60.0).abs() < 1e-6);
+    assert!(
+        (number(&runtime, "dt") - 1.0 / 30.0).abs() < 1e-6,
+        "update's dt is the frame's"
+    );
+
+    // Paused: the world stands still, but scripts' updates run
+    lua_exec(&runtime, "set_time_scale(0)");
+    let (y, time, beats, fixed, updates) = (
+        box_y(&runtime, box_id),
+        lua_number(&runtime, "accumulated_time"),
+        number(&runtime, "beats"),
+        number(&runtime, "fixed"),
+        number(&runtime, "updates"),
+    );
+    ticks(&mut runtime, 0.5);
+    assert_eq!(box_y(&runtime, box_id), y);
+    assert_eq!(lua_number(&runtime, "accumulated_time"), time);
+    assert_eq!(number(&runtime, "beats"), beats, "timers wait");
+    assert_eq!(number(&runtime, "fixed"), fixed);
+    assert_eq!(number(&runtime, "updates"), updates + 30.0);
+    assert_eq!(number(&runtime, "dt"), 0.0);
+    assert!((number(&runtime, "real") - 1.0 / 60.0).abs() < 1e-6);
+
+    // Transitions go by in real time: a paused game changes scenes
+    lua_exec(&runtime, "change_scene('main', {seconds = 0.2})");
+    ticks(&mut runtime, 0.05);
+    assert!(runtime.transition_coverage() > 0.2);
+    ticks(&mut runtime, 0.2);
+    assert_eq!(runtime.transition_coverage(), 0.0, "over");
+    assert_eq!(box_y(&runtime, box_id), 0.0, "the scene started over");
+
+    // Slow motion: half as fast
+    lua_exec(&runtime, "set_time_scale(0.5)");
+    assert_eq!(lua_number(&runtime, "get_time_scale()"), 0.5);
+    let (time, fixed) = (
+        lua_number(&runtime, "accumulated_time"),
+        number(&runtime, "fixed"),
+    );
+    ticks(&mut runtime, 1.0);
+    let elapsed = lua_number(&runtime, "accumulated_time") - time;
+    assert!((elapsed - 0.5).abs() < 1e-3, "{}", elapsed);
+    let steps = number(&runtime, "fixed") - fixed;
+    assert!((29.0..=31.0).contains(&steps), "{}", steps);
+
+    for bad in ["-1", "11", "0/0"] {
+        let error = lua_string(
+            &runtime,
+            &format!("tostring(select(2, pcall(set_time_scale, {})))", bad),
+        );
+        assert!(
+            error.contains("time scale goes from 0 to 10"),
+            "{}: {}",
+            bad,
+            error
+        );
+    }
+    assert_eq!(runtime.scripting().time_scale(), 0.5);
+    runtime.reset();
+    runtime.run().unwrap();
+    assert_eq!(
+        runtime.scripting().time_scale(),
+        1.0,
+        "every run starts at 1"
+    );
+}

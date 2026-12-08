@@ -43,6 +43,14 @@ versions may contain breaking changes).
   entities whose colliders are there, nearest first, optionally only those
   with a tag, leaving one out, or counting trigger zones too
   (`PhysicsEngine::query_point` and friends, with `QueryOptions`).
+- Pausing and slow motion: `set_time_scale(scale)`, from 0 (paused) to 10,
+  scales game time (physics, timers, tweens, animations, particles, the
+  camera) while `update` hooks still run every frame, for pause menus,
+  which animate with the new `real_delta_time`. Scene transitions go on in
+  real time.
+- A `fixed_update(scene_id, entity_id)` hook, run before every physics
+  step, at the physics' fixed rate, for physics code that must not depend
+  on the frame rate. It costs nothing when no script has one.
 - `GameRuntime::physics_engine` lends out the physics world.
 
 ### Changed

@@ -44,6 +44,7 @@ pub(crate) struct CompiledScript {
     uses_self: bool,
     pub init_fn: Option<LuaFunction>,
     pub update_fn: Option<LuaFunction>,
+    pub fixed_update_fn: Option<LuaFunction>,
     pub on_collision_fn: Option<LuaFunction>,
     pub on_collision_end_fn: Option<LuaFunction>,
     pub on_destroy_fn: Option<LuaFunction>,
@@ -222,6 +223,17 @@ impl Runner {
         self.host.borrow().paths[id.0].clone()
     }
 
+    /// Whether any loaded script file `has` something (a hook, say).
+    pub(crate) fn any_script(&self, has: impl Fn(&CompiledScript) -> bool) -> bool {
+        self.host
+            .borrow()
+            .slots
+            .iter()
+            .flatten()
+            .filter_map(ScriptSlot::usable)
+            .any(has)
+    }
+
     /// The version of a script file that runs, if any.
     pub(crate) fn script(&self, id: ScriptId) -> Option<CompiledScript> {
         let host = self.host.borrow();
@@ -318,6 +330,7 @@ impl Runner {
             uses_self: source.contains("self"),
             init_fn: hook("init"),
             update_fn: hook("update"),
+            fixed_update_fn: hook("fixed_update"),
             on_collision_fn: hook("on_collision"),
             on_collision_end_fn: hook("on_collision_end"),
             on_destroy_fn: hook("on_destroy"),

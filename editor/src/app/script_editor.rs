@@ -599,6 +599,16 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
                 "Game over: freezes on this frame; only Reset exits",
             ),
             (
+                "set_time_scale",
+                "set_time_scale(0)",
+                "How fast game time goes: 0 pauses the world (update hooks still run, for a pause menu), 0.5 is slow motion; use real_delta_time meanwhile",
+            ),
+            (
+                "get_time_scale",
+                "get_time_scale()",
+                "How fast game time goes (1 unless set)",
+            ),
+            (
                 "change_scene",
                 "change_scene(\"level 2\")",
                 "Switch scenes (name or id): it starts over; script_state carries over",
