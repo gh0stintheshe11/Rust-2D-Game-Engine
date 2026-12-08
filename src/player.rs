@@ -1,6 +1,10 @@
 //! Standalone game window used by exported games.
 //!
-//! A game project's `main.rs` is a single call into this module:
+//! The engine's player (`rust-2d-game-player`, see the `player/` package)
+//! runs a game's project files without compiling anything: exported games
+//! are that program, renamed after the game, with the project's data in a
+//! `data` folder next to it ([`run_project`]). A program of its own can
+//! run its game the same way, with its title:
 //!
 //! ```no_run
 //! fn main() -> rust_2d_game_engine::eframe::Result<()> {
@@ -8,8 +12,8 @@
 //! }
 //! ```
 //!
-//! The project files (`scenes/`, `assets/`) are looked up next to the
-//! executable (where the editor's Build command copies them), then in the
+//! The project files (`project.epm`, `scenes/`, `assets/`) are looked up in
+//! the `data` folder next to the executable, then next to it, then in the
 //! game's package folder when `cargo run` started it (so `cargo run -p
 //! my_game` works from anywhere in a workspace), then in the working
 //! directory.
@@ -36,9 +40,34 @@ use std::path::{Path, PathBuf};
 /// Simulation rate of exported games, in steps per second.
 const TARGET_FPS: u32 = 60;
 
-/// Open the game window and run the project.
+/// The folder next to an exported game's executable that holds its
+/// project files.
+pub const DATA_FOLDER: &str = "data";
+
+/// What a game is called when its project file doesn't say.
+const UNTITLED: &str = "Game";
+
+/// Open the game window and run the project in `project_dir`, or without
+/// one, the project next to the executable (see the [module](self) docs):
+/// what the engine's player does. The game's title, for its window and its
+/// save data, is the project's name (`project.epm`).
+pub fn run_project(project_dir: Option<PathBuf>) -> eframe::Result<()> {
+    let project_dir = project_dir.unwrap_or_else(find_project_dir);
+    let title = ProjectManager::load_project(&project_dir)
+        .map(|metadata| metadata.project_name)
+        .ok()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| UNTITLED.to_string());
+    run_in(project_dir, &title)
+}
+
+/// Open the game window and run the project found next to the executable
+/// (see the [module](self) docs), titled `title`.
 pub fn run(title: &str) -> eframe::Result<()> {
-    let project_dir = find_project_dir();
+    run_in(find_project_dir(), title)
+}
+
+fn run_in(project_dir: PathBuf, title: &str) -> eframe::Result<()> {
     if let Err(e) = env::set_current_dir(&project_dir) {
         eprintln!("Can't enter {}: {}", project_dir.display(), e);
     }
@@ -89,9 +118,10 @@ pub fn run(title: &str) -> eframe::Result<()> {
     )
 }
 
-/// The directory holding the game's `scenes/` folder: next to the
-/// executable, else the working directory, else the executable's directory
-/// (which then fails to load with a clear error).
+/// The directory holding the game's `scenes/` folder: the `data` folder
+/// next to the executable, next to it, the package `cargo run` started, or
+/// the working directory; else the executable's directory (which then
+/// fails to load with a clear error).
 fn find_project_dir() -> PathBuf {
     let exe_dir = env::current_exe()
         .ok()
@@ -101,14 +131,15 @@ fn find_project_dir() -> PathBuf {
     find_project_dir_in(exe_dir, package_dir, env::current_dir().ok())
 }
 
-/// The first of these folders that holds a project's scenes; the
-/// executable's folder if none does.
+/// The first of these folders that holds a project's scenes, the
+/// executable's `data` folder first; the executable's folder if none does.
 fn find_project_dir_in(
     exe_dir: Option<PathBuf>,
     package_dir: Option<PathBuf>,
     current_dir: Option<PathBuf>,
 ) -> PathBuf {
-    [exe_dir.clone(), package_dir, current_dir]
+    let data_dir = exe_dir.as_ref().map(|dir| dir.join(DATA_FOLDER));
+    [data_dir, exe_dir.clone(), package_dir, current_dir]
         .into_iter()
         .flatten()
         .find(|dir| dir.join("scenes").join("scene_manager.json").is_file())
@@ -263,9 +294,17 @@ mod tests {
             Some(elsewhere.clone()),
         );
         assert_eq!(found, game);
-        // An exported game, started from anywhere: next to the executable
+        // A game whose project files are next to its executable
         let found = find_project_dir_in(Some(game.clone()), None, Some(elsewhere.clone()));
         assert_eq!(found, game);
+        // An exported game, started from anywhere: in the data folder next
+        // to the executable, before anything else
+        let player = root.join("exported");
+        let data = player.join(super::DATA_FOLDER);
+        std::fs::create_dir_all(data.join("scenes")).unwrap();
+        std::fs::write(data.join("scenes").join("scene_manager.json"), "{}").unwrap();
+        let found = find_project_dir_in(Some(player), Some(game.clone()), None);
+        assert_eq!(found, data);
         // Nowhere: the executable's folder
         assert_eq!(
             find_project_dir_in(Some(exe.clone()), None, Some(elsewhere)),

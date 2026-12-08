@@ -168,6 +168,16 @@ versions may contain breaking changes).
 
 ### Changed
 
+- Exporting a game no longer compiles anything: Project → Export Game copies
+  the engine's player (`rust-2d-game-player`, a new program of the
+  workspace), named after the game, with the project's data in a `data`
+  folder next to it, into `export/<platform>/<game>/`, in seconds and
+  without Rust installed. The editor exports for each platform whose player
+  is next to it (releases publish them: `rust-2d-game-player-<platform>`);
+  run from a checkout, it builds its own platform's. A game exported again
+  is replaced, not merged with what was there. New projects are data only:
+  no `Cargo.toml` or `src/main.rs`. `player::run_project` runs a project
+  folder, titled with its name.
 - Hilltop Hop has a hill with a gentle rise and 45° slopes, and its player
   walks them at full speed and stands on them without sliding: on the
   ground, it follows rays to the ground where it goes, without gravity.

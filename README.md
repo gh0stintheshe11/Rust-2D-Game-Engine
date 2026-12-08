@@ -21,7 +21,7 @@ standalone executable.
 | Rendering | Sprites with rotation, scale, z-order, mirroring, opacity and tint, smoothed or crisp for pixel art; sprite sheet animation; tilemaps, drawing only the tiles on screen; particles; text in the project's fonts, panels, lines, circles, images and buttons, over the game or in the world, and text fields players type into (input methods included); camera framing with letterboxing; a camera that follows an entity (smoothly, with a dead zone, within bounds) and shakes; fade and wipe transitions between scenes |
 | Input | Keyboard, mouse (in world or camera frame coordinates) and gamepads, with just-pressed and just-released states; input actions (`"jump"`, `"left"`) bound to keys and gamepad controls in the editor, and rebindable by scripts |
 | Audio | Sound effects and looping music (wav, ogg, mp3, flac) with smooth fades, music that crossfades from track to track, and volume groups (music, effects) for settings menus; runs fine without an audio device |
-| Export | One click builds a standalone game for your platform, its window sized, fullscreen and with an icon as the project says |
+| Export | One click exports a standalone game for Linux, Windows or macOS in seconds, without compiling: the engine's player with your project's data, its window sized, fullscreen and with an icon as the project says |
 
 ## Getting started
 
@@ -84,8 +84,12 @@ Two small games made with the engine:
    end
    ```
 
-5. **▶ Play** to test, then **Project → Build Project**. The finished game is
-   in `<project>/target/release/`.
+5. **▶ Play** to test, then **Project → Export Game** and a platform. The
+   finished game is in `<project>/export/<platform>/`: the engine's player,
+   named after your game, with the game's data next to it. The editor
+   exports for each platform whose player
+   (`rust-2d-game-player-<platform>`, from the release) is next to it; run
+   from a checkout, it builds its own platform's.
 
 ## Documentation
 
@@ -98,8 +102,9 @@ for the editor.
 
 | Path | Contents |
 |---|---|
-| `src/` | The engine library (`rust-2d-game-engine`), linked into every game |
+| `src/` | The engine library (`rust-2d-game-engine`) |
 | `editor/` | The editor application (`rust-2d-game-editor`) |
+| `player/` | The player (`rust-2d-game-player`): exported games are it, with their data |
 | `demo/` | The demo games: `hilltop_hop/`, `star_catcher/` |
 | `docs/` | Module documentation |
 | `tests/` | Engine integration tests |
@@ -112,7 +117,7 @@ setup, the checks every change must pass, and the commit conventions;
 
 Releases are made by bumping `version` in the root `Cargo.toml` and pushing a
 matching `v<version>` tag; [release.yml](.github/workflows/release.yml) tests,
-builds and publishes the editor binaries.
+builds and publishes the editor and player binaries.
 
 ## Status
 
@@ -123,7 +128,7 @@ the [docs](docs/README.md) list what's missing per module.
 
 Licensed under the [Apache License, Version 2.0](LICENSE). If you distribute
 the engine or a game built with it, include the license and the attribution in
-[NOTICE](NOTICE); the editor's Build command puts both next to your game.
+[NOTICE](NOTICE); the editor's Export Game command puts both next to your game.
 
 Originally created as a university course project (ECE 1724, University of
 Toronto, 2024) by [Lang Sun](https://github.com/gh0stintheshe11),

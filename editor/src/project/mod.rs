@@ -1,11 +1,11 @@
 //! Editor-side project operations: scaffolding new projects, importing assets
-//! and building standalone games. Reading and writing project files lives in
-//! the engine (`rust_2d_game_engine::project`).
+//! and exporting games. Reading and writing project files lives in the
+//! engine (`rust_2d_game_engine::project`).
 
-mod build;
+pub(crate) mod export;
 mod import;
 mod scaffold;
 
-pub use build::build_project;
+pub use export::{Platform, build_player, export_folder, export_game, find_player};
 pub use import::{AssetType, import_asset};
 pub use scaffold::create_project;

@@ -9,7 +9,7 @@ game.
 
 | Who plays | File |
 |---|---|
-| An exported game | `save.json` in a folder named after the game (the title passed to `player::run`) in the user's data folder: `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, `$XDG_DATA_HOME` or `~/.local/share` elsewhere |
+| An exported game | `save.json` in a folder named after the game (its project's name, or the title passed to `player::run`) in the user's data folder: `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, `$XDG_DATA_HOME` or `~/.local/share` elsewhere |
 | The editor | `saves/save.json` in the project, so playtests don't mix with the saves of a released game; Project → Clear Save Data deletes it |
 | A `GameRuntime` nobody configured (tests) | Memory only |
 

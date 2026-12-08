@@ -366,7 +366,8 @@ pub struct GuiState {
     /// `clear_selection` methods.
     pub selected_entities: Vec<Uuid>,
 
-    pub build_result: Arc<Mutex<Option<Result<(), String>>>>,
+    /// The last export's outcome: where the game went, or why it didn't
+    pub build_result: Arc<Mutex<Option<Result<PathBuf, String>>>>,
     pub is_building: Arc<Mutex<bool>>,
     pub show_build_project_popup: bool,
 
@@ -383,7 +384,8 @@ pub struct GuiState {
     /// File > Save Project and Project > Build: handled by the shell, which
     /// saves the script editor buffer first.
     pub save_requested: bool,
-    pub build_requested: bool,
+    /// Export the game for this platform, once everything is saved
+    pub export_requested: Option<crate::project::Platform>,
     /// Project > Clear Save Data: handled by the shell, which owns the game
     pub clear_save_data_requested: bool,
 
@@ -446,7 +448,7 @@ impl GuiState {
             open_script_request: None,
             script_insert_request: None,
             save_requested: false,
-            build_requested: false,
+            export_requested: None,
             clear_save_data_requested: false,
             deleted_file: None,
 

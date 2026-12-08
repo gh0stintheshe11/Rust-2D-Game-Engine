@@ -6,8 +6,8 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 A 2D game engine with a built-in editor, written in Rust. The editor is an
 egui/eframe app; game logic is Lua 5.4 (mlua); physics is rapier2d; audio is
-rodio. The editor scaffolds game projects and builds them into standalone
-executables that link the engine.
+rodio. The editor scaffolds game projects and exports them as standalone
+games: the engine's player with the project's data, nothing compiled.
 
 Cargo workspace:
 
@@ -15,12 +15,14 @@ Cargo workspace:
 |---|---|
 | `src/` | Engine library `rust-2d-game-engine` (crate `rust_2d_game_engine`): `scene`, `physics`, `render`, `scripting`, `audio`, `input`, `runtime`, `player`, `project`, `logger` |
 | `tests/` | Engine integration tests; headless (no window or audio device needed) |
-| `editor/` | Editor binary `rust-2d-game-editor`: app shell, panels, menus, project scaffolding/build |
+| `editor/` | Editor binary `rust-2d-game-editor`: app shell, panels, menus, project scaffolding/export |
+| `player/` | Player binary `rust-2d-game-player`: runs a game's project files; exported games are it, renamed, with their data in `data/` |
 | `demo/star_catcher/`, `demo/hilltop_hop/` | Demo games (workspace members), also played by `tests/demo_integration_test.rs` and `tests/hilltop_hop_test.rs` |
 | `docs/` | One design doc per module; `docs/README.md` is the index; `docs/archive/` holds historical course documents (don't update them) |
 
-Exported games depend on the engine crate only; a game's `main.rs` is a
-single call to `rust_2d_game_engine::player::run`.
+Games are data: the player (`rust_2d_game_engine::player::run_project`)
+runs a project's files, and the editor exports a game by copying the player
+next to them.
 
 ## Commands
 

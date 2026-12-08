@@ -4,8 +4,10 @@ name: Release
 #   1. Bump `version` in the root Cargo.toml (`[workspace.package]`); the
 #      workflow checks it matches the tag
 #   2. git tag v<version> && git push origin v<version>
-#   3. This workflow tests, builds Linux/Windows/macOS editor binaries, and
-#      publishes them on a GitHub release with generated notes.
+#   3. This workflow tests, builds Linux/Windows/macOS editor and player
+#      binaries, and publishes them on a GitHub release with generated notes.
+#      The editor exports games for each platform whose player is next to it
+#      (rust-2d-game-player-<platform>).
 
 on:
   push:
@@ -61,13 +63,16 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            binary: rust-2d-game-editor
+            platform: linux-x86_64
+            suffix: ""
             asset: rust-2d-game-editor-linux-x86_64
           - os: windows-latest
-            binary: rust-2d-game-editor.exe
+            platform: windows-x86_64
+            suffix: .exe
             asset: rust-2d-game-editor-windows-x86_64.exe
           - os: macos-latest
-            binary: rust-2d-game-editor
+            platform: macos-aarch64
+            suffix: ""
             asset: rust-2d-game-editor-macos-aarch64
 
     steps:
@@ -83,18 +88,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build
-        run: cargo build --release -p rust-2d-game-editor
+        run: cargo build --release -p rust-2d-game-editor -p rust-2d-game-player
 
-      - name: Stage artifact
+      - name: Stage artifacts
         shell: bash
         run: |
           mkdir -p dist
-          cp "target/release/${{ matrix.binary }}" "dist/${{ matrix.asset }}"
+          cp "target/release/rust-2d-game-editor${{ matrix.suffix }}" "dist/${{ matrix.asset }}"
+          cp "target/release/rust-2d-game-player${{ matrix.suffix }}" \
+            "dist/rust-2d-game-player-${{ matrix.platform }}${{ matrix.suffix }}"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
-          path: dist/${{ matrix.asset }}
+          path: dist/*
           if-no-files-found: error
 
   release:

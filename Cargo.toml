@@ -1,7 +1,8 @@
 [workspace]
-members = ["editor", "demo/star_catcher", "demo/hilltop_hop"]
+members = ["editor", "player", "demo/star_catcher", "demo/hilltop_hop"]
 # `cargo run` / `cargo test` at the root cover the engine and the editor;
-# the demo is built and linted with `--workspace`
+# the player and the demos are built and linted with `--workspace` (the
+# editor builds the player when it exports a game from a checkout)
 default-members = [".", "editor"]
 resolver = "3"
 

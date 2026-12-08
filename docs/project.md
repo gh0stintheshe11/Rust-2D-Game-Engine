@@ -2,7 +2,8 @@
 
 A **project** is a folder containing `project.epm`. The engine reads and
 writes project files (`src/project/`); creating projects, importing assets
-and building games are editor features (`editor/src/project/`).
+and exporting games are editor features (`editor/src/project/`). A game is
+its project files: the engine's player runs them, nothing is compiled.
 
 ## Layout
 
@@ -11,11 +12,13 @@ my_game/
 ├── project.epm              # settings (JSON): project_name, version, input_actions, display
 ├── scenes/scene_manager.json
 ├── assets/{images,sounds,scripts}/
-├── Cargo.toml               # the game's cargo package
-├── src/main.rs              # calls rust_2d_game_engine::player::run
 ├── saves/save.json          # save data of games played in the editor
-└── .gitignore               # /target and /saves
+├── export/<platform>/<game>/ # exported games
+└── .gitignore               # /saves and /export
 ```
+
+Projects made before games were exported without compiling also have a
+`Cargo.toml` and `src/main.rs`; nothing uses them now.
 
 Only `project.epm` is required: version control drops empty folders, so a
 cloned project may lack some `assets/` folders, and the editor creates them on
@@ -108,33 +111,46 @@ over it, so a crash mid-save can't leave a truncated project behind.
 ## Editor: `editor/src/project/`
 
 - **`create_project(dir)`**: refuses existing non-empty folders, creates the
-  layout above, a starter scene (active, with a camera), the default input
-  actions (`InputActions::defaults()`), and the game's cargo package. The package name is derived from the folder name (prefixed with
-  `game_` when it would start with a non-letter or clash with a reserved
-  name). The engine dependency is the local engine checkout the editor was
-  built from when it exists, otherwise the engine release matching the
-  editor's version (`git = <repository>, tag = "v<version>"`), so editors
-  downloaded from GitHub releases create buildable projects.
+  layout above, a starter scene (active, with a camera) and the default
+  input actions (`InputActions::defaults()`); the project's name is the
+  folder's.
 - **`import_asset(project, file, type)`**: checks the extension (images:
   png/jpg/jpeg/gif, sounds: wav/mp3/ogg/flac, scripts: lua), copies the file into
   `assets/<type>/`, refuses name collisions, and returns the project-relative
   path.
-- **`build_project(project)`**: runs `cargo build --release --target-dir
-  <project>/target` (cargo is also looked for in `~/.cargo/bin` when it isn't
-  on the editor's PATH), streams the output to the console, and copies
-  `assets/`, `scenes/` and `project.epm` (for the input actions) into
-  `target/release/`, which is then a complete game folder. The game
-  (`player::run`) reads its input actions from that `project.epm`; a game
-  folder without one has none, and an invalid one is an error shown in the
-  game's window. The engine's `LICENSE` and `NOTICE` are written to
-  `target/release/licenses/rust-2d-game-engine/`: Apache-2.0 requires them to
-  accompany the game. Licenses of the game's other dependencies are not
-  collected (tools like `cargo-about` can do that).
+- **Exporting** (`export.rs`) puts a game together in
+  `export/<platform>/<game>/` (`export_folder`; the game's name with the
+  characters file systems refuse replaced): the engine's **player**
+  (`rust-2d-game-player`, the `player/` package) copied as the game's
+  executable, named after it (`.exe` on Windows), the project's data
+  (`project.epm`, `scenes/`, `assets/`) in `data/`, and the engine's
+  `LICENSE` and `NOTICE` in `licenses/rust-2d-game-engine/` (Apache-2.0
+  requires them to accompany the game). Nothing is compiled, so exporting
+  takes seconds and doesn't need Rust. A game exported there before is
+  replaced; a folder holding anything else is left alone (`export_game`).
+- **Players** are found by `find_player(platform)`: next to the editor,
+  under the release's names (`rust-2d-game-player-linux-x86_64`,
+  `-windows-x86_64.exe`, `-macos-aarch64`), so an editor with the three
+  players beside it exports for the three platforms; and for the editor's
+  own platform, as cargo names it (`rust-2d-game-player`), next to the
+  editor or in the engine checkout it was built from (`target/release` or
+  `target/debug`). An editor run from a checkout without one builds it
+  (`build_player`: `cargo build --release -p rust-2d-game-player`, its
+  output in the console's Debug tab). Releases publish each platform's
+  player beside its editor.
+- **The player** (`player::run_project`, see [runtime.md](runtime.md))
+  runs the game in the `data` folder next to it, or one given on its
+  command line (`rust-2d-game-player my_game/`), titled with the project's
+  name, which also names its save data folder. Its input actions and
+  display settings come from that `project.epm`; an invalid one is an error
+  shown in the game's window.
 
 ## Known limitations
 
 - One open project per process: the current project path is global.
 - No format versioning or migrations for `project.epm` and scene files.
-- Builds copy files into `target/release/` without removing stale ones.
+- Exported games are a folder: no macOS app bundle, no executable icon
+  (the window has the project's icon), no single packed data file, and the
+  game's data is readable as is.
 - `import_asset` copies flat (no subfolders) and doesn't rename on
   collisions.

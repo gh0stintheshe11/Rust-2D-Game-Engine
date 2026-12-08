@@ -2,8 +2,11 @@
 
 `GameRuntime` owns play mode: the state machine, the per-frame game loop, and
 the plumbing between scenes, scripts, physics, audio and rendering. The editor
-and the standalone player ([`src/player.rs`](../src/player.rs)) call
-`update(ctx, ui, viewport_rect)` every frame, which is:
+and the standalone player ([`src/player.rs`](../src/player.rs), which the
+`rust-2d-game-player` program and exported games run: `player::run_project`
+finds the game's project files in the `data` folder next to the executable,
+or takes a folder) call `update(ctx, ui, viewport_rect)` every frame, which
+is:
 
 1. feed egui's input into the `InputHandler` (see below),
 2. `tick(frame_dt)` — advance the simulation (headless, used directly by tests),

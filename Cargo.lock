@@ -4201,6 +4201,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust-2d-game-player"
+version = "0.8.0"
+dependencies = [
+ "rust-2d-game-engine",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

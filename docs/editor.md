@@ -12,14 +12,14 @@ tab) or the **script editor** (Editor tab).
 | App shell | `app/mod.rs` | Layout, shortcuts, cross-panel requests, project switching |
 | Viewport | `app/viewport.rs`, `app/gizmos.rs` | Scene view, picking and dragging, the selection's turn and scale handles, editor camera, play controls |
 | Script editor | `app/script_editor.rs` | Lua editing, script buffer open/save |
-| Console | `app/console.rs` | Log view with level filter, Debug tab (build output), Clear |
+| Console | `app/console.rs` | Log view with level filter, Debug tab (cargo's output when the player is built), Clear |
 | Exit | `app/exit.rs` | Close interception and the unsaved-changes prompt |
 | Scene hierarchy | `panels/hierarchy/` | Scene/entity tree (an entity's images, sounds and scripts beneath it, then the entities under it; a script opens on click; Ctrl+click selects several), dragging entities under others, create/rename/delete popups, asset attach/detach (an entity runs each of its scripts, in order) |
 | File browser | `panels/files.rs` | Project tree (rescanned every 2 s, ⟳ to refresh), file selection/deletion, assets dragged from it (`DraggedAsset`) |
 | Inspector | `panels/inspector.rs` | An entity's Visible and Active switches and tags, attributes (edit/add/delete), file previews, snippet insertion |
 | Input actions | `panels/input_actions.rs` | The project's input actions and their bindings (Project → Input Actions) |
 | Display settings | `panels/display_settings.rs` | The game's window size, resizable, fullscreen, icon and pixel art (Project → Display Settings) |
-| Menus | `menu_bar.rs`, `menus/` | File, Edit (undo/redo), View, Import, Project (input actions, build, clear save data) |
+| Menus | `menu_bar.rs`, `menus/` | File, Edit (undo/redo), View, Import, Project (input actions, display settings, export, clear save data) |
 | State | `state.rs` | Shared state: open project, selection (several entities at once), undo history, requests; duplicating, copying and pasting entities |
 | Clipboard | `clipboard.rs` | Entities as clipboard text, for pasting between windows and projects |
 | Prefabs | `prefabs.rs` | Prefab instances: placing them, keeping them like their templates (`PrefabSync`), unlinking them, reverting what they changed |
@@ -36,8 +36,13 @@ and the app shell handles requests after drawing the frame:
   first, and if that fails the current file stays open.
 - `script_insert_request` — insert a snippet at the editor cursor (clicking an
   attribute name inserts `get_attribute(scene_id, entity_id, "…")`).
-- `save_requested` / `build_requested` — File > Save Project and Project >
-  Build save the script buffer before saving or building.
+- `save_requested` / `export_requested` — File > Save Project and Project >
+  Export Game save the script buffer before saving or exporting.
+- **Export Game** (Project menu) has an item per platform, available when
+  its player is next to the editor (or, for the editor's own platform, when
+  it runs from an engine checkout); the game goes to
+  `export/<platform>/<game>/` on a background thread, a dialog showing
+  where (see [project.md](project.md#operations)).
 - `deleted_file` — closes the script buffer if its file was deleted.
 - `project_generation` — opening or creating a project increments it; the
   shell then saves and closes the script buffer, resets the running game,
@@ -298,7 +303,7 @@ while the Viewer tab is shown.
 - Empty files offer a template with `init`, `update`, `on_collision` and
   `on_collision_end`.
 - Saving: Ctrl+S (Cmd+S), focus loss, switching files or tabs, Play, Save
-  Project, Build. Unsaved changes show a ● marker.
+  Project, Export Game. Unsaved changes show a ● marker.
 
 ## Exit
 

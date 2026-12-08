@@ -241,10 +241,10 @@ impl EditorApp {
             }
         }
 
-        if std::mem::take(&mut self.gui_state.build_requested) {
-            // Build what's on screen: unsaved script edits included
+        if let Some(platform) = self.gui_state.export_requested.take() {
+            // Export what's on screen: unsaved script edits included
             if self.save_editor_if_dirty() && self.gui_state.save_project().is_ok() {
-                crate::menus::project::start_build(&mut self.gui_state);
+                crate::menus::project::start_export(&mut self.gui_state, platform);
             }
         }
     }
