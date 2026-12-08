@@ -81,7 +81,7 @@ fn map_paths(entity: &mut Entity, f: &mut impl FnMut(&Path) -> PathBuf) {
     for sound in entity.sounds.iter_mut() {
         *sound = f(sound);
     }
-    if let Some(script) = entity.script.as_mut() {
+    for script in &mut entity.scripts {
         *script = f(script);
     }
     if let Some(tilemap) = entity.tilemap.as_mut()

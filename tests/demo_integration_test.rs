@@ -206,7 +206,7 @@ fn test_demo_assets_resolve() {
                 .images
                 .iter()
                 .chain(&entity.sounds)
-                .chain(entity.script.iter());
+                .chain(&entity.scripts);
             for path in paths {
                 assert!(
                     path.is_absolute() && path.is_file(),

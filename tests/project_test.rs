@@ -61,8 +61,8 @@ mod tests {
             "image path should resolve against the opened project"
         );
         assert_eq!(
-            entity.script.as_ref().unwrap(),
-            &project.join("assets/scripts/script.lua")
+            &entity.scripts,
+            &[project.join("assets/scripts/script.lua")]
         );
     }
 
@@ -284,10 +284,7 @@ mod tests {
             PathBuf::from("assets/images/tiles.png")
         );
         assert_eq!(entity.images[0], PathBuf::from("assets/images/coin.png"));
-        assert_eq!(
-            entity.script,
-            Some(PathBuf::from("assets/scripts/coin.lua"))
-        );
+        assert_eq!(entity.scripts, [PathBuf::from("assets/scripts/coin.lua")]);
         assert_eq!(entity.sounds[0], elsewhere, "outside the project: kept");
 
         ProjectManager::resolve_entity_paths(&mut entity, &second);
@@ -300,8 +297,8 @@ mod tests {
             second.join("assets").join("images").join("tiles.png")
         );
         assert_eq!(
-            entity.script,
-            Some(second.join("assets").join("scripts").join("coin.lua"))
+            entity.scripts,
+            [second.join("assets").join("scripts").join("coin.lua")]
         );
     }
 }

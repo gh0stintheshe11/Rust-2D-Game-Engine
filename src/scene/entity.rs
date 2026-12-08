@@ -1,7 +1,7 @@
 use super::{Attribute, AttributeType, AttributeValue, Tilemap};
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -38,9 +38,13 @@ pub struct Entity {
     pub name: String,
     pub attributes: IndexMap<Uuid, Attribute>,
     // Resource paths
-    pub images: Vec<PathBuf>,    // Multiple images (sprites, textures)
-    pub sounds: Vec<PathBuf>,    // Multiple sounds (effects, music)
-    pub script: Option<PathBuf>, // Single script per entity
+    pub images: Vec<PathBuf>, // Multiple images (sprites, textures)
+    pub sounds: Vec<PathBuf>, // Multiple sounds (effects, music)
+    /// Script files run for the entity, in order, each as an instance of
+    /// its own (with its own `self`; see docs/scripting.md). Scene files
+    /// from before entities had several store one as `"script"`.
+    #[serde(default, alias = "script", deserialize_with = "one_or_more_scripts")]
+    pub scripts: Vec<PathBuf>,
     /// A grid of tiles drawn at the entity's position, instead of a sprite.
     /// Boxed: most entities have none, and entities stay small (they're
     /// visited every frame).
@@ -57,7 +61,7 @@ impl Entity {
             attributes: IndexMap::new(),
             images: Vec::new(),
             sounds: Vec::new(),
-            script: None,
+            scripts: Vec::new(),
             tilemap: None,
         };
 
@@ -112,20 +116,29 @@ impl Entity {
         Ok(())
     }
 
+    /// Make `path` the entity's only script, in place of those it had.
     pub fn set_script(&mut self, path: PathBuf) -> Result<(), String> {
-        if self.script.is_some() {
-            Err("Script already exists".to_string())
-        } else {
-            self.script = Some(path);
-            Ok(())
-        }
+        self.scripts = vec![path];
+        Ok(())
     }
 
-    pub fn remove_script(&mut self) -> Result<(), String> {
-        if self.script.is_none() {
-            return Err("No script to remove".to_string());
+    /// Run `path` for the entity too, after its other scripts. Fails if it
+    /// runs it already.
+    pub fn add_script(&mut self, path: PathBuf) -> Result<(), String> {
+        if self.scripts.contains(&path) {
+            return Err(format!("{} is attached already", path.display()));
         }
-        self.script = None;
+        self.scripts.push(path);
+        Ok(())
+    }
+
+    /// Stop running `path` for the entity. Fails if it doesn't run it.
+    pub fn remove_script(&mut self, path: &Path) -> Result<(), String> {
+        let before = self.scripts.len();
+        self.scripts.retain(|script| script != path);
+        if self.scripts.len() == before {
+            return Err(format!("{} isn't attached", path.display()));
+        }
         Ok(())
     }
 
@@ -139,7 +152,7 @@ impl Entity {
     }
 
     pub fn has_script(&self) -> bool {
-        self.script.is_some()
+        !self.scripts.is_empty()
     }
 
     pub fn list_images(&self) -> &Vec<PathBuf> {
@@ -160,10 +173,6 @@ impl Entity {
         self.sounds
             .get(index)
             .ok_or_else(|| format!("Sound at index {} not found", index))
-    }
-
-    pub fn get_script(&self) -> Option<&PathBuf> {
-        self.script.as_ref()
     }
 
     /// Add an attribute. Fails if the name is empty or taken, or if the
@@ -555,4 +564,21 @@ impl Entity {
             _ => false,
         }
     }
+}
+
+/// The `scripts` of a scene file: a list, or as files from before entities
+/// had several stored it, one path (`"script"`) or null.
+fn one_or_more_scripts<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<PathBuf>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Several(Vec<PathBuf>),
+        One(Option<PathBuf>),
+    }
+    Ok(match Stored::deserialize(deserializer)? {
+        Stored::Several(scripts) => scripts,
+        Stored::One(script) => script.into_iter().collect(),
+    })
 }

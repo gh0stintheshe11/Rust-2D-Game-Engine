@@ -1,7 +1,9 @@
 # Lua Scripting (`src/scripting/`)
 
-Game logic is written in Lua 5.4 files attached to entities (`entity.script`).
-While the game plays, the engine calls each script's hooks for its entity.
+Game logic is written in Lua 5.4 files attached to entities
+(`entity.scripts`). While the game plays, the engine calls each script's
+hooks for its entity: an entity can run several scripts, each as an
+**instance** with its own `self` (see [Instances and `self`](#instances-and-self)).
 
 ## Sessions
 
@@ -18,31 +20,91 @@ Every rendered frame the runtime calls `update_global_time(dt)`,
 `bind_keys_pressed(&input)` and `run_scripts_for_scene(scene_id)`; after
 every physics step it calls `dispatch_collision_events(scene_id)`.
 
+Every call into scripts goes through one `Runner` (`instances.rs`), which the
+engine and the bindings that call scripts (`send`, `remove_entity`'s
+`on_destroy`, timers) share: it keeps the loaded files and the instances,
+binds `self`, and applies the time limit.
+
 ## Hooks
 
 | Hook | When |
 |---|---|
-| `init(scene_id, entity_id)` | Once per entity and visit of its scene, before any other hook of that entity (spawned entities get it on their first frame) |
+| `init(scene_id, entity_id)` | Once per instance (an entity's script) and visit of its scene, before any other hook of that instance (spawned entities get it on their first frame, or when `send` reaches them first) |
 | `update(scene_id, entity_id)` | Every rendered frame |
 | `on_collision(scene_id, entity_id, other_id)` | When a contact with another physics entity **begins**, or an overlap with a sensor (checked after every physics step; skipped if either entity was removed meanwhile) |
 | `on_collision_end(scene_id, entity_id, other_id)` | When such a contact **ends**: the entities separated, or the other one was removed (`get_entity_name` then returns nil). An entity's ended contacts are reported before its new ones |
 | `on_destroy(scene_id, entity_id)` | When a script removes the entity with `remove_entity`, **before** it goes, so the hook still reads it (where it was, for an explosion). It runs inside the `remove_entity` call; removing the entity again from it doesn't run it again, and an error in it is logged without stopping the removal. Not called when the scene changes or the game stops |
 
-All hooks are optional. If `init` raises an error, the entity's other hooks are
-skipped until its script file changes.
+All hooks are optional. An entity with several scripts runs each hook in
+each of them that has it, in the order of its scripts; a collision is
+reported to all of them before the next one. If `init` raises an error, the
+other hooks of that instance are skipped until its script file changes.
+
+## Instances and `self`
+
+An entity runs each of its scripts as an **instance**: the file's code and
+its top-level variables (`local count = 0` outside the functions) are shared
+by every entity running the file, but each instance has its own **`self`**
+table, for the entity's own variables:
+
+```lua
+local spawned = 0 -- every enemy running this file shares it
+
+function init(scene_id, entity_id)
+    self.hp = 3 -- this enemy's own
+    spawned = spawned + 1
+end
+
+-- Called by other scripts: send(enemy_id, "hit", 1)
+function hit(damage)
+    self.hp = self.hp - damage
+    if self.hp <= 0 then
+        remove_entity(self.scene_id, self.entity_id)
+    end
+end
+```
+
+- `self` is the running instance's in every function of the file, its hooks
+  and the helpers they call, and in the callbacks of the timers and tweens it
+  made. It starts out holding `self.entity_id` and `self.scene_id`;
+  assigning it a new table (`self = {hp = 3}` in `init`) makes that the
+  instance's `self`. At a file's top level, and wherever no instance of the
+  file runs, `self` is `false`.
+- Instances live as long as their entity in the scene (a scene change starts
+  them over, like `init`) and survive hot reloads. Files that never mention
+  `self` don't get one, at no cost.
+- Several scripts make up an entity's behavior together: `health.lua` on the
+  player and on every enemy, beside each one's own. Their instances share
+  the entity's attributes, but not `self`; they call each other with `send`.
+
+`send(entity_id, name, ...)` calls the function `name` that a script of an
+entity of the playing scene defines, as that script's instance (with its
+`self`), with the arguments, and returns what it returns:
+
+- With several scripts defining it, the first in the entity's order runs.
+  With none, nothing happens and `send` returns nothing, so senders needn't
+  know who listens (`send(other_id, "hit", 1)` in `on_collision`, hitting a
+  wall or an enemy).
+- An entity that isn't in the playing scene is an error, and so is an error
+  in the function (it reaches the sender, like any error in a call).
+- An instance whose `init` hasn't run (an entity spawned this frame) runs it
+  first, so `local id = spawn(scene_id, "bullet", x, y)` then
+  `send(id, "launch", 300)` works; a script no entity has run yet is loaded
+  then.
 
 ## Script files and hot reload
 
 - Each script file runs in its **own environment table** whose `__index`
   falls back to the VM globals: scripts see every binding, while their
   top-level definitions (like `update`) don't collide with other scripts.
-  **All entities using the same file share its environment**, so per-entity
-  state belongs in attributes or in `script_state.state[entity_id]`.
+  All entities running the same file share its environment (its top-level
+  variables); each has its own `self` there (see above). The engine sets
+  `self` in the environment while an instance runs, and back afterwards.
 - Files are compiled once per session. Each frame the engine checks whether a
   file changed on disk; if so it is **reloaded while the game keeps
   running**: the previous version's variables are carried over (functions are
-  replaced), then the file's top-level code runs again, and `init` doesn't run
-  again.
+  replaced), then the file's top-level code runs again; `init` doesn't run
+  again, and instances keep their `self`.
 - A file that fails to compile or run is reported once per change. If an
   earlier version worked, it keeps running until the file is fixed.
 - The entity list is snapshotted before scripts run, so scripts can add and
@@ -296,7 +358,10 @@ Scenes and entities:
 | `set_x` / `set_y` / `set_z(scene_id, entity_id, value)` | Entities with a physics body are teleported (velocity is kept) |
 | `set_position(scene_id, entity_id, x, y)` | Sets x and y, teleporting the body if any; z untouched |
 | `add_image(entity_id, path)` | Active scene |
-| `set_script(entity_id, path)` | Active scene; replaces the current script |
+| `set_script(entity_id, path)` | Make `path` the only script of an entity of the playing scene, in place of those it runs; it starts next frame (with `init`). The scripts it replaces stop, with their timers and tweens |
+| `add_script(entity_id, path)` | Run `path` for an entity of the playing scene too, after its other scripts, from next frame on; a script it runs already raises an error |
+| `remove_script(entity_id, path)` | Stop running `path` for an entity of the playing scene, with the timers and tweens its instance made; returns whether the entity ran it |
+| `send(entity_id, name, ...)` | Call the function `name` of the entity's scripts, as its instance; see [Instances and `self`](#instances-and-self) |
 | `list_entities_name_x_y(scene_id)` | Array of `{id, name, x, y}` |
 | `get_entity_name(scene_id, entity_id)` | Name, or nil if the entity no longer exists |
 | `find_entity(scene_id, name)` | Id of the scene's first entity with that name, or nil |
@@ -473,4 +538,11 @@ for live error reporting.
   prefabs.
 - `script_state` is shared by all scripts; key collisions are the script
   author's problem.
+- `self` is set in the running instance's own file only: a function of
+  another file (stored in `script_state`, say) sees its own file's `self`,
+  which is `false` unless one of that file's instances is running.
+- An entity's scripts share its attributes: two of them writing the same
+  attribute both write it. `send` runs at once, inside the caller's call
+  (sharing its time limit), so scripts sending each other back and forth
+  without end run out of time.
 - Entity ids are strings, re-parsed on every binding call.

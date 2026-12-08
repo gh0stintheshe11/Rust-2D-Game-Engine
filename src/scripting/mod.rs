@@ -6,9 +6,10 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-use mlua::{Function as LuaFunction, HookTriggers, Lua, LuaOptions, StdLib, Table, VmState};
+use instances::{CompiledScript, InstanceKey, Runner, ScriptId};
+use mlua::{HookTriggers, Lua, LuaOptions, StdLib, VmState};
 use uuid::Uuid;
 
 use crate::audio::AudioEngine;
@@ -23,10 +24,12 @@ mod audio_bindings;
 mod button_focus;
 mod camera_bindings;
 mod input_bindings;
+mod instances;
 mod physics_bindings;
 mod render_bindings;
 mod save_bindings;
 mod scene_bindings;
+mod script_bindings;
 mod tilemap_bindings;
 mod timers;
 mod ui_bindings;
@@ -63,78 +66,30 @@ load = function(chunk, name, mode, env)
 end
 "#;
 
-/// A compiled script file: its environment (holding the file's top-level
-/// variables) and lifecycle hooks.
-#[derive(Clone)]
-struct CompiledScript {
-    modified: Option<SystemTime>,
-    env: Table,
-    update_fn: Option<LuaFunction>,
-    init_fn: Option<LuaFunction>,
-    on_collision_fn: Option<LuaFunction>,
-    on_collision_end_fn: Option<LuaFunction>,
-    on_destroy_fn: Option<LuaFunction>,
-}
-
-/// What is known about one script file this session.
-enum ScriptSlot {
-    Ready(CompiledScript),
-    /// The file at `modified` doesn't compile or run; the last version that
-    /// did (if any) keeps running until the file is fixed.
-    Broken {
-        modified: Option<SystemTime>,
-        last_good: Option<CompiledScript>,
-    },
-}
-
-impl ScriptSlot {
-    fn usable(&self) -> Option<&CompiledScript> {
-        match self {
-            ScriptSlot::Ready(script) => Some(script),
-            ScriptSlot::Broken { last_good, .. } => last_good.as_ref(),
-        }
-    }
-
-    fn modified(&self) -> Option<SystemTime> {
-        match self {
-            ScriptSlot::Ready(script) => script.modified,
-            ScriptSlot::Broken { modified, .. } => *modified,
-        }
-    }
-}
-
-/// Whether an entity's `init` ran.
-enum InitState {
-    Done,
-    /// `init` raised an error; the entity's hooks are skipped until its
-    /// script file changes.
-    Failed(PathBuf),
-}
-
-/// A scene's scripted entities, grouped by script file: `files` lists each
-/// file once, and `entities` pairs every scripted entity with its file's
-/// index, so per-file work happens once.
+/// A scene's script instances, grouped by script file: `files` lists each
+/// file once, and `instances` pairs every scripted entity with the index of
+/// each of its files, in the entity's order (so an entity's instances are
+/// next to each other), so per-file work happens once.
 struct ScriptedEntities {
     files: Vec<PathBuf>,
-    entities: Vec<(Uuid, usize)>,
+    instances: Vec<(Uuid, usize)>,
 }
 
 impl ScriptedEntities {
     fn of(scene: &Scene) -> Self {
         let mut files: Vec<PathBuf> = Vec::new();
         let mut index: HashMap<&Path, usize> = HashMap::new();
-        let mut entities = Vec::with_capacity(scene.entities.len());
+        let mut instances = Vec::with_capacity(scene.entities.len());
         for (id, entity) in &scene.entities {
-            let Some(path) = entity.script.as_deref() else {
-                continue;
-            };
-            let file = *index.entry(path).or_insert_with(|| {
-                files.push(path.to_path_buf());
-                files.len() - 1
-            });
-            entities.push((*id, file));
+            for path in &entity.scripts {
+                let file = *index.entry(path.as_path()).or_insert_with(|| {
+                    files.push(path.clone());
+                    files.len() - 1
+                });
+                instances.push((*id, file));
+            }
         }
-        Self { files, entities }
+        Self { files, instances }
     }
 }
 
@@ -151,15 +106,15 @@ impl ScriptedEntities {
 ///
 /// Each script file runs in its own environment table whose `__index` falls
 /// back to the VM globals, so scripts see all bindings while their own
-/// top-level definitions don't collide. All entities using the same file
-/// share its environment.
+/// top-level definitions don't collide. Each entity runs each of its files
+/// as an instance of its own, with its own `self` (see docs/scripting.md).
 pub struct LuaScripting {
     lua: Lua,
     accumulated_time: f64,
-    scripts: HashMap<PathBuf, ScriptSlot>,
+    // Script files and their instances, and every call into them
+    runner: Runner,
     scene_manager: Option<Rc<RefCell<SceneManager>>>,
     physics_engine: Option<Rc<RefCell<PhysicsEngine>>>,
-    init_states: HashMap<Uuid, InitState>,
     // Contact sets after the previous dispatch, for edge-triggered on_collision
     previous_contacts: HashMap<Uuid, HashSet<Uuid>>,
     // Set by the end_game() binding; polled by the runtime
@@ -181,13 +136,8 @@ pub struct LuaScripting {
     deadline: Rc<Cell<Option<Instant>>>,
     // accumulated_time, for bindings (timers are due at a time)
     clock: Rc<Cell<f64>>,
-    // The entity whose script is running: timers and tweens it makes are
-    // its own
-    current_entity: Rc<Cell<Option<Uuid>>>,
     // Timers and tweens (see timers.rs)
     scheduler: Rc<RefCell<timers::Scheduler>>,
-    // Scripts' on_destroy hooks by file, for remove_entity to call
-    destroy_hooks: Rc<RefCell<HashMap<PathBuf, LuaFunction>>>,
     // Moves the active scene's camera (camera_follow, camera_shake)
     camera_rig: Rc<RefCell<CameraRig>>,
     // The frame's time step, as given to update_global_time
@@ -233,13 +183,13 @@ impl Default for LuaScripting {
 
 impl LuaScripting {
     pub fn new() -> Self {
+        let deadline = Rc::new(Cell::new(None));
         LuaScripting {
             lua: Lua::new(),
             accumulated_time: 0.0,
-            scripts: HashMap::new(),
+            runner: Runner::new(Rc::clone(&deadline)),
             scene_manager: None,
             physics_engine: None,
-            init_states: HashMap::new(),
             previous_contacts: HashMap::new(),
             game_stop_requested: Rc::new(Cell::new(false)),
             scene_change_request: Rc::new(Cell::new(None)),
@@ -250,11 +200,9 @@ impl LuaScripting {
             button_focus: Rc::new(RefCell::new(button_focus::ButtonFocus::default())),
             save_data: Rc::new(RefCell::new(SaveData::in_memory())),
             id_strings: HashMap::new(),
-            deadline: Rc::new(Cell::new(None)),
+            deadline,
             clock: Rc::new(Cell::new(0.0)),
-            current_entity: Rc::new(Cell::new(None)),
             scheduler: Rc::new(RefCell::new(timers::Scheduler::default())),
-            destroy_hooks: Rc::new(RefCell::new(HashMap::new())),
         }
     }
 
@@ -307,16 +255,13 @@ impl LuaScripting {
     ) -> Result<(), mlua::Error> {
         self.lua = self.new_sandboxed_vm()?;
         self.id_strings.clear();
-        self.scripts.clear();
-        self.init_states.clear();
+        self.runner.reset();
         self.previous_contacts.clear();
         self.hud.borrow_mut().clear();
         self.particle_bursts.borrow_mut().clear();
         *self.button_focus.borrow_mut() = button_focus::ButtonFocus::default();
         *self.scheduler.borrow_mut() = timers::Scheduler::default();
         self.camera_rig.borrow_mut().reset();
-        self.destroy_hooks.borrow_mut().clear();
-        self.current_entity.set(None);
         self.accumulated_time = 0.0;
         self.clock.set(0.0);
         self.scene_manager = Some(Rc::clone(&scene_manager));
@@ -355,6 +300,7 @@ impl LuaScripting {
         self.register_save_bindings(&save_data)?;
         self.register_timer_bindings()?;
         self.register_camera_bindings(&scene_manager)?;
+        self.register_script_bindings(&scene_manager)?;
 
         LOGGER.info("Lua scripting session started");
         Ok(())
@@ -410,12 +356,12 @@ impl LuaScripting {
     }
 
     /// Start over in a newly activated scene: forget the previous scene's
-    /// per-entity state (which entities ran `init`, their contacts) and the
+    /// script instances (their `self`, which ran `init`), contacts and the
     /// text drawn this frame. The VM, its globals (`script_state`) and the
     /// loaded script files carry over. Called by the runtime when it
     /// switches scenes.
     pub fn begin_scene(&mut self) {
-        self.init_states.clear();
+        self.runner.begin_scene();
         self.previous_contacts.clear();
         self.id_strings.clear();
         self.hud.borrow_mut().clear();
@@ -461,10 +407,11 @@ impl LuaScripting {
         Ok(())
     }
 
-    /// Run the `update` function of every scripted entity in the scene. This
-    /// starts a frame: text drawn during the previous one is cleared first.
+    /// Run the `update` function of every script instance in the scene,
+    /// each entity's in the order of its scripts. This starts a frame: text
+    /// drawn during the previous one is cleared first.
     ///
-    /// The entity list is snapshotted first, so scripts can safely add or
+    /// The instances are snapshotted first, so scripts can safely add or
     /// remove entities while running. A failing script is logged and skipped
     /// instead of aborting the others.
     pub fn run_scripts_for_scene(&mut self, active_scene_id: Uuid) -> Result<(), String> {
@@ -476,28 +423,29 @@ impl LuaScripting {
             .clone()
             .ok_or_else(|| "Lua session not started".to_string())?;
 
-        // Snapshot the scripted entities without holding a borrow while
-        // scripts run - scripts may mutate the scene through bindings.
-        let ScriptedEntities { files, entities } = {
+        // Snapshot the instances without holding a borrow while scripts run:
+        // scripts may change the scene through bindings
+        let ScriptedEntities { files, instances } = {
             let manager = scene_manager.borrow();
             let scene = manager
                 .get_scene(active_scene_id)
                 .ok_or_else(|| "Active scene not found.".to_string())?;
-            // Forget per-entity state of entities that no longer exist
+            // Forget the state of entities that no longer exist
             let exists = |id: &Uuid| scene.entities.contains_key(id);
-            self.init_states.retain(|id, _| exists(id));
+            self.runner.retain_entities(|id| exists(&id));
             self.previous_contacts.retain(|id, _| exists(id));
             self.id_strings
                 .retain(|id, _| *id == active_scene_id || exists(id));
             ScriptedEntities::of(scene)
         };
+        self.runner.set_scene(active_scene_id);
 
         // Each file is checked for changes once per frame
-        let scripts: Vec<Option<CompiledScript>> = files
+        let scripts: Vec<(ScriptId, Option<CompiledScript>)> = files
             .iter()
             .map(|path| {
-                self.refresh_script(path);
-                self.usable_script(path)
+                let id = self.runner.refresh(&self.lua, path);
+                (id, self.runner.script(id))
             })
             .collect();
         let scene_arg = self.lua_id(active_scene_id).map_err(|e| e.to_string())?;
@@ -507,20 +455,27 @@ impl LuaScripting {
         self.run_timers(active_scene_id);
         self.move_camera(active_scene_id);
 
-        for (entity_id, file) in entities {
-            let Some(script) = &scripts[file] else {
+        for (entity_id, file) in instances {
+            let (script_id, Some(script)) = &scripts[file] else {
                 continue;
             };
             // The entity may have been removed by a script earlier this frame
             if !entity_exists(&scene_manager, active_scene_id, entity_id) {
                 continue;
             }
-            if !self.ensure_initialized(entity_id, &files[file], script, active_scene_id) {
+            let key = InstanceKey {
+                entity: entity_id,
+                script: *script_id,
+            };
+            if !self
+                .runner
+                .ensure_initialized(&self.lua, key, active_scene_id, script)
+            {
                 continue;
             }
             if let Some(update_fn) = &script.update_fn {
                 let entity_arg = self.lua_id(entity_id).map_err(|e| e.to_string())?;
-                let result = self.call_as(entity_id, || {
+                let result = self.runner.call_in(&self.lua, key, script, || {
                     update_fn.call::<()>((&scene_arg, &entity_arg))
                 });
                 if let Err(e) = result {
@@ -550,7 +505,8 @@ impl LuaScripting {
     /// Fire `on_collision(scene_id, entity_id, other_id)` for every contact a
     /// scripted entity gained since the last call, and
     /// `on_collision_end(scene_id, entity_id, other_id)` for every contact it
-    /// lost. Called by the runtime after each physics step.
+    /// lost, in each of its scripts that has the hook. Called by the runtime
+    /// after each physics step.
     pub fn dispatch_collision_events(&mut self, active_scene_id: Uuid) -> Result<(), String> {
         let scene_manager = self
             .scene_manager
@@ -562,36 +518,49 @@ impl LuaScripting {
             .ok_or_else(|| "Lua session not started".to_string())?;
 
         // Scripts are (re)loaded by the update pass; use what's loaded. Only
-        // entities whose script has a collision hook track their contacts.
-        let ScriptedEntities { files, entities } = {
+        // entities with a script that has a collision hook track contacts.
+        let ScriptedEntities { files, instances } = {
             let manager = scene_manager.borrow();
             let Some(scene) = manager.get_scene(active_scene_id) else {
                 return Ok(());
             };
             ScriptedEntities::of(scene)
         };
-        let scripts: Vec<Option<CompiledScript>> = files
+        let scripts: Vec<Option<(ScriptId, CompiledScript)>> = files
             .iter()
             .map(|path| {
-                self.usable_script(path).filter(|script| {
+                let id = self.runner.id(path);
+                let script = self.runner.script(id).filter(|script| {
                     script.on_collision_fn.is_some() || script.on_collision_end_fn.is_some()
-                })
+                });
+                script.map(|script| (id, script))
             })
             .collect();
+        // The entities listening, with the files of their listening scripts
+        // (an entity's instances are next to each other)
+        let mut listening: Vec<(Uuid, Vec<usize>)> = Vec::new();
+        for (entity_id, file) in instances {
+            if scripts[file].is_none() {
+                continue;
+            }
+            match listening.last_mut() {
+                Some((last, files)) if *last == entity_id => files.push(file),
+                _ => listening.push((entity_id, vec![file])),
+            }
+        }
         // Their contacts, read up front
-        let contacts: Vec<(Uuid, usize, HashSet<Uuid>)> = {
+        let contacts: Vec<(Uuid, Vec<usize>, HashSet<Uuid>)> = {
             let physics = physics.borrow();
-            entities
+            listening
                 .into_iter()
-                .filter(|(_, file)| scripts[*file].is_some())
-                .map(|(id, file)| {
+                .map(|(id, files)| {
                     let current = physics.get_colliding_entities(id).into_iter().collect();
-                    (id, file, current)
+                    (id, files, current)
                 })
                 .collect()
         };
 
-        for (entity_id, file, current) in contacts {
+        for (entity_id, entity_files, current) in contacts {
             let previous = self
                 .previous_contacts
                 .remove(&entity_id)
@@ -602,217 +571,66 @@ impl LuaScripting {
             if started.is_empty() && ended.is_empty() {
                 continue;
             }
-            let (Some(script), script_path) = (&scripts[file], &files[file]) else {
-                continue;
-            };
             // Contacts that ended first, so leaving one zone comes before
             // entering the next
-            let hooks = [
-                (
-                    ended,
-                    script.on_collision_end_fn.clone(),
-                    "on_collision_end",
-                ),
-                (started, script.on_collision_fn.clone(), "on_collision"),
-            ];
-            for (others, hook, hook_name) in hooks {
-                let Some(hook) = hook else {
-                    continue;
-                };
+            for (others, hook_name) in [(ended, "on_collision_end"), (started, "on_collision")] {
                 for other_id in others {
-                    // An earlier handler may have removed an entity. A
-                    // contact that started needs both; one that ended is
-                    // reported even when the other entity is gone.
-                    let other_needed = hook_name == "on_collision";
-                    if !entity_exists(&scene_manager, active_scene_id, entity_id)
-                        || (other_needed
-                            && !entity_exists(&scene_manager, active_scene_id, other_id))
-                    {
-                        continue;
-                    }
-                    // Hooks always see an initialized entity
-                    if !self.ensure_initialized(entity_id, script_path, script, active_scene_id) {
-                        break;
-                    }
-                    let args = self.lua_id(active_scene_id).and_then(|scene| {
-                        let entity = self.lua_id(entity_id)?;
-                        Ok((scene, entity, self.lua_id(other_id)?))
-                    });
-                    let result = args.and_then(|(scene, entity, other)| {
-                        self.call_as(entity_id, || hook.call::<()>((&scene, &entity, &other)))
-                    });
-                    if let Err(e) = result {
-                        LOGGER.error(format!(
-                            "Script {}() error for entity {} ({}): {}",
-                            hook_name,
-                            entity_id,
-                            script_path.display(),
-                            e
-                        ));
+                    for &file in &entity_files {
+                        let Some((script_id, script)) = &scripts[file] else {
+                            continue;
+                        };
+                        let hook = match hook_name {
+                            "on_collision" => &script.on_collision_fn,
+                            _ => &script.on_collision_end_fn,
+                        };
+                        let Some(hook) = hook else {
+                            continue;
+                        };
+                        // An earlier handler may have removed an entity. A
+                        // contact that started needs both; one that ended is
+                        // reported even when the other entity is gone.
+                        let other_needed = hook_name == "on_collision";
+                        if !entity_exists(&scene_manager, active_scene_id, entity_id)
+                            || (other_needed
+                                && !entity_exists(&scene_manager, active_scene_id, other_id))
+                        {
+                            continue;
+                        }
+                        let key = InstanceKey {
+                            entity: entity_id,
+                            script: *script_id,
+                        };
+                        // Hooks always see an initialized instance
+                        if !self
+                            .runner
+                            .ensure_initialized(&self.lua, key, active_scene_id, script)
+                        {
+                            continue;
+                        }
+                        let args = self.lua_id(active_scene_id).and_then(|scene| {
+                            let entity = self.lua_id(entity_id)?;
+                            Ok((scene, entity, self.lua_id(other_id)?))
+                        });
+                        let result = args.and_then(|(scene, entity, other)| {
+                            self.runner.call_in(&self.lua, key, script, || {
+                                hook.call::<()>((&scene, &entity, &other))
+                            })
+                        });
+                        if let Err(e) = result {
+                            LOGGER.error(format!(
+                                "Script {}() error for entity {} ({}): {}",
+                                hook_name,
+                                entity_id,
+                                files[file].display(),
+                                e
+                            ));
+                        }
                     }
                 }
             }
         }
 
         Ok(())
-    }
-
-    /// Run `init` for the entity unless it already ran. Returns whether the
-    /// entity's other hooks may run.
-    fn ensure_initialized(
-        &mut self,
-        entity_id: Uuid,
-        script_path: &Path,
-        script: &CompiledScript,
-        scene_id: Uuid,
-    ) -> bool {
-        match self.init_states.get(&entity_id) {
-            Some(InitState::Done) => return true,
-            Some(InitState::Failed(_)) => return false,
-            None => {}
-        }
-        let succeeded = match &script.init_fn {
-            Some(init_fn) => {
-                let args = self
-                    .lua_id(scene_id)
-                    .and_then(|scene| self.lua_id(entity_id).map(|entity| (scene, entity)));
-                let result = args.and_then(|(scene, entity)| {
-                    self.call_as(entity_id, || init_fn.call::<()>((&scene, &entity)))
-                });
-                match result {
-                    Ok(()) => true,
-                    Err(e) => {
-                        LOGGER.error(format!(
-                            "Script init() error for entity {} ({}): {}. \
-                             The entity's script is paused until the file changes.",
-                            entity_id,
-                            script_path.display(),
-                            e
-                        ));
-                        false
-                    }
-                }
-            }
-            None => true,
-        };
-        let state = if succeeded {
-            InitState::Done
-        } else {
-            InitState::Failed(script_path.to_path_buf())
-        };
-        self.init_states.insert(entity_id, state);
-        succeeded
-    }
-
-    /// The version of a script that should run, if any.
-    fn usable_script(&self, path: &Path) -> Option<CompiledScript> {
-        self.scripts.get(path)?.usable().cloned()
-    }
-
-    /// Compile the script if it is new or its file changed since it was last
-    /// compiled. Errors are logged once per change of the file.
-    fn refresh_script(&mut self, path: &Path) {
-        let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-        let previous = self.scripts.remove(path);
-        if let Some(slot) = &previous
-            && slot.modified() == modified
-        {
-            self.scripts.insert(path.to_path_buf(), previous.unwrap());
-            return;
-        }
-
-        let last_good = previous.as_ref().and_then(|slot| slot.usable().cloned());
-        let slot = match self.compile_script(path, modified, last_good.as_ref()) {
-            Ok(script) => {
-                if last_good.is_some() {
-                    LOGGER.info(format!("Reloaded script {}", path.display()));
-                }
-                let mut destroy_hooks = self.destroy_hooks.borrow_mut();
-                match &script.on_destroy_fn {
-                    Some(hook) => destroy_hooks.insert(path.to_path_buf(), hook.clone()),
-                    None => destroy_hooks.remove(path),
-                };
-                drop(destroy_hooks);
-                // Entities whose init failed get another chance
-                self.init_states
-                    .retain(|_, state| !matches!(state, InitState::Failed(p) if p == path));
-                ScriptSlot::Ready(script)
-            }
-            Err(e) => {
-                let fallback = if last_good.is_some() {
-                    " The previous version keeps running."
-                } else {
-                    ""
-                };
-                LOGGER.error(format!("{}{}", e, fallback));
-                ScriptSlot::Broken {
-                    modified,
-                    last_good,
-                }
-            }
-        };
-        self.scripts.insert(path.to_path_buf(), slot);
-    }
-
-    /// Read and run a script file in a fresh environment. On a reload, the
-    /// previous version's variables (but not its functions) are carried
-    /// over first, so state set up in `init` survives; the file's top-level
-    /// code may still overwrite it.
-    fn compile_script(
-        &self,
-        path: &Path,
-        modified: Option<SystemTime>,
-        previous: Option<&CompiledScript>,
-    ) -> Result<CompiledScript, String> {
-        let source = std::fs::read_to_string(path)
-            .map_err(|e| format!("Can't read script {}: {}", path.display(), e))?;
-
-        let env = self
-            .new_environment(previous)
-            .map_err(|e| format!("Error creating script env: {}", e))?;
-        self.with_time_limit(|| {
-            self.lua
-                .load(&source)
-                .set_name(path.display().to_string())
-                .set_mode(mlua::chunk::ChunkMode::Text)
-                .set_environment(env.clone())
-                .exec()
-        })
-        .map_err(|e| format!("Error in script {}: {}", path.display(), e))?;
-
-        Ok(CompiledScript {
-            modified,
-            update_fn: env.get("update").ok(),
-            init_fn: env.get("init").ok(),
-            on_collision_fn: env.get("on_collision").ok(),
-            on_collision_end_fn: env.get("on_collision_end").ok(),
-            on_destroy_fn: env.get("on_destroy").ok(),
-            env,
-        })
-    }
-
-    fn new_environment(&self, previous: Option<&CompiledScript>) -> Result<Table, mlua::Error> {
-        let env = self.lua.create_table()?;
-        let meta = self.lua.create_table()?;
-        meta.set("__index", self.lua.globals())?;
-        env.set_metatable(Some(meta))?;
-        if let Some(previous) = previous {
-            for pair in previous.env.pairs::<mlua::Value, mlua::Value>() {
-                let (key, value) = pair?;
-                if !value.is_function() {
-                    env.raw_set(key, value)?;
-                }
-            }
-        }
-        Ok(env)
-    }
-
-    /// Run a call into Lua under [`SCRIPT_TIME_LIMIT`].
-    fn with_time_limit<T>(&self, call: impl FnOnce() -> mlua::Result<T>) -> mlua::Result<T> {
-        self.deadline.set(Some(Instant::now() + SCRIPT_TIME_LIMIT));
-        let result = call();
-        self.deadline.set(None);
-        result
     }
 }
 

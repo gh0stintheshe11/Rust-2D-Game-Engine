@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use uuid::Uuid;
 
+use super::instances::InstanceKey;
 use super::{LuaScripting, parse_uuid};
 use crate::logger::LOGGER;
 use crate::physics::PhysicsEngine;
@@ -73,44 +74,67 @@ impl LuaScripting {
                 })?;
         globals.set("add_entity", add_entity)?;
 
-        // remove_entity(scene_id, entity_id) -> whether it was there. Its
-        // script's on_destroy(scene_id, entity_id) runs first, while the
-        // entity is still there to read (where it was, say); its physics body
-        // goes with it, so it doesn't linger as an invisible obstacle
+        // remove_entity(scene_id, entity_id) -> whether it was there. In the
+        // playing scene, the on_destroy(scene_id, entity_id) of each of its
+        // scripts runs first, while the entity is still there to read (where
+        // it was, say); its physics body goes with it, so it doesn't linger
+        // as an invisible obstacle
         let manager = Rc::clone(scene_manager);
         let physics = Rc::clone(physics_engine);
-        let destroy_hooks = Rc::clone(&self.destroy_hooks);
-        let current = Rc::clone(&self.current_entity);
-        // Entities whose on_destroy is running: removing one again from it
-        // doesn't run it again
+        let runner = self.runner.clone();
+        // Entities whose on_destroy hooks are running: removing one again
+        // from them doesn't run them again
         let destroying: Rc<RefCell<HashSet<Uuid>>> = Rc::default();
         let remove_entity =
             self.lua
-                .create_function(move |_, (scene_id, entity_id): (String, String)| {
+                .create_function(move |lua, (scene_id, entity_id): (String, String)| {
                     let scene_uuid = parse_uuid(&scene_id, "scene")?;
                     let entity_uuid = parse_uuid(&entity_id, "entity")?;
-                    let script = manager
-                        .borrow()
-                        .get_scene(scene_uuid)
-                        .and_then(|scene| scene.get_entity(entity_uuid).ok())
-                        .and_then(|entity| entity.script.clone());
-                    let hook = script.and_then(|path| destroy_hooks.borrow().get(&path).cloned());
-                    if let Some(hook) = hook {
-                        let first = destroying.borrow_mut().insert(entity_uuid);
-                        if first {
-                            // No borrow is held while the hook runs: it may
-                            // use any binding, this one too
-                            let previous = current.replace(Some(entity_uuid));
-                            let result = hook.call::<()>((scene_id.as_str(), entity_id.as_str()));
-                            current.set(previous);
-                            destroying.borrow_mut().remove(&entity_uuid);
+                    let scripts = {
+                        let manager = manager.borrow();
+                        let playing = manager.active_scene == Some(scene_uuid);
+                        manager
+                            .get_scene(scene_uuid)
+                            .and_then(|scene| scene.get_entity(entity_uuid).ok())
+                            .filter(|_| playing)
+                            .map(|entity| entity.scripts.clone())
+                            .unwrap_or_default()
+                    };
+                    let keys: Vec<InstanceKey> = scripts
+                        .iter()
+                        .map(|path| InstanceKey {
+                            entity: entity_uuid,
+                            script: runner.id(path),
+                        })
+                        .collect();
+                    let first = destroying.borrow_mut().insert(entity_uuid);
+                    if first {
+                        // No borrow is held while the hooks run: they may use
+                        // any binding, this one too
+                        for &key in &keys {
+                            let Some(script) = runner.script(key.script) else {
+                                continue;
+                            };
+                            let Some(hook) = script.on_destroy_fn.clone() else {
+                                continue;
+                            };
+                            // Hooks see an initialized instance
+                            if !runner.ensure_initialized(lua, key, scene_uuid, &script) {
+                                continue;
+                            }
+                            let result = runner.call_in(lua, key, &script, || {
+                                hook.call::<()>((scene_id.as_str(), entity_id.as_str()))
+                            });
                             if let Err(e) = result {
                                 LOGGER.error(format!(
-                                    "Script on_destroy() error for entity {}: {}",
-                                    entity_uuid, e
+                                    "Script on_destroy() error for entity {} ({}): {}",
+                                    entity_uuid,
+                                    runner.path(key.script).display(),
+                                    e
                                 ));
                             }
                         }
+                        destroying.borrow_mut().remove(&entity_uuid);
                     }
                     let removed = {
                         let mut manager = manager.borrow_mut();
@@ -126,6 +150,9 @@ impl LuaScripting {
                     };
                     if removed {
                         physics.borrow_mut().remove_entity(entity_uuid);
+                        for key in keys {
+                            runner.forget_instance(key);
+                        }
                     }
                     Ok(removed)
                 })?;
@@ -264,31 +291,6 @@ impl LuaScripting {
                     Ok(())
                 })?;
         globals.set("add_image", add_image)?;
-
-        let manager = Rc::clone(scene_manager);
-        let set_script =
-            self.lua
-                .create_function(move |_, (entity_id, script_path): (String, String)| {
-                    let mut manager = manager.borrow_mut();
-                    let entity_uuid = parse_uuid(&entity_id, "entity")?;
-                    let scene = manager
-                        .get_active_scene_mut()
-                        .ok_or_else(|| mlua::Error::external("No active scene found"))?;
-                    let entity = scene.get_entity_mut(entity_uuid).map_err(|e| {
-                        mlua::Error::external(format!("Entity '{}' not found: {}", entity_uuid, e))
-                    })?;
-                    let full_script_path = ProjectManager::resolve_asset_path(&script_path);
-                    // Replaces the entity's current script, if any
-                    let _ = entity.remove_script();
-                    entity.set_script(full_script_path).map_err(|e| {
-                        mlua::Error::external(format!(
-                            "Failed to set script for entity '{}': {}",
-                            entity_uuid, e
-                        ))
-                    })?;
-                    Ok(())
-                })?;
-        globals.set("set_script", set_script)?;
 
         // update_entity_attribute_bool(scene_id, entity_id, name, value):
         // set a Boolean attribute (older spelling of set_attribute)

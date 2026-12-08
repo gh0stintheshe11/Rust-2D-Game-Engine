@@ -2,15 +2,17 @@
 //! fn)` call back later, `tween(entity, {x = 100}, seconds)` moves numeric
 //! attributes over time, and `cancel(id)` stops either. They run on game
 //! time, at the start of each frame before the scripts' `update` hooks, and
-//! belong to the entity whose script made them: they stop when it's removed,
-//! when the scene changes and when the game stops.
+//! belong to the script instance that made them (callbacks run as it, with
+//! its `self`): they stop when its entity is removed or the script
+//! detached, when the scene changes and when the game stops.
 
+use super::instances::{InstanceKey, Runner};
 use super::{LuaScripting, parse_uuid};
 use crate::logger::LOGGER;
 use crate::physics::PhysicsEngine;
 use crate::scene::{AttributeValue, SceneManager};
 use mlua::{Function as LuaFunction, Table, Value};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::f64::consts::PI;
 use std::rc::Rc;
 use uuid::Uuid;
@@ -128,7 +130,7 @@ pub enum TweenLoop {
 
 struct Timer {
     id: i64,
-    owner: Uuid,
+    owner: InstanceKey,
     due: f64,
     /// `every`'s interval; `None` for `after`
     interval: Option<f64>,
@@ -137,7 +139,7 @@ struct Timer {
 
 struct Tween {
     id: i64,
-    owner: Uuid,
+    owner: InstanceKey,
     entity: Uuid,
     /// Attribute names and the values they go to, and where they started
     /// once the tween started
@@ -221,10 +223,12 @@ impl LuaScripting {
                     .is_some_and(|scene| scene.entities.contains_key(id))
             };
             let mut scheduler = self.scheduler.borrow_mut();
-            scheduler.timers.retain(|timer| exists(&timer.owner));
+            let alive =
+                |owner: &InstanceKey| exists(&owner.entity) && self.runner.has_instance(*owner);
+            scheduler.timers.retain(|timer| alive(&timer.owner));
             scheduler
                 .tweens
-                .retain(|tween| exists(&tween.owner) && exists(&tween.entity));
+                .retain(|tween| alive(&tween.owner) && exists(&tween.entity));
         }
         self.fire_timers(now);
         self.move_tweens(scene_id, now, &scene_manager, &physics);
@@ -266,14 +270,16 @@ impl LuaScripting {
                 let repeats = scheduler.timers.iter().any(|timer| timer.id == id);
                 (owner, callback, repeats)
             };
-            let result = self.call_as(owner, || callback.call::<Value>(()));
+            let result = self
+                .runner
+                .call_as(&self.lua, owner, || callback.call::<Value>(()));
             let stop = match result {
                 Ok(Value::Boolean(false)) => true,
                 Ok(_) => false,
                 Err(e) => {
                     LOGGER.error(format!(
                         "Timer callback error for entity {} (the timer is stopped): {}",
-                        owner, e
+                        owner.entity, e
                     ));
                     true
                 }
@@ -362,30 +368,17 @@ impl LuaScripting {
                 ..
             }) = removed
             {
-                let result = self.call_as(owner, || on_done.call::<()>(()));
+                let result = self
+                    .runner
+                    .call_as(&self.lua, owner, || on_done.call::<()>(()));
                 if let Err(e) = result {
-                    LOGGER.error(format!("Tween on_done error for entity {}: {}", owner, e));
+                    LOGGER.error(format!(
+                        "Tween on_done error for entity {}: {}",
+                        owner.entity, e
+                    ));
                 }
             }
         }
-    }
-
-    /// Call into Lua as `entity`'s script would: what it makes is its own.
-    /// Runs under the time limit, unless a call is under way already (the
-    /// callback then shares its time).
-    pub(super) fn call_as<T>(
-        &self,
-        entity: Uuid,
-        call: impl FnOnce() -> mlua::Result<T>,
-    ) -> mlua::Result<T> {
-        let previous = self.current_entity.replace(Some(entity));
-        let result = if self.deadline.get().is_some() {
-            call()
-        } else {
-            self.with_time_limit(call)
-        };
-        self.current_entity.set(previous);
-        result
     }
 
     pub(crate) fn register_timer_bindings(&mut self) -> Result<(), mlua::Error> {
@@ -394,7 +387,7 @@ impl LuaScripting {
         // after(seconds, fn) -> id: call fn once, `seconds` of game time
         // from now
         let scheduler = Rc::clone(&self.scheduler);
-        let current = Rc::clone(&self.current_entity);
+        let current = self.runner.clone();
         let time = Rc::clone(&self.clock);
         let after =
             self.lua
@@ -417,7 +410,7 @@ impl LuaScripting {
         // every(seconds, fn) -> id: call fn every `seconds` of game time
         // (at most once a frame) until it returns false or is cancelled
         let scheduler = Rc::clone(&self.scheduler);
-        let current = Rc::clone(&self.current_entity);
+        let current = self.runner.clone();
         let time = Rc::clone(&self.clock);
         let every =
             self.lua
@@ -449,7 +442,7 @@ impl LuaScripting {
         // these values; options: ease, delay, loop ("restart",
         // "ping_pong"), on_done
         let scheduler = Rc::clone(&self.scheduler);
-        let current = Rc::clone(&self.current_entity);
+        let current = self.runner.clone();
         let time = Rc::clone(&self.clock);
         let manager = self
             .scene_manager
@@ -535,8 +528,8 @@ fn tween_error(why: String) -> mlua::Error {
 }
 
 /// The entity whose script is running, which owns what it makes.
-fn owner(function: &str, current: &Cell<Option<Uuid>>) -> Result<Uuid, mlua::Error> {
-    current.get().ok_or_else(|| {
+fn owner(function: &str, runner: &Runner) -> Result<InstanceKey, mlua::Error> {
+    runner.current().ok_or_else(|| {
         mlua::Error::external(format!(
             "{}: call it from a script's hooks (init, update, ...), not its top level",
             function

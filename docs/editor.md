@@ -14,7 +14,7 @@ tab) or the **script editor** (Editor tab).
 | Script editor | `app/script_editor.rs` | Lua editing, script buffer open/save |
 | Console | `app/console.rs` | Log view with level filter, Debug tab (build output), Clear |
 | Exit | `app/exit.rs` | Close interception and the unsaved-changes prompt |
-| Scene hierarchy | `panels/hierarchy/` | Scene/entity tree, create/rename/delete popups, asset attach/detach |
+| Scene hierarchy | `panels/hierarchy/` | Scene/entity tree (an entity's images, sounds and scripts beneath it; a script opens on click), create/rename/delete popups, asset attach/detach (an entity runs each of its scripts, in order) |
 | File browser | `panels/files.rs` | Project tree (rescanned every 2 s, ⟳ to refresh), file selection/deletion |
 | Inspector | `panels/inspector.rs` | Attributes (edit/add/delete), file previews, snippet insertion |
 | Input actions | `panels/input_actions.rs` | The project's input actions and their bindings (Project → Input Actions) |

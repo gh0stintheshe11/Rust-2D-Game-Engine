@@ -7,6 +7,38 @@ versions may contain breaking changes).
 
 ## [Unreleased]
 
+### Added
+
+- Each entity has its own variables in its scripts: `self`. Entities
+  running the same script file used to share all its variables, so scripts
+  kept per-entity state in tables keyed by `entity_id`. Now every entity
+  runs each of its scripts as an instance with its own `self` table
+  (holding `self.entity_id` and `self.scene_id` to start with), which every
+  function of the file sees while that instance runs, timer and tween
+  callbacks included. Top-level variables are still shared by the file's
+  entities. Files that don't mention `self` cost nothing more; those that
+  do, about 1 ns a call.
+- An entity can run several scripts (`Entity::scripts`), each as an
+  instance of its own, in order: a `health.lua` on the player and on every
+  enemy, beside each one's own script. The editor's hierarchy lists them
+  and attaches more; scripts add and remove them with `add_script` and
+  `remove_script` (the timers and tweens of a removed one stop).
+- `send(entity_id, "hit", 10)` calls a function another entity's script
+  defines, as that entity's instance, and returns what it returns; nothing
+  happens when none defines it. An entity spawned this frame runs its
+  `init` first, so `send(spawn(...), "launch", 300)` works.
+
+### Changed
+
+- `Entity::script: Option<PathBuf>` is now `Entity::scripts: Vec<PathBuf>`,
+  stored in scene files as `"scripts"`; files with the old `"script"` still
+  load. `Entity::set_script` makes a script the entity's only one instead of
+  failing when it had one, `remove_script` takes the script to remove, and
+  `get_script` is gone (breaking for Rust code using them).
+- `set_script` in scripts replaces all of an entity's scripts, and stops
+  the timers and tweens of those it replaces.
+- `on_destroy` runs only for entities removed from the playing scene.
+
 ## [0.8.0] - 2026-11-25
 
 Game feel and polish: a camera that follows and shakes, transitions

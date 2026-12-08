@@ -44,8 +44,11 @@ impl SceneItem {
                             name: entity.name.clone(),
                             image_names: entity.images.iter().map(|p| file_name(p)).collect(),
                             sound_names: entity.sounds.iter().map(|p| file_name(p)).collect(),
-                            script_name: entity.script.as_deref().map(file_name),
-                            script_path: entity.script.clone(),
+                            scripts: entity
+                                .scripts
+                                .iter()
+                                .map(|path| (file_name(path), path.clone()))
+                                .collect(),
                         })
                         .collect();
                     entities.sort_by_key(|e| e.name.to_lowercase());

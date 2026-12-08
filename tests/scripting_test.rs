@@ -1800,7 +1800,7 @@ mod session_tests {
                 assert_eq!((bullet.get_x(), bullet.get_y()), position);
                 assert_eq!(bullet.get_vector2("position"), Some(position));
                 assert_eq!(bullet.get_float("damage"), Some(3.0));
-                assert_eq!(bullet.script.as_ref(), Some(&bullet_script));
+                assert_eq!(bullet.scripts, std::slice::from_ref(&bullet_script));
                 assert!(
                     physics.has_rigid_body(id),
                     "copies in the playing scene get a body"

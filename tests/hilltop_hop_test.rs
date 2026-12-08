@@ -215,7 +215,7 @@ fn test_every_asset_exists() {
             let paths = entity
                 .images
                 .iter()
-                .chain(entity.script.iter())
+                .chain(&entity.scripts)
                 .chain(entity.tilemap.iter().map(|map| &map.tileset));
             for path in paths {
                 assert!(

@@ -3,10 +3,12 @@
 The engine's data model. It is **not** an archetype/columnar ECS: there are no
 component tables or systems. A `SceneManager` owns `Scene`s, a `Scene` owns
 `Entity`s, and an `Entity` is a bag of named, typed `Attribute`s plus lists of
-resource paths (images, sounds, one script). Engine systems recognize entities
+resource paths (images, sounds, scripts). Engine systems recognize entities
 by the attributes they carry (physics reads `has_gravity`, the renderer reads
 `x`/`y`/`z`, …). Everything serializes with serde; `IndexMap`s keep a
-deterministic order in memory and on disk.
+deterministic order in memory and on disk. An entity's scripts are stored as
+a list, `"scripts"`; scene files from before entities could run several have
+`"script"` (a path, or null) instead, which reads as a list of it.
 
 ```mermaid
 graph TD
@@ -15,7 +17,7 @@ graph TD
     SC -->|owns| E[Entity]
     SC -.->|refs by id| SH
     E --> A["Attributes (name → typed value)"]
-    E --> R["Resource paths (images, sounds, script)"]
+    E --> R["Resource paths (images, sounds, scripts)"]
 ```
 
 ## Types
@@ -24,7 +26,7 @@ graph TD
 |---|---|
 | `SceneManager` | Scenes (keyed by their id), cross-scene shared entities, the active scene |
 | `Scene` | Entities and shared-entity references; creates a `main_camera` entity on construction (`default_camera`) |
-| `Entity` | `id`, `name`, `attributes`, `images`, `sounds`, `script` |
+| `Entity` | `id`, `name`, `attributes`, `images`, `sounds`, `scripts` (run in order, each as an instance of its own; see [scripting.md](scripting.md#instances-and-self)) |
 | `Attribute` | `{id, name, data_type, value}` |
 | `AttributeType` / `AttributeValue` | `Integer(i32)`, `Float(f32)`, `String`, `Boolean(bool)`, `Vector2(f32, f32)` |
 | `PhysicsProperties` | Settings for `Entity::new_physical` / `Scene::create_physical_entity` |
@@ -147,7 +149,9 @@ public, so code writing them directly is responsible for keeping them.
   references, batch attribute writes (`update_entity_attribute[s]`; a failing
   update doesn't block the others).
 - **`Entity`**: resources (`add/remove/has/list/get` for images and sounds;
-  `set/remove/has/get_script`, one script at most), attributes
+  `add_script`, which refuses a script the entity runs already,
+  `remove_script(path)`, `set_script` to make one script its only one,
+  `has_script`), attributes
   (`create_attribute`, `delete_attribute`, `modify_attribute`,
   `get_attribute[_mut]`, `get_attribute_by_name`, `list_attribute`), position
   (`get/set_x/y/z`, `get/set_position`), camera
@@ -174,7 +178,5 @@ player.set_script(project_dir.join("assets/scripts/player.lua"))?;
 - Attribute lookups by name are linear scans.
 - `get_x` / `get_y` / `get_z` return 0 when the attribute is missing or not a
   Float, indistinguishable from an actual 0.
-- `set_script` fails if the entity already has a script (`remove_script`
-  first); the script binding replaces it.
 - Shared entities exist in the data model but are not used by physics,
   rendering or scripting.

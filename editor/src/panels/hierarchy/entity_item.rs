@@ -11,8 +11,8 @@ pub struct EntityDisplay {
     pub name: String,
     pub image_names: Vec<String>,
     pub sound_names: Vec<String>,
-    pub script_name: Option<String>,
-    pub script_path: Option<std::path::PathBuf>,
+    /// Each script's file name and path
+    pub scripts: Vec<(String, std::path::PathBuf)>,
 }
 
 pub struct EntityItem;
@@ -41,7 +41,7 @@ impl EntityItem {
             // Show as collapsable if it has any attached assets
             let has_assets = !entity.image_names.is_empty()
                 || !entity.sound_names.is_empty()
-                || entity.script_name.is_some();
+                || !entity.scripts.is_empty();
 
             if has_assets {
                 egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -68,7 +68,7 @@ impl EntityItem {
                             ui.label(format!("🎵 {}", filename));
                         });
                     }
-                    if let Some(filename) = &entity.script_name {
+                    for (filename, path) in &entity.scripts {
                         ui.horizontal(|ui| {
                             // Clicking a script opens it in the code editor
                             if ui
@@ -76,7 +76,7 @@ impl EntityItem {
                                 .on_hover_text("Open in the script editor")
                                 .clicked()
                             {
-                                gui_state.open_script_request = entity.script_path.clone();
+                                gui_state.open_script_request = Some(path.clone());
                             }
                         });
                     }

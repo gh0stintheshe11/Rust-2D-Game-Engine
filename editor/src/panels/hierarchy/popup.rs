@@ -534,11 +534,12 @@ impl PopupManager {
                                                     changed = true;
                                                 }
                                             }
+                                            // An entity runs each of its
+                                            // scripts, in order
                                             "Scripts"
-                                                if entity.script.as_ref()
-                                                    != Some(resource_path) =>
+                                                if !entity.scripts.contains(resource_path) =>
                                             {
-                                                entity.script = Some(resource_path.clone());
+                                                entity.scripts.push(resource_path.clone());
                                                 changed = true;
                                             }
                                             _ => {}
@@ -630,27 +631,30 @@ impl PopupManager {
                                 });
                         }
 
-                        // Script section as collapsing header
-                        if entity.script.is_some() {
-                            egui::CollapsingHeader::new("Script")
+                        // Scripts section as collapsing header
+                        if !entity.scripts.is_empty() {
+                            egui::CollapsingHeader::new("Scripts")
                                 .default_open(true)
                                 .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            entity
-                                                .script
-                                                .clone()
-                                                .unwrap()
-                                                .file_name()
-                                                .unwrap_or_default()
-                                                .to_string_lossy()
-                                                .to_string(),
-                                        );
-                                        if ui.button("Remove").clicked() {
-                                            entity.script = None;
-                                            changed = true;
-                                        }
-                                    });
+                                    let mut scripts_to_remove = Vec::new();
+                                    for (i, path) in entity.scripts.iter().enumerate() {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                path.file_name()
+                                                    .unwrap_or_default()
+                                                    .to_string_lossy()
+                                                    .to_string(),
+                                            );
+                                            if ui.button("Remove").clicked() {
+                                                scripts_to_remove.push(i);
+                                            }
+                                        });
+                                    }
+                                    // Remove scripts outside the loop
+                                    for &i in scripts_to_remove.iter().rev() {
+                                        entity.scripts.remove(i);
+                                        changed = true;
+                                    }
                                 });
                         }
                     }

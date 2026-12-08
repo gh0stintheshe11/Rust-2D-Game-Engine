@@ -341,7 +341,7 @@ fn entities_using(gui_state: &GuiState, path: &Path) -> Vec<String> {
         .filter(|entity| {
             entity.images.iter().any(|p| p == path)
                 || entity.sounds.iter().any(|p| p == path)
-                || entity.script.as_deref() == Some(path)
+                || entity.scripts.iter().any(|p| p == path)
         })
         .map(|entity| entity.name.clone())
         .collect()

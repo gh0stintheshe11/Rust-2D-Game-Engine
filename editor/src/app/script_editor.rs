@@ -247,7 +247,17 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
             (
                 "set_script",
                 "set_script(entity_id, \"assets/scripts/logic.lua\")",
-                "Attach (or replace) the script (path relative to the project)",
+                "Make it the entity's only script, in place of those it runs (path relative to the project)",
+            ),
+            (
+                "add_script",
+                "add_script(entity_id, \"assets/scripts/health.lua\")",
+                "Run another script for the entity too, from next frame on, as an instance with its own self",
+            ),
+            (
+                "remove_script",
+                "remove_script(entity_id, \"assets/scripts/health.lua\")",
+                "Stop running a script for the entity (its timers stop too); returns whether it ran it",
             ),
             (
                 "list_entities_name_x_y",
@@ -513,6 +523,14 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
         ],
     ),
     (
+        "Scripts talking",
+        &[(
+            "send",
+            "send(other_id, \"hit\", 10)",
+            "Call a function another entity's script defines (hit(amount)), as that entity; returns what it returns. Nothing happens if none defines it",
+        )],
+    ),
+    (
         "Game flow",
         &[
             (
@@ -550,7 +568,9 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
     ),
 ];
 
-const SCRIPT_TEMPLATE: &str = r#"-- Runs once, before this entity's first update
+const SCRIPT_TEMPLATE: &str = r#"-- Runs once, before this entity's first update. `self` holds this
+-- entity's own variables (self.hp = 3): entities running this file each have
+-- their own, while variables outside the functions are shared by them all
 function init(scene_id, entity_id)
 
 end
