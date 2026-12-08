@@ -10,7 +10,7 @@ use std::path::Path;
 const FORMAT: &str = "rust-2d-game-engine/entity";
 
 /// Clipboard text for `entities`: an entity, then everything under it (see
-/// `Scene::subtree_entities`). Resource paths are stored relative to the
+/// `Scene::detached_subtree_entities`). Resource paths are stored relative to the
 /// project, as in scene files, so pasting into another project finds that
 /// project's assets with the same paths.
 pub fn to_clipboard_text(entities: &[Entity], project_path: &Path) -> String {

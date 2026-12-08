@@ -169,6 +169,18 @@ pub struct ParentCache {
     parents: HashMap<Uuid, Parent, BuildHasherDefault<IdHasher>>,
 }
 
+/// Set an entity's own transform, relative to its parent: `x`, `y`, `z`,
+/// and `rotation`, which it gets only if it has one already or turns.
+fn set_local_transform(entity: &mut Entity, local: WorldTransform) -> Result<(), String> {
+    entity.set_x(local.x)?;
+    entity.set_y(local.y)?;
+    entity.set_z(local.z)?;
+    if entity.attribute("rotation").is_some() || local.rotation != 0.0 {
+        entity.set_or_create_attribute("rotation", AttributeValue::Float(local.rotation))?;
+    }
+    Ok(())
+}
+
 /// Hashes entity ids quickly (FxHash's mixing): they're random already, so
 /// SipHash's defense against chosen keys buys nothing, and the cache is
 /// asked once for every child drawn.
@@ -466,12 +478,7 @@ impl Scene {
         let local = self.local_under(parent, entity, world);
         let entity = self.get_entity_mut(child)?;
         entity.parent = parent;
-        entity.set_x(local.x)?;
-        entity.set_y(local.y)?;
-        entity.set_z(local.z)?;
-        if entity.attribute("rotation").is_some() || local.rotation != 0.0 {
-            entity.set_or_create_attribute("rotation", AttributeValue::Float(local.rotation))?;
-        }
+        set_local_transform(entity, local)?;
         if parent.is_some() {
             self.place_after_parent(child);
         }
@@ -516,6 +523,24 @@ impl Scene {
             .filter_map(|id| self.entities.get(id))
             .cloned()
             .collect()
+    }
+
+    /// An entity and everything under it, as
+    /// [`subtree_entities`](Self::subtree_entities) lists them, the entity
+    /// made top-level where it is in the world (what
+    /// [`set_parent`](Self::set_parent)`(id, None)` would make of it): a
+    /// copy to put anywhere, like the editor's clipboard's.
+    pub fn detached_subtree_entities(&self, id: Uuid) -> Vec<Entity> {
+        let mut entities = self.subtree_entities(id);
+        if let Some(root) = entities.first_mut()
+            && root.parent.is_some()
+        {
+            let world = self.world_transform_of(root);
+            root.parent = None;
+            // (Finite numbers, made of the entity's own: it can't fail)
+            let _ = set_local_transform(root, world);
+        }
+        entities
     }
 
     /// Add entities made like [`copy_subtree`](Self::copy_subtree)'s, an

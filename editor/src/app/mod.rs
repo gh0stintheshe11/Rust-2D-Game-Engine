@@ -1589,6 +1589,22 @@ mod tests {
         let world = now.world_transform(feather.id).unwrap();
         assert_eq!((world.x, world.y), (100.0, 100.0));
 
+        // Copied, it's pasted top-level, where it is in the world, moved off
+        // it; one undo step
+        let text = app.gui_state.copy_entity(scene_id, feather.id).unwrap();
+        let project = app.gui_state.project_path.clone();
+        let copied = crate::clipboard::from_clipboard_text(&text, &project).unwrap();
+        let copy = app
+            .gui_state
+            .paste_entities(scene_id, copied, true)
+            .unwrap();
+        let pasted = scene(&app);
+        let pasted = pasted.get_entity(copy).unwrap();
+        assert_eq!(pasted.parent, None);
+        assert_eq!((pasted.get_x(), pasted.get_y()), (116.0, 116.0));
+        app.gui_state.undo();
+        assert!(scene(&app).get_entity(copy).is_err());
+
         // Duplicated with what's under it; deleting asks about them too
         app.gui_state.duplicate_entity(scene_id, body);
         let now = scene(&app);

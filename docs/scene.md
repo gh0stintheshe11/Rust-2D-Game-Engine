@@ -110,6 +110,9 @@ and visible only while its parent is. Entities nest at most
   the copy under the same parent; `with_new_ids` renews the ids of any such
   list, parents among them followed. `insert_subtree` adds one, after the
   parent's other children (at the end for a top-level one).
+  `detached_subtree_entities(id)` lists an entity and everything under it
+  (clones) with the entity made top-level where it is in the world, as
+  `set_parent(id, None)` would make it: what the editor's clipboard holds.
 
 The scene keeps each subtree together, parents first, in its order:
 `set_parent` and `attach` move an entity's subtree after its new parent's,

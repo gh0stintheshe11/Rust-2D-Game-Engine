@@ -337,12 +337,12 @@ impl GuiState {
         self.scene_panel_selected_item = ScenePanelSelectedItem::None;
     }
 
-    /// Copy an entity, with everything under it: remembered for the Paste
-    /// menu item, and returned as text for the system clipboard (see
-    /// [`crate::clipboard`]).
+    /// Copy an entity, with everything under it, where it is in the world
+    /// (pasted, it's top-level): remembered for the Paste menu item, and
+    /// returned as text for the system clipboard (see [`crate::clipboard`]).
     pub fn copy_entity(&mut self, scene_id: Uuid, entity_id: Uuid) -> Option<String> {
         let scene = self.scene_manager.as_ref()?.get_scene(scene_id)?;
-        let entities = scene.subtree_entities(entity_id);
+        let entities = scene.detached_subtree_entities(entity_id);
         let first = entities.first()?;
         let text = crate::clipboard::to_clipboard_text(&entities, &self.project_path);
         LOGGER.info(format!("Copied '{}'", first.name));
@@ -369,10 +369,11 @@ impl GuiState {
     /// Add copies of `entities` (an entity, then everything under it) to a
     /// scene with new ids, select the first, and record one undo step. It
     /// goes top-level if `top_level` or if its parent isn't in the scene,
-    /// otherwise beside the entity it was copied from. A copy that would
-    /// exactly cover an entity of the same name (a duplicate, or a paste
-    /// into the scene it was copied from) moves by [`COPY_OFFSET`] until it
-    /// doesn't, so repeated copies cascade; what's under it comes along.
+    /// otherwise beside the entity it was copied from. A copy that would be
+    /// where an entity of the same name is in the world (a duplicate, or a
+    /// paste into the scene it was copied from) moves by [`COPY_OFFSET`] in
+    /// its own `x` and `y` until it isn't, so repeated copies cascade;
+    /// what's under it comes along.
     pub fn paste_entities(
         &mut self,
         scene_id: Uuid,
@@ -389,18 +390,29 @@ impl GuiState {
         {
             entity.parent = None;
         }
+        // Where entities of its name are in the world
+        let taken: Vec<(f32, f32)> = scene
+            .entities
+            .values()
+            .filter(|other| other.name == entity.name)
+            .map(|other| {
+                let world = scene.world_transform_of(other);
+                (world.x, world.y)
+            })
+            .collect();
         let (mut x, mut y) = (entity.get_x(), entity.get_y());
-        while scene.entities.values().any(|other| {
-            other.name == entity.name
-                && other.parent == entity.parent
-                && other.get_x() == x
-                && other.get_y() == y
-        }) {
+        // (Each step leaves a taken place, or the numbers are too big to
+        // move: bounded either way)
+        for _ in 0..=taken.len() {
+            let world = scene.world_transform_of(entity);
+            if !taken.contains(&(world.x, world.y)) {
+                break;
+            }
             x += COPY_OFFSET;
             y += COPY_OFFSET;
+            let _ = entity.set_x(x);
+            let _ = entity.set_y(y);
         }
-        let _ = entity.set_x(x);
-        let _ = entity.set_y(y);
         if entity.get_vector2("position").is_some() {
             let _ = entity.set_or_create_attribute("position", AttributeValue::Vector2(x, y));
         }

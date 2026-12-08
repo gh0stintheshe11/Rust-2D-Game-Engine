@@ -245,6 +245,30 @@ fn test_subtrees_are_deleted_copied_and_repaired_together() {
     assert_eq!(scene.subtree(a).len(), 6);
     assert_eq!(scene.children(a).collect::<Vec<_>>(), [a1, a2, copy]);
 
+    // Detached: the first one top-level where it is in the world, what's
+    // under it as it is
+    scene
+        .get_entity_mut(a)
+        .unwrap()
+        .set_position(100.0, 50.0, 2.0)
+        .unwrap();
+    scene
+        .get_entity_mut(a1)
+        .unwrap()
+        .set_position(10.0, 5.0, 1.0)
+        .unwrap();
+    let detached = scene.detached_subtree_entities(a1);
+    assert_eq!(detached.len(), 2, "a1 and a1x");
+    let world = scene.world_transform(a1).unwrap();
+    assert_eq!(detached[0].parent, None);
+    assert_eq!(WorldTransform::local(&detached[0]), world);
+    assert_eq!((world.x, world.y, world.z), (110.0, 55.0, 3.0));
+    assert_eq!(detached[1].parent, Some(a1));
+    assert_eq!(
+        WorldTransform::local(&detached[1]),
+        WorldTransform::local(scene.get_entity(a1x).unwrap())
+    );
+
     // Ids the scene has already are left out, not moved
     let again = scene.subtree_entities(a2);
     scene.insert_subtree(again);

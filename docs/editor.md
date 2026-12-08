@@ -89,9 +89,10 @@ console.
   everything under it. The entity's context menu has Duplicate and Copy, the
   scene's has Paste Entity (the last entity copied in this editor). A copy
   keeps the name, attributes and assets and gets a new id; a duplicate goes
-  under the same parent, a paste is top-level. When a copy would exactly
-  cover an entity of the same name and parent, it moves 16 px right and
-  down, so repeated duplicates cascade. The clipboard
+  under the same parent, a paste is top-level, where the entity copied was
+  in the world (`Scene::detached_subtree_entities`). When a copy would be
+  where an entity of the same name is in the world, it moves 16 px right
+  and down, so repeated duplicates cascade. The clipboard
   holds JSON with project-relative paths (see [project.md](project.md)), so
   entities can be pasted into another project that has the same assets. The
   shortcuts apply when no text field has focus and the game isn't playing.

@@ -61,7 +61,8 @@ versions may contain breaking changes).
   others (or onto their scene, to make them top-level); entity menus have
   Add Child Entity… and Make Top-Level, the inspector links a child's
   parent, and duplicating, copying, pasting and deleting take what's under
-  an entity along. Scripts use `set_parent`, `get_parent`, `get_children`,
+  an entity along (a copied child is pasted top-level, where it was in the
+  world). Scripts use `set_parent`, `get_parent`, `get_children`,
   `get_world_position`, `set_world_position` and `get_world_rotation`;
   `spawn` copies a template with everything under it, and `remove_entity`
   removes it all, running the `on_destroy` hooks parents first. A fixed or
@@ -69,7 +70,8 @@ versions may contain breaking changes).
   a kinematic one also moves at its own velocity relative to it), a
   dynamic one moves on its own in the world. `Scene` gains
   `world_transform`, `set_parent`, `attach`, `subtree`, `copy_subtree`,
-  `repair_hierarchy` (run when a project loads) and friends,
+  `detached_subtree_entities`, `repair_hierarchy` (run when a project
+  loads) and friends,
   `PhysicsEngine` `add_scene_entity` and `refresh_bodies`.
 - Display settings (Project → Display Settings…, kept in `project.epm` as
   `display`): the size the game's window opens at, whether it's resizable
