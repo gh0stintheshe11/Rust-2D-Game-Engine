@@ -167,6 +167,7 @@ mod tests {
         let metadata = ProjectMetadata {
             project_name: "atomic".to_string(),
             version: "1.0.0".to_string(),
+            display: Default::default(),
             input_actions: Default::default(),
             project_path: project.to_string_lossy().into_owned(),
         };
@@ -241,6 +242,44 @@ mod tests {
             "{}",
             error
         );
+    }
+
+    #[test]
+    fn test_display_settings_are_kept_in_the_project_file() {
+        use rust_2d_game_engine::project::DisplaySettings;
+
+        let (_guard, project) = temp_project("display");
+        fs::write(project.join("project.epm"), r#"{"project_name": "old"}"#).unwrap();
+        let metadata = ProjectManager::load_project(&project).unwrap();
+        assert!(metadata.display.is_default() && metadata.display.resizable);
+        ProjectManager::save_project(&project, &metadata).unwrap();
+        let text = fs::read_to_string(project.join("project.epm")).unwrap();
+        assert!(!text.contains("display"), "left out by default: {}", text);
+
+        let display = DisplaySettings {
+            window_size: Some((960, 540)),
+            pixel_art: true,
+            ..DisplaySettings::default()
+        };
+        let metadata = ProjectMetadata {
+            display: display.clone(),
+            ..metadata
+        };
+        ProjectManager::save_project(&project, &metadata).unwrap();
+        let text = fs::read_to_string(project.join("project.epm")).unwrap();
+        assert!(
+            text.contains(r#""pixel_art": true"#) && !text.contains("fullscreen"),
+            "only what isn't the default: {}",
+            text
+        );
+        assert_eq!(
+            ProjectManager::load_project(&project).unwrap().display,
+            display
+        );
+
+        assert!(DisplaySettings::check_window_size((64, 8192)).is_ok());
+        let error = DisplaySettings::check_window_size((63, 600)).unwrap_err();
+        assert!(error.contains("64 to 8192"), "{}", error);
     }
 
     #[test]

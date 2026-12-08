@@ -168,6 +168,9 @@ are clipped to the visible area.
 What scripts draw is collected while they run and cleared when the next
 frame's scripts start, so a paused or ended game keeps showing it.
 
+`set_pixel_art` draws the game's images for pixel art (see
+[render.md](render.md#pixel-art)).
+
 Collider outlines (a debugging aid) are drawn on top only after
 `set_show_colliders(true)`: exported games never show them, and the editor
 shows them while playing unless View → Collider Outlines is unchecked.

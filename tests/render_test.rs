@@ -578,3 +578,37 @@ fn test_animated_tiles_change_with_the_clock() {
     renderer.reset_tile_animations();
     assert_eq!(shown(&mut renderer), vec![0, 1]);
 }
+
+#[test]
+fn test_pixel_art_draws_images_unsmoothed() {
+    use rust_2d_game_engine::scene::Tilemap;
+
+    let image = temp_png(32, 16);
+    let mut scene = Scene::new("test_scene").unwrap();
+    let mut map = Tilemap::new(image.to_path_buf(), (16, 16));
+    map.set(0, 0, Some(1)).unwrap();
+    let id = scene.create_entity("ground").unwrap();
+    scene.get_entity_mut(id).unwrap().tilemap = Some(Box::new(map));
+    let mut renderer = RenderEngine::new();
+    renderer.update_viewport_size(800.0, 600.0);
+    let ctx = egui::Context::default();
+    let options = |renderer: &mut RenderEngine| {
+        let (texture, _) = renderer.image_texture(&ctx, &image).unwrap();
+        let manager = ctx.tex_manager();
+        let manager = manager.read();
+        manager.meta(texture).unwrap().options
+    };
+    assert!(!renderer.pixel_art());
+    assert_eq!(options(&mut renderer), egui::TextureOptions::LINEAR);
+
+    // Uploaded again, unfiltered; tiles aren't inset
+    renderer.set_pixel_art(true);
+    assert!(renderer.pixel_art());
+    assert_eq!(options(&mut renderer), egui::TextureOptions::NEAREST);
+    let queue = renderer.render(&scene);
+    let uv = queue[0].quads.as_ref().unwrap()[0].uv;
+    assert_eq!(
+        (uv.min.x, uv.max.x, uv.min.y, uv.max.y),
+        (0.5, 1.0, 0.0, 1.0)
+    );
+}

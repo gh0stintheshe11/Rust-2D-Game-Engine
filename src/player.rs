@@ -14,14 +14,17 @@
 //! my_game` works from anywhere in a workspace), then in the working
 //! directory.
 //!
-//! The scene's default camera is scaled to fit the window. After a script
-//! calls `end_game()`, Enter or R restarts the game. Save data goes to the
-//! user's data folder, in a folder named after the game (the `title`).
+//! The window opens as the project's display settings say (`project.epm`;
+//! see [`DisplaySettings`]): at the first scene's camera frame size unless
+//! they give one. The scene's default camera is scaled to fit the window.
+//! After a script calls `end_game()`, Enter or R restarts the game. Save
+//! data goes to the user's data folder, in a folder named after the game
+//! (the `title`).
 
 use crate::audio::AudioEngine;
 use crate::input::{InputActions, InputHandler};
 use crate::physics::PhysicsEngine;
-use crate::project::{PROJECT_FILE_NAME, ProjectManager};
+use crate::project::{DisplaySettings, PROJECT_FILE_NAME, ProjectManager};
 use crate::render::RenderEngine;
 use crate::runtime::{CameraMode, GameRuntime, RuntimeState};
 use crate::save::SaveData;
@@ -54,17 +57,18 @@ pub fn run(title: &str) -> eframe::Result<()> {
     // Kept in the user's data folder, under the game's name
     runtime.set_save_data(SaveData::for_game(title));
 
-    let mut window_size = [800.0, 600.0];
-    let scenes = load_input_actions(&project_dir).and_then(|actions| {
+    let mut display = DisplaySettings::default();
+    let mut camera_size = None;
+    let scenes = load_settings(&project_dir).and_then(|(actions, settings)| {
         runtime.set_input_actions(actions);
+        runtime.set_pixel_art(settings.pixel_art);
+        display = settings;
         ProjectManager::load_scene_hierarchy(&project_dir)
             .map_err(|e| format!("Failed to load the game's scenes: {}", e))
     });
     let error = match scenes {
         Ok(scene_manager) => {
-            if let Some(size) = camera_frame_size(&scene_manager) {
-                window_size = size;
-            }
+            camera_size = camera_frame_size(&scene_manager);
             runtime.set_scene_manager(scene_manager);
             runtime.run().err()
         }
@@ -75,7 +79,7 @@ pub fn run(title: &str) -> eframe::Result<()> {
     }
 
     let native_options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size(window_size),
+        viewport: window(&display, camera_size, &project_dir),
         ..Default::default()
     };
     eframe::run_native(
@@ -112,15 +116,71 @@ fn find_project_dir_in(
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// The game's input actions, from the `project.epm` next to its scenes;
-/// none without one (games built before builds included it).
-fn load_input_actions(project_dir: &Path) -> Result<InputActions, String> {
+/// The game's input actions and display settings, from the `project.epm`
+/// next to its scenes; none and the defaults without one (games built
+/// before builds included it).
+fn load_settings(project_dir: &Path) -> Result<(InputActions, DisplaySettings), String> {
     if !project_dir.join(PROJECT_FILE_NAME).is_file() {
-        return Ok(InputActions::new());
+        return Ok((InputActions::new(), DisplaySettings::default()));
     }
     ProjectManager::load_project(project_dir)
-        .map(|metadata| metadata.input_actions)
+        .map(|metadata| (metadata.input_actions, metadata.display))
         .map_err(|e| format!("Failed to load the game's settings: {}", e))
+}
+
+/// Largest side of a window icon: a bigger image is scaled down.
+const MAX_ICON_SIDE: u32 = 256;
+
+/// How the game's window opens: as `display` says, at the camera frame's
+/// size (`camera_size`) unless it gives a size, else 800 x 600. What can't
+/// be (a size out of range, an icon that doesn't load) is reported and
+/// left out.
+fn window(
+    display: &DisplaySettings,
+    camera_size: Option<[f32; 2]>,
+    project_dir: &Path,
+) -> egui::ViewportBuilder {
+    let size = display
+        .window_size
+        .filter(|size| match DisplaySettings::check_window_size(*size) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("Ignoring the window size: {}", e);
+                false
+            }
+        })
+        .map(|(width, height)| [width as f32, height as f32])
+        .or(camera_size)
+        .unwrap_or([800.0, 600.0]);
+    let mut window = egui::ViewportBuilder::default()
+        .with_inner_size(size)
+        .with_resizable(display.resizable);
+    if display.fullscreen {
+        window = window.with_fullscreen(true);
+    }
+    if let Some(icon) = &display.icon {
+        let path = icon
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .fold(project_dir.to_path_buf(), |path, part| path.join(part));
+        match image::open(&path) {
+            Ok(image) => {
+                let image = if image.width().max(image.height()) > MAX_ICON_SIDE {
+                    image.thumbnail(MAX_ICON_SIDE, MAX_ICON_SIDE)
+                } else {
+                    image
+                };
+                let rgba = image.to_rgba8();
+                window = window.with_icon(egui::IconData {
+                    width: rgba.width(),
+                    height: rgba.height(),
+                    rgba: rgba.into_raw(),
+                });
+            }
+            Err(e) => eprintln!("Can't load the window icon {}: {}", path.display(), e),
+        }
+    }
+    window
 }
 
 /// Size of the active scene's camera frame, used as the initial window size.
@@ -180,7 +240,7 @@ impl eframe::App for PlayerApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{find_project_dir_in, load_input_actions};
+    use super::{DisplaySettings, find_project_dir_in, load_settings, window};
 
     #[test]
     fn test_projects_are_found_where_cargo_run_started_them() {
@@ -221,7 +281,8 @@ mod tests {
             .unwrap();
         let game = guard.path();
         // Built before builds included project.epm: no actions
-        assert!(load_input_actions(game).unwrap().is_empty());
+        let (actions, display) = load_settings(game).unwrap();
+        assert!(actions.is_empty() && display.is_default());
 
         let file = game.join("project.epm");
         std::fs::write(
@@ -229,7 +290,7 @@ mod tests {
             r#"{"project_name": "game", "input_actions": {"jump": ["key:Space", "pad:a"]}}"#,
         )
         .unwrap();
-        let actions = load_input_actions(game).unwrap();
+        let (actions, _) = load_settings(game).unwrap();
         assert_eq!(actions.bindings("jump").map(<[_]>::len), Some(2));
 
         std::fs::write(
@@ -237,7 +298,52 @@ mod tests {
             r#"{"project_name": "game", "input_actions": {"jump": ["key:Spcae"]}}"#,
         )
         .unwrap();
-        let error = load_input_actions(game).unwrap_err();
+        let error = load_settings(game).unwrap_err();
         assert!(error.contains("key:Spcae"), "{}", error);
+    }
+
+    #[test]
+    fn test_the_window_opens_as_the_display_settings_say() {
+        let guard = tempfile::Builder::new()
+            .prefix("rust2d_player_")
+            .tempdir()
+            .unwrap();
+        let game = guard.path();
+        std::fs::create_dir_all(game.join("assets").join("images")).unwrap();
+        image::RgbaImage::new(512, 256)
+            .save(game.join("assets").join("images").join("icon.png"))
+            .unwrap();
+        std::fs::write(
+            game.join("project.epm"),
+            r#"{"project_name": "game", "display": {"window_size": [960, 540],
+                "fullscreen": true, "resizable": false,
+                "icon": "assets/images/icon.png", "pixel_art": true}}"#,
+        )
+        .unwrap();
+        let (_, display) = load_settings(game).unwrap();
+        assert!(display.pixel_art);
+        let opened = window(&display, Some([400.0, 300.0]), game);
+        assert_eq!(opened.inner_size, Some(egui::vec2(960.0, 540.0)));
+        assert_eq!(
+            (opened.fullscreen, opened.resizable),
+            (Some(true), Some(false))
+        );
+        let icon = opened.icon.expect("the icon");
+        assert_eq!((icon.width, icon.height), (256, 128), "scaled down");
+
+        // By default: the camera frame's size, resizable, no icon; a size
+        // that can't be, or an icon that isn't there, is left out
+        let opened = window(&DisplaySettings::default(), Some([400.0, 300.0]), game);
+        assert_eq!(opened.inner_size, Some(egui::vec2(400.0, 300.0)));
+        assert_eq!((opened.fullscreen, opened.resizable), (None, Some(true)));
+        assert!(opened.icon.is_none());
+        let odd = DisplaySettings {
+            window_size: Some((10, 100_000)),
+            icon: Some("assets/images/missing.png".to_string()),
+            ..DisplaySettings::default()
+        };
+        let opened = window(&odd, None, game);
+        assert_eq!(opened.inner_size, Some(egui::vec2(800.0, 600.0)));
+        assert!(opened.icon.is_none());
     }
 }

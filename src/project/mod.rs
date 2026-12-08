@@ -12,7 +12,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
+mod display;
 mod scene_io;
+
+pub use display::{DisplaySettings, MAX_WINDOW_SIDE, MIN_WINDOW_SIDE};
 
 static PROJECT_PATH: RwLock<Option<String>> = RwLock::new(None);
 
@@ -29,6 +32,10 @@ pub struct ProjectMetadata {
     /// {"jump": ["key:Space", "pad:a"], …}`; left out when there are none.
     #[serde(default, skip_serializing_if = "InputActions::is_empty")]
     pub input_actions: InputActions,
+    /// How the game's window opens and how it draws images; left out while
+    /// it's the default.
+    #[serde(default, skip_serializing_if = "DisplaySettings::is_default")]
+    pub display: DisplaySettings,
     /// The folder the project was opened from. Never written to the file:
     /// it would tie the project to one machine.
     #[serde(skip_serializing, default)]

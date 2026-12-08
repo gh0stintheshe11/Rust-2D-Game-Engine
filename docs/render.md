@@ -233,6 +233,15 @@ built-in fonts; texts smaller than one screen pixel are skipped.
 `parse_color("#rrggbb")` / `parse_color("#rrggbbaa")` reads the color strings
 scripts use.
 
+## Pixel art
+
+`set_pixel_art(true)` draws images with nearest filtering, so pixels stay
+crisp squares at any scale, instead of smoothing them (the default); images
+already on the GPU are uploaded again. Tiles aren't inset then (see
+[Tilemaps](#tilemaps)): without filtering, nothing of the neighboring tiles
+can bleed in. Games set it from their display settings (see
+[project.md](project.md#layout)); the editor follows them.
+
 ## Caches
 
 `clear_cache()` drops decoded images, GPU textures and remembered load

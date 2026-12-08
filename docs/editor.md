@@ -18,6 +18,7 @@ tab) or the **script editor** (Editor tab).
 | File browser | `panels/files.rs` | Project tree (rescanned every 2 s, ⟳ to refresh), file selection/deletion |
 | Inspector | `panels/inspector.rs` | An entity's Visible and Active switches and tags, attributes (edit/add/delete), file previews, snippet insertion |
 | Input actions | `panels/input_actions.rs` | The project's input actions and their bindings (Project → Input Actions) |
+| Display settings | `panels/display_settings.rs` | The game's window size, resizable, fullscreen, icon and pixel art (Project → Display Settings) |
 | Menus | `menu_bar.rs`, `menus/` | File, Edit (undo/redo), View, Import, Project (input actions, build, clear save data) |
 | State | `state.rs` | Shared state: open project, selection, undo history, requests; duplicating and pasting entities |
 | Clipboard | `clipboard.rs` | Entities as clipboard text, for pasting between windows and projects |
@@ -143,6 +144,14 @@ removed (🗑); an action with a stick or trigger has a threshold, how far
 it's pushed to press the action. Changes are saved to `project.epm` at once
 (a dragged threshold when the drag ends) and reach the game the next time
 it plays.
+
+Project → Display Settings… edits the game's display settings (see
+[project.md](project.md#layout)): the size its window opens at (the camera
+frame's, or one given), whether it's resizable or opens fullscreen, its
+icon (one of the project's images) and pixel art. Changes are saved to
+`project.epm` at once (a dragged size when the drag ends) and apply to
+builds. The editor draws images as the game will: with pixel art,
+unsmoothed, in the viewport and while playing.
 
 ## Viewport (Viewer tab)
 

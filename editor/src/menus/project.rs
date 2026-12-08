@@ -1,3 +1,4 @@
+use crate::panels::display_settings::DisplaySettingsWindow;
 use crate::panels::input_actions::InputActionsWindow;
 use crate::state::GuiState;
 use eframe::egui;
@@ -6,12 +7,14 @@ use std::sync::{Arc, Mutex};
 
 pub struct ProjectMenu {
     pub input_actions: InputActionsWindow,
+    pub display_settings: DisplaySettingsWindow,
 }
 
 impl ProjectMenu {
     pub fn new() -> Self {
         Self {
             input_actions: InputActionsWindow::default(),
+            display_settings: DisplaySettingsWindow::default(),
         }
     }
 
@@ -22,6 +25,17 @@ impl ProjectMenu {
             .clicked()
         {
             self.input_actions.open = true;
+            ui.close();
+        }
+        if ui
+            .add_enabled(
+                gui_state.project_open,
+                egui::Button::new("Display Settings…"),
+            )
+            .on_hover_text("The game's window size, fullscreen, icon, and pixel art")
+            .clicked()
+        {
+            self.display_settings.open = true;
             ui.close();
         }
         let enabled = gui_state.project_open && !*gui_state.is_building.lock().unwrap();
@@ -49,6 +63,7 @@ impl ProjectMenu {
 
     pub fn show_active_popup(&mut self, ctx: &egui::Context, gui_state: &mut GuiState) {
         self.input_actions.show(ctx, gui_state);
+        self.display_settings.show(ctx, gui_state);
         if gui_state.show_build_project_popup {
             Self::render_build_project_popup(ctx, gui_state);
         }

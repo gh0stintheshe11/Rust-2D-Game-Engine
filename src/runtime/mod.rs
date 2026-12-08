@@ -644,6 +644,12 @@ impl GameRuntime {
         self.camera_mode = mode;
     }
 
+    /// Draw the game's images for pixel art (see
+    /// [`RenderEngine::set_pixel_art`]).
+    pub fn set_pixel_art(&mut self, pixel_art: bool) {
+        self.render_engine.set_pixel_art(pixel_art);
+    }
+
     /// Draw physics collider outlines over the game, for debugging. Off by
     /// default, so exported games never show them.
     pub fn set_show_colliders(&mut self, show: bool) {

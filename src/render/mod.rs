@@ -465,6 +465,8 @@ pub struct RenderEngine {
     grid_size: f32,
     // Draw hidden and inactive entities, faded (the editor's scene view)
     show_hidden: bool,
+    // How textures are sampled: smoothed, or nearest for pixel art
+    texture_options: egui::TextureOptions,
     // Particles alive, by emitter (see `update_particles`)
     particles: ParticleSystem,
     // Seconds into tile animations (see `advance_tile_animations`)
@@ -492,6 +494,7 @@ impl RenderEngine {
             texture_ids: HashMap::new(),
             grid_size: DEFAULT_GRID_SIZE,
             show_hidden: false,
+            texture_options: egui::TextureOptions::LINEAR,
             particles: ParticleSystem::default(),
             tile_clock: 0.0,
             camera: Camera::new(),
@@ -505,6 +508,27 @@ impl RenderEngine {
     /// Off by default: games never show them.
     pub fn set_show_hidden(&mut self, show: bool) {
         self.show_hidden = show;
+    }
+
+    /// Draw images with nearest filtering, crisp pixels at any scale, for
+    /// pixel art; otherwise (the default) they're smoothed. Images already
+    /// on the GPU are uploaded again.
+    pub fn set_pixel_art(&mut self, pixel_art: bool) {
+        let options = if pixel_art {
+            egui::TextureOptions::NEAREST
+        } else {
+            egui::TextureOptions::LINEAR
+        };
+        if options != self.texture_options {
+            self.texture_options = options;
+            self.egui_textures.clear();
+        }
+    }
+
+    /// Whether images are drawn for pixel art (see
+    /// [`set_pixel_art`](Self::set_pixel_art)).
+    pub fn pixel_art(&self) -> bool {
+        self.texture_options == egui::TextureOptions::NEAREST
     }
 
     pub fn set_grid_size(&mut self, size: f32) {
@@ -699,10 +723,12 @@ impl RenderEngine {
         let first = tilemap.cell_at(origin, world_min);
         let last = tilemap.cell_at(origin, world_max);
         // Half a texel in, so linear filtering doesn't blend in the
-        // neighbouring tiles of the tileset (seams between tiles)
+        // neighbouring tiles of the tileset (seams between tiles). Pixel art
+        // isn't filtered: an inset would only halve the edge texels
+        let texel = if self.pixel_art() { 0.0 } else { 0.5 };
         let inset = egui::vec2(
-            0.5 / image_size.0.max(1) as f32,
-            0.5 / image_size.1.max(1) as f32,
+            texel / image_size.0.max(1) as f32,
+            texel / image_size.1.max(1) as f32,
         );
         let tint = self.sprite_tint(entity);
         let layout = TileLayout {
@@ -804,7 +830,11 @@ impl RenderEngine {
         let info = self.texture_cache.get(&texture_id)?;
         let max_side = ctx.input(|i| i.max_texture_side) as u32;
         let image = color_image_within(info, max_side)?;
-        let handle = ctx.load_texture(format!("texture_{}", texture_id), image, Default::default());
+        let handle = ctx.load_texture(
+            format!("texture_{}", texture_id),
+            image,
+            self.texture_options,
+        );
         self.egui_textures.insert(texture_id, handle.clone());
         Some(handle)
     }

@@ -71,9 +71,17 @@ versions may contain breaking changes).
   `world_transform`, `set_parent`, `attach`, `subtree`, `copy_subtree`,
   `repair_hierarchy` (run when a project loads) and friends,
   `PhysicsEngine` `add_scene_entity` and `refresh_bodies`.
+- Display settings (Project → Display Settings…, kept in `project.epm` as
+  `display`): the size the game's window opens at, whether it's resizable
+  or opens fullscreen, its icon, and pixel art, which draws images
+  unsmoothed, crisp at any scale (`RenderEngine::set_pixel_art`; the editor
+  draws them so too). Exported games open as they say
+  (`ProjectMetadata::display`, `DisplaySettings`).
 
 ### Changed
 
+- `ProjectMetadata` has a `display` field (breaking for Rust code making
+  one).
 - `Scene::delete_entity` deletes everything under the entity too, and
   refuses an entity the default camera is under.
 - `Scene::is_active` and `Scene::is_visible` also ask the entity's parents.

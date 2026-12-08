@@ -148,6 +148,15 @@ impl EditorApp {
             self.on_project_opened();
         }
 
+        // Images are drawn as the game will (Project > Display Settings)
+        let pixel_art = self
+            .gui_state
+            .project_metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.display.pixel_art);
+        self.render_engine.set_pixel_art(pixel_art);
+        self.game_runtime.set_pixel_art(pixel_art);
+
         // Another panel (hierarchy, inspector, files) asked to open a script
         if let Some(path) = self.gui_state.open_script_request.take() {
             self.open_script(path);
@@ -260,6 +269,7 @@ impl EditorApp {
         self.scene_hierarchy.popup_manager.close_all();
         self.file_system.reset();
         self.menu_bar.project_menu.input_actions = Default::default();
+        self.menu_bar.project_menu.display_settings = Default::default();
     }
 
     fn show_windows(&mut self, ctx: &egui::Context) {
@@ -1423,6 +1433,52 @@ mod tests {
             (96.0, 96.0),
             "its own, from the cart"
         );
+    }
+
+    #[test]
+    fn test_display_settings_are_edited_in_their_window() {
+        let (_guard, ctx, mut app, project) = app_with_project();
+        let left = egui::PointerButton::Primary;
+        let icon = project.join("assets").join("images").join("icon.png");
+        image::RgbaImage::new(32, 32).save(&icon).unwrap();
+        let saved = || {
+            rust_2d_game_engine::project::ProjectManager::load_project(&project)
+                .unwrap()
+                .display
+        };
+        assert!(saved().is_default());
+
+        // Project > Display Settings…
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let output = click_label(&mut app, &ctx, &output, "Project", left);
+        let output = click_label(&mut app, &ctx, &output, "Display Settings…", left);
+
+        // A size of its own, starting from the camera frame's
+        let output = click_label(&mut app, &ctx, &output, "Given", left);
+        let frame = {
+            let manager = app.gui_state.scene_manager.as_ref().unwrap();
+            let scene = manager.get_active_scene().unwrap();
+            rust_2d_game_engine::render::camera_frame(scene)
+                .unwrap()
+                .world_size
+        };
+        assert_eq!(saved().window_size, Some((frame.0 as u32, frame.1 as u32)));
+
+        // An icon among the project's images, and pixel art
+        let output = click_label(&mut app, &ctx, &output, "None", left);
+        let output = click_label(&mut app, &ctx, &output, "assets/images/icon.png", left);
+        click_label(&mut app, &ctx, &output, "Pixel art", left);
+        let display = saved();
+        assert_eq!(display.icon.as_deref(), Some("assets/images/icon.png"));
+        assert!(display.pixel_art);
+        // The editor draws images as the game will
+        frame_with(&mut app, &ctx, vec![]);
+        assert!(app.render_engine.pixel_art());
+
+        // Back to the camera frame's size
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "The camera frame's", left);
+        assert_eq!(saved().window_size, None);
     }
 
     #[test]

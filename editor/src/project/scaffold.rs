@@ -41,6 +41,7 @@ pub fn create_project(project_path: &Path) -> Result<LoadedProject, String> {
     let metadata = ProjectMetadata {
         project_name: project_name.to_string(),
         version: "1.0.0".to_string(),
+        display: Default::default(),
         input_actions: InputActions::defaults(),
         project_path: project_path.to_string_lossy().into_owned(),
     };

@@ -1117,7 +1117,7 @@ fn collision_label(collision: TileCollision) -> &'static str {
 }
 
 /// The project's images (`assets/images` and its folders), sorted.
-fn project_images(project_path: &Path) -> Vec<PathBuf> {
+pub(crate) fn project_images(project_path: &Path) -> Vec<PathBuf> {
     let extensions = AssetType::Image.valid_extensions();
     let mut images = Vec::new();
     let mut folders = vec![project_path.join("assets").join("images")];

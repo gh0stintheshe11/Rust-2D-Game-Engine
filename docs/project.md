@@ -8,7 +8,7 @@ and building games are editor features (`editor/src/project/`).
 
 ```
 my_game/
-├── project.epm              # settings (JSON): project_name, version, input_actions
+├── project.epm              # settings (JSON): project_name, version, input_actions, display
 ├── scenes/scene_manager.json
 ├── assets/{images,sounds,scripts}/
 ├── Cargo.toml               # the game's cargo package
@@ -37,6 +37,34 @@ left out when there are none:
 ```
 
 An invalid binding fails the load with an error naming it.
+
+It also holds the game's **display settings** (`ProjectMetadata::display`, a
+`DisplaySettings`), each left out while it has its default value, and the
+whole `display` object too:
+
+```json
+"display": {
+  "window_size": [960, 540],
+  "fullscreen": true,
+  "resizable": false,
+  "icon": "assets/images/icon.png",
+  "pixel_art": true
+}
+```
+
+- `window_size`: the size the game's window opens at, `MIN_WINDOW_SIDE` (64)
+  to `MAX_WINDOW_SIDE` (8192) pixels a side (`check_window_size`); without
+  it, the first scene's camera frame size.
+- `fullscreen` (default false) and `resizable` (default true; the game
+  scales to fit the window).
+- `icon`: the window's icon, an image of the project, stored like scene
+  files' paths; scaled down to 256 pixels a side at most.
+- `pixel_art`: images are drawn unsmoothed, crisp at any scale (see
+  [render.md](render.md#pixel-art)).
+
+The editor edits them in Project → Display Settings…; `player::run` opens
+the window as they say, reporting a size out of range or an icon that
+doesn't load and leaving it out.
 
 ## Engine: `ProjectManager`
 
