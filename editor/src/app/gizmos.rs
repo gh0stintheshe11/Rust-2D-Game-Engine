@@ -55,6 +55,16 @@ pub(crate) enum ViewportDrag {
         pixel_size: (f32, f32),
         start_offset: egui::Vec2,
     },
+    /// Moves a UI element: the pointer's offset from its top-left corner,
+    /// in the camera frame's pixels
+    MoveUi { entity: Uuid, grab: (f32, f32) },
+    /// Sizes a UI element from its bottom-right corner: its size, and the
+    /// pointer in the camera frame, when the drag began
+    ResizeUi {
+        entity: Uuid,
+        start_size: (f32, f32),
+        start_pointer: (f32, f32),
+    },
 }
 
 impl ViewportDrag {
@@ -64,7 +74,10 @@ impl ViewportDrag {
             ViewportDrag::Rotate { entity, .. } | ViewportDrag::Scale { entity, .. } => {
                 Some(*entity)
             }
-            ViewportDrag::Move { .. } | ViewportDrag::Select { .. } => None,
+            ViewportDrag::Move { .. }
+            | ViewportDrag::Select { .. }
+            | ViewportDrag::MoveUi { .. }
+            | ViewportDrag::ResizeUi { .. } => None,
         }
     }
 }

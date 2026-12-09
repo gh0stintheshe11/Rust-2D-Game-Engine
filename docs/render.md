@@ -16,6 +16,7 @@ editor's viewport and the runtime both paint this way.
 | `Camera` | `position` = world point at the viewport's top-left, `zoom` = screen pixels per world unit; `world_to_screen` and its inverse `screen_to_world` |
 | `RenderEngine` | Owns a `Camera`, the viewport size, and caches of decoded images and GPU textures keyed by file path (`path_to_uuid`); `get_grid_lines` draws the editor grid, whose cell size `set_grid_size` sets (`DEFAULT_GRID_SIZE`, 32) |
 | `atlas::Atlas` | A texture atlas read from a packer's JSON: its image, `frames` (`AtlasFrame`: place in the image, whole size, offset, duration) and `tags` (`AtlasTag`); see [Texture atlases](#texture-atlases) |
+| `ui_elements(scene, hidden)` | The scene's UI elements in drawing order (`UiElement`: kind, place in the camera frame, look; `items()` the HUD items drawing it), and what's wrong with their attributes (see [UI elements](#ui-elements)) |
 | `RenderQueueEntry` | One sprite: entity, texture, screen position and size (`screen_rect`), texture rectangle, tint, rotation (radians), z, `blend` mode and `shader`; or a tilemap's or emitter's textured `quads` |
 | `offscreen::Offscreen` | Draws egui frames without a window, through egui-wgpu as eframe does, into images (see [Offscreen frames](#offscreen-frames)) |
 | `paint_scene(painter, SceneDraw)` | Paints a render queue where the scene shows (`clip`), with the GPU renderer when `set_gpu` gave one, else with `paint_sprites`; `scene_effects(scene, queue)` gives the lighting and post-processing it draws |
@@ -193,6 +194,37 @@ inside the viewport as `quads`, drawn in one mesh with the others of the same
 texture, and a marker square around its position (`EMITTER_MARKER_SIZE`) for
 the editor. At most `MAX_PARTICLES` (20,000) live at once, and a burst gives
 off at most `MAX_BURST` (1,000).
+
+## UI elements
+
+**UI elements** are entities drawn as the game's UI (`ui_elements`): laid
+out in the camera frame, in the pixels scripts' `draw_rect` and widgets
+use, they stay where they are on screen as the camera moves, and the
+editor places them by dragging (see [editor.md](editor.md#viewport-viewer-tab)).
+An entity is one when its `ui` attribute names its kind:
+
+| `ui` | Draws |
+|---|---|
+| `panel` | A rectangle |
+| `label` | Its `text`, on a rectangle when it has a `color` or an `outline` |
+| `button` | Its `text` on a rectangle; the game makes it a button (see [scripting.md](scripting.md#bindings)) |
+| `image` | Its first image, at its size |
+| `bar` | A rectangle filled `value` (0 to 1) of the way with `accent`, its `text` over it |
+
+Its `x` and `y` are its top-left corner in the camera frame, or, under
+another UI element, from that element's corner (a panel's elements go
+with it); `ui_size` (Vector2) is its size (160 × 44 without). What it
+looks like is in its attributes, the engine's look (what widgets look
+like before `ui_style`) where it has none: `text`, `text_size` (22),
+`text_color`, `align` (`left`, `center`, `right`: labels on the left, the
+others centered), `color` (the background), `accent`, `outline`,
+`outline_width`, `radius`, `opacity`. A button's `focusable` (true) and
+`default` (false) are as the `button` widget's. Elements are drawn in `z`
+order (an element over those it's under, then the scene's order), under
+what scripts draw in the frame; hidden and inactive ones (and those under
+hidden or inactive entities) aren't, nor drawn in the world as sprites.
+Attributes that can't be read (an unknown kind, a color that isn't one)
+are reported once.
 
 ## Game camera
 
@@ -436,6 +468,11 @@ disk.
   game starts. Its frames are one entity's sprite at a time: a tilemap
   can't take its tiles from an atlas. The editor doesn't play atlas tags:
   it shows the entity's frame.
+- UI elements are panels, labels, buttons, images and bars: sliders,
+  check boxes, text fields, dropdowns and lists are scripts' widgets only.
+  They have fixed places in the camera frame (no anchors, or layouts
+  placing them), draw text in the default font, and don't follow
+  `ui_style`; an element under a world entity is still placed in the frame.
 - The camera entity's `rotation` attribute is not applied.
 - Without the GPU renderer (the egui painter: tests, headless), sprites
   draw `multiply` and `screen` as alpha, without their shaders, lights or

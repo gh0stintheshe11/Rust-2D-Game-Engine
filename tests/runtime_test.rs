@@ -1885,6 +1885,105 @@ fn test_esc_closing_a_dropdown_or_leaving_a_field_is_not_the_games() {
 }
 
 #[test]
+fn test_ui_elements_draw_and_their_buttons_work() {
+    use rust_2d_game_engine::render::HudItem;
+
+    // A "Go" button at frame pixels (50, 50) to (150, 90) (window points
+    // twice that), under a script drawing text; the button's own script
+    // counts its clicks, the box's sees ui_clicked
+    let (mut manager, box_id) = falling_box_scene();
+    {
+        let scene = manager.get_active_scene_mut().unwrap();
+        let camera_id = scene.default_camera.unwrap();
+        let camera = scene.get_entity_mut(camera_id).unwrap();
+        camera.set_position(0.0, 0.0, 0.0).unwrap();
+        camera.set_camera_size(400.0, 300.0).unwrap();
+        camera.set_camera_zoom(2.0).unwrap();
+    }
+    let button = {
+        let scene = manager.get_active_scene_mut().unwrap();
+        let button = scene.create_entity("go").unwrap();
+        let entity = scene.get_entity_mut(button).unwrap();
+        for (name, value) in [
+            ("ui", AttributeValue::String("button".into())),
+            ("x", AttributeValue::Float(50.0)),
+            ("y", AttributeValue::Float(50.0)),
+            ("ui_size", AttributeValue::Vector2(100.0, 40.0)),
+            ("text", AttributeValue::String("Go".into())),
+            ("default", AttributeValue::Boolean(true)),
+        ] {
+            entity.set_or_create_attribute(name, value).unwrap();
+        }
+        button
+    };
+    let _button_script = with_script(
+        &mut manager,
+        button,
+        r#"
+        function on_click(scene_id, entity_id)
+            local state = script_state.state
+            state.clicks = (state.clicks or 0) + 1
+        end
+        "#,
+    );
+    let _box_script = with_script(
+        &mut manager,
+        box_id,
+        &format!(
+            r#"
+            function update(scene_id, entity_id)
+                draw_text("over", 0, 0)
+                if ui_clicked(scene_id, "{}") then
+                    local state = script_state.state
+                    state.seen = (state.seen or 0) + 1
+                end
+            end
+            "#,
+            button
+        ),
+    );
+    let mut runtime = runtime(manager);
+    runtime.run().unwrap();
+    let mut window = Window::new();
+    let count = |runtime: &GameRuntime, name: &str| {
+        lua_number(runtime, &format!("script_state.state.{} or 0", name))
+    };
+    window.frame(&mut runtime, vec![], no_widgets);
+    window.frame(&mut runtime, vec![], no_widgets);
+    // Drawn under the script's text
+    let hud = runtime.scripting().hud().clone();
+    let button_at = hud
+        .iter()
+        .position(|item| matches!(item, HudItem::Button(b) if b.label == "Go"));
+    let text_at = hud
+        .iter()
+        .position(|item| matches!(item, HudItem::Text(t) if t.text == "over"));
+    assert!(button_at < text_at && button_at.is_some(), "{:?}", hud);
+
+    // A click: its script's on_click, and ui_clicked once
+    click_window(&mut window, &mut runtime, 200.0, 140.0);
+    assert_eq!(count(&runtime, "clicks"), 1.0);
+    window.frame(&mut runtime, vec![], no_widgets);
+    window.frame(&mut runtime, vec![], no_widgets);
+    assert_eq!(count(&runtime, "seen"), 1.0);
+    // Enter presses it: it has the focus first
+    tap_key(&mut window, &mut runtime, egui::Key::Enter);
+    assert_eq!(count(&runtime, "clicks"), 2.0);
+    // Made a label, it's drawn as one
+    runtime
+        .set_entity_attribute(button, "ui", AttributeValue::String("label".into()))
+        .unwrap();
+    window.frame(&mut runtime, vec![], no_widgets);
+    let hud = runtime.scripting().hud().clone();
+    assert!(
+        hud.iter()
+            .any(|item| matches!(item, HudItem::Label(label) if label.text == "Go")),
+        "a label now: {:?}",
+        hud
+    );
+}
+
+#[test]
 fn test_long_dropdowns_scroll_their_list() {
     // A dropdown at frame pixels (100, 50) to (300, 90) whose list shows 3
     // of its 20 choices at a time, 40 high: from y 90 to 210

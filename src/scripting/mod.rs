@@ -148,6 +148,10 @@ pub struct LuaScripting {
     button_focus: Rc<RefCell<button_focus::ButtonFocus>>,
     // What widgets share: layouts, style, popups, their state by id
     ui: Rc<RefCell<widgets::Ui>>,
+    // The widget bindings' shared state, for the pass drawing UI elements
+    widgets: Option<widgets::Shared>,
+    // The UI elements' buttons clicked in the last frame (ui_clicked)
+    ui_clicks: Rc<RefCell<std::collections::HashSet<Uuid>>>,
     // What save_data / load_data read and write (see set_save_data)
     save_data: Rc<RefCell<SaveData>>,
     // Entity and scene ids as Lua strings, for hook arguments: creating
@@ -349,6 +353,8 @@ impl LuaScripting {
             particle_bursts: Rc::new(RefCell::new(Vec::new())),
             button_focus: Rc::new(RefCell::new(button_focus::ButtonFocus::default())),
             ui: Rc::new(RefCell::new(widgets::Ui::default())),
+            widgets: None,
+            ui_clicks: Rc::new(RefCell::new(std::collections::HashSet::new())),
             save_data: Rc::new(RefCell::new(SaveData::in_memory())),
             id_strings: HashMap::new(),
             deadline,
@@ -739,6 +745,8 @@ impl LuaScripting {
         // A new frame: scripts draw again (immediate mode)
         self.clear_drawings();
         let result = self.run_updates(active_scene_id);
+        // The scene's UI elements, under what scripts drew
+        self.draw_ui_elements(active_scene_id);
         self.finish_drawings();
         result
     }

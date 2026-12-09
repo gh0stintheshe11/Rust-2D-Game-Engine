@@ -213,6 +213,18 @@ versions may contain breaking changes).
   values at the playhead, easing, events, its length and looping, played
   and scrubbed in the viewport; edits are saved at once, and a game
   playing the clip picks them up.
+- UI elements, placed in the editor: an entity whose `ui` attribute is
+  `panel`, `label`, `button`, `image` or `bar` is drawn as the game's UI,
+  in the camera frame (its `x` / `y` from the frame's corner, or a UI
+  parent's; `ui_size`), looking as its attributes say (`text`,
+  `text_size`, `text_color`, `align`, `color`, `accent`, `outline`,
+  `radius`, `value`, `opacity`), under what scripts draw. Buttons work as
+  the `button` widget's (pointer, focus, Enter, gamepad A): clicked, they
+  call their scripts' `on_click(scene_id, entity_id)`, and `ui_clicked`
+  says so. The editor draws UI elements in the camera frame of its scene
+  view, where a click selects one, a drag moves it (on the grid unless
+  Shift is held) and its corner sizes it; Add Feature → UI makes them
+  (`render::ui_elements`).
 - Texture atlases: an entity whose `atlas` attribute names a packer's JSON
   (TexturePacker's, Aseprite's or most others' "JSON hash" or "JSON
   array") shows one of its frames, cut from its image, by `frame_name` or

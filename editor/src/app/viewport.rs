@@ -360,6 +360,10 @@ impl EditorApp {
             }
         }
 
+        // The UI elements, over the game in its camera frame, as the game
+        // draws them (idle: not hovered or focused)
+        let ui_layout = paint_ui_elements(&mut self.render_engine, ui, content_rect, active_scene);
+
         // The selected entities' outlines, turned with them, and the
         // handles of one selected alone, over every sprite
         if self.gui_state.selection_scene() == Some(active_scene_id) {
@@ -372,6 +376,20 @@ impl EditorApp {
             {
                 let handles = Some(entry.entity_id) == single;
                 gizmo_of(entry, content_rect, handles).paint(ui.painter());
+            }
+            // A UI element's outline, and its corner sizing it
+            for element in ui_layout
+                .iter()
+                .flat_map(|layout| &layout.elements)
+                .filter(|element| selected.contains(&element.entity))
+            {
+                let stroke = egui::Stroke::new(2.0, gizmos::SELECTION_COLOR);
+                ui.painter()
+                    .rect_stroke(element.rect, 0.0, stroke, egui::StrokeKind::Outside);
+                if Some(element.entity) == single {
+                    ui.painter()
+                        .rect_filled(element.corner(), 0.0, gizmos::SELECTION_COLOR);
+                }
             }
         }
 
@@ -417,7 +435,13 @@ impl EditorApp {
             }
         }
 
-        self.handle_viewport_interaction(ui, content_rect, active_scene_id, &render_queue);
+        self.handle_viewport_interaction(
+            ui,
+            content_rect,
+            active_scene_id,
+            &render_queue,
+            ui_layout.as_ref(),
+        );
     }
 
     /// Left-click selects the topmost entity under the cursor; left-drag
@@ -428,6 +452,7 @@ impl EditorApp {
         content_rect: egui::Rect,
         active_scene_id: uuid::Uuid,
         render_queue: &[rust_2d_game_engine::render::RenderQueueEntry],
+        ui_layout: Option<&UiLayout>,
     ) {
         let response = ui.interact(
             content_rect,
@@ -461,8 +486,20 @@ impl EditorApp {
         let alt_held = ui.ctx().input(|i| i.modifiers.alt);
         let zoom = self.render_engine.camera.zoom.max(0.0001);
 
-        // Topmost entity under a screen position
-        let hit_test = |pointer: egui::Pos2| entity_at(render_queue, content_rect, pointer);
+        // Topmost entity under a screen position: UI elements are over the
+        // game
+        let ui_at = |pointer: egui::Pos2| {
+            ui_layout?
+                .elements
+                .iter()
+                .rev()
+                .find(|element| element.rect.contains(pointer))
+        };
+        let hit_test = |pointer: egui::Pos2| {
+            ui_at(pointer)
+                .map(|element| element.entity)
+                .or_else(|| entity_at(render_queue, content_rect, pointer))
+        };
 
         // Click: select the entity under the pointer, alone or with Ctrl
         // (Cmd) among those selected (or out of them); clicking empty
@@ -481,9 +518,59 @@ impl EditorApp {
             }
         }
 
+        // Drag start on the corner of the selected UI element (one): sizing
+        // it; on a UI element: moving it in the camera frame
+        let single = self.single_selected(active_scene_id);
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && !alt_held
+            && let (Some(layout), Some(pointer)) =
+                (ui_layout, ui.input(|i| i.pointer.press_origin()))
+        {
+            let in_frame = layout.frame_point(pointer);
+            let sized = layout.elements.iter().find(|element| {
+                Some(element.entity) == single && element.corner().contains(pointer)
+            });
+            if let Some(element) = sized {
+                self.viewport_drag = Some(ViewportDrag::ResizeUi {
+                    entity: element.entity,
+                    start_size: element.size,
+                    start_pointer: in_frame,
+                });
+            } else if let Some(element) = ui_at(pointer) {
+                if !self.gui_state.is_selected(active_scene_id, element.entity) {
+                    self.gui_state
+                        .select_entity(active_scene_id, element.entity);
+                }
+                self.viewport_drag = Some(ViewportDrag::MoveUi {
+                    entity: element.entity,
+                    grab: (
+                        in_frame.0 - element.position.0,
+                        in_frame.1 - element.position.1,
+                    ),
+                });
+            }
+        }
+        if response.dragged_by(egui::PointerButton::Primary)
+            && let (Some(layout), Some(pointer)) = (ui_layout, response.interact_pointer_pos())
+            && matches!(
+                self.viewport_drag,
+                Some(ViewportDrag::MoveUi { .. } | ViewportDrag::ResizeUi { .. })
+            )
+        {
+            let snapping = self.gui_state.snap_to_grid != ui.input(|i| i.modifiers.shift);
+            let grid = snapping.then_some(self.gui_state.grid_size);
+            let drag = self.viewport_drag.clone();
+            self.drag_ui(
+                active_scene_id,
+                drag,
+                layout,
+                layout.frame_point(pointer),
+                grid,
+            );
+        }
+
         // Drag start on a handle of the selected entity (one): turning or
         // scaling it
-        let single = self.single_selected(active_scene_id);
         let entry = render_queue
             .iter()
             .find(|entry| Some(entry.entity_id) == single);
@@ -859,7 +946,74 @@ impl EditorApp {
                     world_center.1 - size.1 / 2.0,
                 );
             }
-            ViewportDrag::Move { .. } | ViewportDrag::Select { .. } => {}
+            ViewportDrag::Move { .. }
+            | ViewportDrag::Select { .. }
+            | ViewportDrag::MoveUi { .. }
+            | ViewportDrag::ResizeUi { .. } => {}
+        }
+    }
+
+    /// Move or size a UI element to where the pointer (`pointer`, in the
+    /// camera frame) takes it, on the grid (`grid`, in frame pixels).
+    fn drag_ui(
+        &mut self,
+        scene_id: uuid::Uuid,
+        drag: Option<ViewportDrag>,
+        layout: &UiLayout,
+        pointer: (f32, f32),
+        grid: Option<f32>,
+    ) {
+        let snap = |value: f32| {
+            grid.filter(|grid| *grid > 0.0)
+                .map_or(value, |grid| (value / grid).round() * grid)
+        };
+        let Some(scene) = self
+            .gui_state
+            .scene_manager
+            .as_mut()
+            .and_then(|manager| manager.get_scene_mut(scene_id))
+        else {
+            return;
+        };
+        match drag {
+            Some(ViewportDrag::MoveUi { entity, grab }) => {
+                let Some(placed) = layout
+                    .elements
+                    .iter()
+                    .find(|placed| placed.entity == entity)
+                else {
+                    return;
+                };
+                let Ok(element) = scene.get_entity_mut(entity) else {
+                    return;
+                };
+                // Its UI parents' offset: where it is in the frame, less its
+                // own x / y
+                let offset = (
+                    placed.position.0 - element.get_x(),
+                    placed.position.1 - element.get_y(),
+                );
+                let corner = (snap(pointer.0 - grab.0), snap(pointer.1 - grab.1));
+                let _ = element.set_x(corner.0 - offset.0);
+                let _ = element.set_y(corner.1 - offset.1);
+            }
+            Some(ViewportDrag::ResizeUi {
+                entity,
+                start_size,
+                start_pointer,
+            }) => {
+                let size = (
+                    snap(start_size.0 + pointer.0 - start_pointer.0).max(4.0),
+                    snap(start_size.1 + pointer.1 - start_pointer.1).max(4.0),
+                );
+                if let Ok(element) = scene.get_entity_mut(entity) {
+                    let _ = element.set_or_create_attribute(
+                        rust_2d_game_engine::render::UI_SIZE,
+                        rust_2d_game_engine::scene::AttributeValue::Vector2(size.0, size.1),
+                    );
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1192,6 +1346,93 @@ fn dragged_position(pointer: (f32, f32), offset: (f32, f32), grid: Option<f32>) 
             (position.1 / grid).round() * grid,
         ),
         _ => position,
+    }
+}
+
+/// Paint the scene's UI elements in its camera frame where the viewport
+/// shows it; where each is on screen, for clicks to find them.
+fn paint_ui_elements(
+    render_engine: &mut rust_2d_game_engine::render::RenderEngine,
+    ui: &egui::Ui,
+    content_rect: egui::Rect,
+    scene: &rust_2d_game_engine::scene::Scene,
+) -> Option<UiLayout> {
+    let frame = rust_2d_game_engine::render::camera_frame(scene)?;
+    let (elements, _) = rust_2d_game_engine::render::ui_elements(scene, false);
+    if elements.is_empty() {
+        return None;
+    }
+    let camera = render_engine.camera;
+    let min = camera.world_to_screen(frame.world_min);
+    let origin = content_rect.min + egui::vec2(min.0, min.1);
+    let scale = camera.zoom * frame.world_size.0 / frame.size.0.max(f32::MIN_POSITIVE);
+    let items: Vec<_> = elements
+        .iter()
+        .flat_map(|element| element.items())
+        .collect();
+    let ctx = ui.ctx().clone();
+    rust_2d_game_engine::render::paint_hud(
+        &ui.painter().with_clip_rect(content_rect),
+        &items,
+        origin,
+        scale,
+        |path| render_engine.image_texture(&ctx, path),
+        |_| egui::FontFamily::Proportional,
+    );
+    let placed = elements
+        .into_iter()
+        .map(|element| {
+            let ((x, y), (w, h)) = element.area();
+            PlacedUi {
+                entity: element.entity,
+                rect: egui::Rect::from_min_size(
+                    origin + egui::vec2(x, y) * scale,
+                    egui::vec2(w, h) * scale,
+                ),
+                position: (x, y),
+                size: (w, h),
+            }
+        })
+        .collect();
+    Some(UiLayout {
+        origin,
+        scale,
+        elements: placed,
+    })
+}
+
+/// Where the scene's UI elements are on screen: the camera frame's top-left
+/// corner there, the screen points per frame pixel, and each element, in
+/// the order they're drawn.
+pub(super) struct UiLayout {
+    origin: egui::Pos2,
+    scale: f32,
+    elements: Vec<PlacedUi>,
+}
+
+/// A UI element on screen (`rect`), and in the camera frame.
+struct PlacedUi {
+    entity: uuid::Uuid,
+    rect: egui::Rect,
+    position: (f32, f32),
+    size: (f32, f32),
+}
+
+impl UiLayout {
+    /// A point on screen in the camera frame's pixels.
+    fn frame_point(&self, pointer: egui::Pos2) -> (f32, f32) {
+        let scale = self.scale.max(f32::MIN_POSITIVE);
+        (
+            (pointer.x - self.origin.x) / scale,
+            (pointer.y - self.origin.y) / scale,
+        )
+    }
+}
+
+impl PlacedUi {
+    /// The square at its bottom-right corner, which sizes it.
+    fn corner(&self) -> egui::Rect {
+        egui::Rect::from_center_size(self.rect.max, egui::Vec2::splat(9.0))
     }
 }
 

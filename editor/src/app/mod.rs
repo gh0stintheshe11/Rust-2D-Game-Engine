@@ -1014,6 +1014,103 @@ mod tests {
     }
 
     #[test]
+    fn test_ui_elements_are_placed_and_sized_in_the_camera_frame() {
+        let (_guard, ctx, mut app, _project) = app_with_project();
+        let scene_id = app
+            .gui_state
+            .scene_manager
+            .as_ref()
+            .unwrap()
+            .active_scene
+            .unwrap();
+        // A panel at (40, 30) of the camera frame, a "Play" button 20 in it
+        let (panel, play) = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            let presets = rust_2d_game_engine::scene::attribute_presets();
+            let preset = |name: &str| presets.iter().find(|preset| preset.name == name).unwrap();
+            let panel = scene.create_entity("panel").unwrap();
+            let entity = scene.get_entity_mut(panel).unwrap();
+            entity.apply_preset(preset("Panel"));
+            entity.set_position(40.0, 30.0, 0.0).unwrap();
+            let play = scene.create_entity("play").unwrap();
+            let entity = scene.get_entity_mut(play).unwrap();
+            entity.apply_preset(preset("Button"));
+            entity.set_position(20.0, 20.0, 1.0).unwrap();
+            entity
+                .set_or_create_attribute("text", AttributeValue::String("Play".into()))
+                .unwrap();
+            entity.parent = Some(panel);
+            (panel, play)
+        };
+        app.gui_state.commit_change();
+        // Drawn in the camera frame, as the game draws it: the view on its
+        // corner, at so many screen points per frame pixel
+        let scale = {
+            let manager = app.gui_state.scene_manager.as_ref().unwrap();
+            let frame =
+                rust_2d_game_engine::render::camera_frame(manager.get_scene(scene_id).unwrap())
+                    .unwrap();
+            app.render_engine.camera.position = frame.world_min;
+            app.render_engine.camera.zoom * frame.world_size.0 / frame.size.0
+        };
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let label = label_rect(&output, "Play").expect("the button's text");
+        let element = |app: &EditorApp, id: uuid::Uuid| {
+            app.gui_state
+                .scene_manager
+                .as_ref()
+                .unwrap()
+                .get_scene(scene_id)
+                .unwrap()
+                .get_entity(id)
+                .unwrap()
+                .clone()
+        };
+
+        // A click selects it; a drag (Shift: off the grid) moves it in the
+        // frame, its x / y still from its panel's corner
+        click_at(&mut app, &ctx, label.center(), egui::PointerButton::Primary);
+        assert!(app.gui_state.is_selected(scene_id, play));
+        drag(
+            &mut app,
+            &ctx,
+            label.center(),
+            egui::vec2(30.0, 15.0) * scale,
+            egui::Modifiers::SHIFT,
+        );
+        let moved = element(&app, play);
+        assert!(
+            (moved.get_x() - 50.0).abs() < 0.01 && (moved.get_y() - 35.0).abs() < 0.01,
+            "({}, {})",
+            moved.get_x(),
+            moved.get_y()
+        );
+        assert_eq!(element(&app, panel).get_x(), 40.0, "the panel stays");
+
+        // Its corner sizes it, on the grid: the corner from its middle (its
+        // text's), where it was moved
+        let size = moved.get_vector2("ui_size").unwrap();
+        let corner = label.center()
+            + egui::vec2(size.0, size.1) * scale / 2.0
+            + egui::vec2(30.0, 15.0) * scale;
+        drag(
+            &mut app,
+            &ctx,
+            corner,
+            egui::vec2(50.0, 20.0) * scale,
+            egui::Modifiers::NONE,
+        );
+        let sized = element(&app, play).get_vector2("ui_size").unwrap();
+        assert_eq!(
+            sized,
+            (224.0, 64.0),
+            "180 x 50 and 50 x 20 more, on the 32 grid"
+        );
+    }
+
+    #[test]
     fn test_dragging_snaps_to_the_grid_unless_shift_is_held() {
         let (_guard, ctx, mut app, project) = app_with_project();
         let image = project.join("assets").join("images").join("box.png");
@@ -2137,6 +2234,56 @@ mod tests {
         }
         let (_, image) = shoot(&mut app, vec![]);
         image.save(dir.join("editor_atlas.png")).unwrap();
+
+        // UI elements in the camera frame: a panel with a title, a button
+        // (selected), a bar
+        let button = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            let presets = rust_2d_game_engine::scene::attribute_presets();
+            let preset = |name: &str| presets.iter().find(|preset| preset.name == name).unwrap();
+            let mut element =
+                |kind: &str, name: &str, at: (f32, f32), parent: Option<uuid::Uuid>| {
+                    let id = scene.create_entity(name).unwrap();
+                    let entity = scene.get_entity_mut(id).unwrap();
+                    entity.apply_preset(preset(kind));
+                    entity.set_position(at.0, at.1, 5.0).unwrap();
+                    entity.parent = parent;
+                    id
+                };
+            let panel = element("Panel", "menu", (40.0, 40.0), None);
+            let title = element("Label", "title", (20.0, 16.0), Some(panel));
+            let button = element("Button", "start", (70.0, 80.0), Some(panel));
+            let bar = element("Bar", "health", (60.0, 150.0), Some(panel));
+            for (id, name, value) in [
+                (title, "text", AttributeValue::String("Main menu".into())),
+                (button, "text", AttributeValue::String("Start".into())),
+                (bar, "text", AttributeValue::String("75%".into())),
+                (bar, "text_size", AttributeValue::Float(14.0)),
+            ] {
+                scene
+                    .get_entity_mut(id)
+                    .unwrap()
+                    .set_or_create_attribute(name, value)
+                    .unwrap();
+            }
+            button
+        };
+        app.gui_state.commit_change();
+        app.gui_state.select_entity(scene_id, button);
+        {
+            let manager = app.gui_state.scene_manager.as_ref().unwrap();
+            let frame =
+                rust_2d_game_engine::render::camera_frame(manager.get_scene(scene_id).unwrap())
+                    .unwrap();
+            app.render_engine.camera.position =
+                (frame.world_min.0 - 20.0, frame.world_min.1 - 20.0);
+        }
+        for _ in 0..4 {
+            shoot(&mut app, vec![]);
+        }
+        let (_, image) = shoot(&mut app, vec![]);
+        image.save(dir.join("editor_ui.png")).unwrap();
 
         // The game playing, with the Debugger's profiler
         app.gui_state.show_debugger = true;

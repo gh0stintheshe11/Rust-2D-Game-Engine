@@ -555,6 +555,11 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
                 "size, color (label), background, hover, pressed, radius, outline, outline_width, focus, default (focused first), focusable, id, font; width, height in a layout",
             ),
             (
+                "ui_clicked",
+                "if ui_clicked(scene_id, find_entity(scene_id, \"play\")) then change_scene(\"level 1\") end",
+                "Whether a button UI element (placed in the editor: Add Feature > UI > Button) was clicked since scripts last ran; its own scripts get on_click(scene_id, entity_id)",
+            ),
+            (
                 "text_field",
                 "name, submitted = text_field(\"name\", 440, 300, 400, 50, {text = name, placeholder = \"Your name\"})",
                 "A box the player types into (click, Tab or default focuses it); keep the text it returns and pass it back next frame; submitted on Enter / gamepad A",

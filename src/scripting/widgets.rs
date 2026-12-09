@@ -14,16 +14,19 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use egui::{Color32, Key, PointerButton};
-use mlua::{Table, Value, Variadic};
+use mlua::{IntoLuaMulti, Table, Value, Variadic};
+use uuid::Uuid;
 
 use super::LuaScripting;
 use super::button_focus::{Captures, Focusing};
 use super::ui_bindings::{area, boolean, color, number, read_options, string, ui_error};
 use crate::input::{GamepadButton, InputHandler, TextEdit};
+use crate::logger::LOGGER;
 use crate::project::ProjectManager;
 use crate::render::{
     HudButton, HudCircle, HudClip, HudItem, HudLabel, HudLine, HudRect, HudTextField, TextAlign,
 };
+use crate::render::{UiKind, ui_elements};
 
 /// A rectangle: its top-left corner and its size, in the camera frame's
 /// pixels.
@@ -251,7 +254,7 @@ pub(crate) struct Ui {
     popup_dismissed: bool,
     /// Problems already reported, so a frame's mistake doesn't flood the
     /// console
-    reported: HashSet<String>,
+    pub(crate) reported: HashSet<String>,
 }
 
 impl Ui {
@@ -621,9 +624,9 @@ fn align(function: &str, value: &Value) -> mlua::Result<Option<TextAlign>> {
     })
 }
 
-/// What the widget bindings share.
+/// What the widget bindings share (and the pass drawing UI elements).
 #[derive(Clone)]
-struct Shared {
+pub(crate) struct Shared {
     ui: Rc<RefCell<Ui>>,
     hud: Rc<RefCell<Vec<HudItem>>>,
     input: Rc<RefCell<InputHandler>>,
@@ -639,6 +642,59 @@ impl Shared {
             style.background = style.field;
         }
         style
+    }
+
+    /// A button: widget `name` for the focus, at `area`, labelled `text`
+    /// and drawn with `look`. Returns whether it was clicked this frame
+    /// (pressed and released with the left button on it, or pressed with
+    /// Enter or gamepad A while it has the focus), whether it has the
+    /// focus, and what draws it.
+    fn button_widget(
+        &self,
+        (text, name): (String, &str),
+        area: Area,
+        look: &Look,
+        can_focus: bool,
+    ) -> (bool, bool, HudItem) {
+        let focusing = Focusing {
+            focusable: can_focus,
+            default: look.default,
+            captures: Captures::default(),
+        };
+        let focus = self.focus(name, area, focusing);
+        let ui = self.ui.borrow();
+        let input = self.input.borrow();
+        let pointer = input.get_mouse_screen_pos();
+        let hovered = ui.pointer_free(name, pointer) && contains(area, pointer);
+        let armed = input
+            .get_mouse_press_screen_pos()
+            .is_some_and(|press| contains(area, press));
+        let held = input.is_mouse_button_pressed(PointerButton::Primary);
+        let clicked =
+            hovered && armed && input.is_mouse_button_just_released(PointerButton::Primary);
+        let background = if hovered && armed && held {
+            look.pressed
+        } else if hovered || focus.focused {
+            look.hover
+        } else {
+            look.background
+        };
+        let item = HudItem::Button(HudButton {
+            label: text,
+            position: area.0,
+            size: area.1,
+            text_size: look.text_size,
+            text_color: look.text,
+            background,
+            radius: look.radius,
+            outline: if focus.focused {
+                look.focus
+            } else {
+                look.outline
+            },
+            font: look.font.clone(),
+        });
+        (clicked || focus.pressed, focus.focused, item)
     }
 
     /// Take part in the focus as widget `id` placed at `area`.
@@ -672,7 +728,9 @@ impl LuaScripting {
             input: Rc::clone(input_handler),
             focus: Rc::clone(&self.button_focus),
         };
+        self.widgets = Some(shared.clone());
         let globals = self.lua.globals();
+        globals.set("ui_clicked", self.ui_clicked_binding()?)?;
         globals.set("ui_style", self.ui_style(&shared)?)?;
         globals.set("ui_layout", self.ui_layout(&shared)?)?;
         globals.set("ui_end", self.ui_end(&shared)?)?;
@@ -1004,48 +1062,14 @@ impl LuaScripting {
                         })
                     },
                 )?;
-                let mut ui = shared.ui.borrow_mut();
-                let area = ui.place(NAME, area, look.width, look.height)?;
-                let focusing = Focusing {
-                    focusable: can_focus,
-                    default: look.default,
-                    captures: Captures::default(),
-                };
-                let focus = shared.focus(&name, area, focusing);
-                let input = shared.input.borrow();
-                let pointer = input.get_mouse_screen_pos();
-                let hovered = ui.pointer_free(&name, pointer) && contains(area, pointer);
-                let armed = input
-                    .get_mouse_press_screen_pos()
-                    .is_some_and(|press| contains(area, press));
-                let held = input.is_mouse_button_pressed(PointerButton::Primary);
-                let clicked =
-                    hovered && armed && input.is_mouse_button_just_released(PointerButton::Primary);
-                drop(input);
-                drop(ui);
-                let background = if hovered && armed && held {
-                    look.pressed
-                } else if hovered || focus.focused {
-                    look.hover
-                } else {
-                    look.background
-                };
-                shared.hud.borrow_mut().push(HudItem::Button(HudButton {
-                    label: text,
-                    position: area.0,
-                    size: area.1,
-                    text_size: look.text_size,
-                    text_color: look.text,
-                    background,
-                    radius: look.radius,
-                    outline: if focus.focused {
-                        look.focus
-                    } else {
-                        look.outline
-                    },
-                    font: look.font,
-                }));
-                Ok((clicked || focus.pressed, focus.focused))
+                let area = shared
+                    .ui
+                    .borrow_mut()
+                    .place(NAME, area, look.width, look.height)?;
+                let (clicked, focused, item) =
+                    shared.button_widget((text, &name), area, &look, can_focus);
+                shared.hud.borrow_mut().push(item);
+                Ok((clicked, focused))
             })
     }
 
@@ -1693,6 +1717,136 @@ impl LuaScripting {
 
 /// The thumb of a scrollbar along the right edge of `area`, scrolled
 /// `scroll` of `farthest`.
+impl LuaScripting {
+    /// ui_clicked(scene_id, entity_id) -> whether the entity, a button UI
+    /// element, was clicked since scripts last ran.
+    fn ui_clicked_binding(&self) -> mlua::Result<mlua::Function> {
+        let clicks = Rc::clone(&self.ui_clicks);
+        self.lua
+            .create_function(move |_, (scene_id, entity_id): (String, String)| {
+                super::parse_uuid(&scene_id, "scene")?;
+                let entity = super::parse_uuid(&entity_id, "entity")?;
+                Ok(clicks.borrow().contains(&entity))
+            })
+    }
+
+    /// Draw the scene's UI elements (see `render::ui_elements`) under what
+    /// scripts drew this frame: their buttons work as scripts' do (the
+    /// pointer, the focus, Enter and gamepad A), and the ones clicked
+    /// call their scripts' `on_click(scene_id, entity_id)` and answer
+    /// `ui_clicked` until scripts next run.
+    pub(crate) fn draw_ui_elements(&mut self, scene_id: Uuid) {
+        let (Some(shared), Some(manager)) = (self.widgets.clone(), self.scene_manager.clone())
+        else {
+            return;
+        };
+        let (elements, problems) = match manager.borrow().get_scene(scene_id) {
+            Some(scene) => ui_elements(scene, false),
+            None => return,
+        };
+        for problem in problems {
+            if self.ui.borrow_mut().reported.insert(problem.clone()) {
+                LOGGER.warning(problem);
+            }
+        }
+        let style = UiStyle::default();
+        let mut items = Vec::new();
+        let mut clicked = Vec::new();
+        for element in &elements {
+            if element.kind != UiKind::Button {
+                items.extend(element.items());
+                continue;
+            }
+            // Hovered and pressed: the background lighter and darker
+            let look = Look {
+                text_size: element.text_size,
+                text: element.text_color,
+                background: element.background,
+                hover: lighter(element.background, style.hover, style.background),
+                pressed: lighter(element.background, style.pressed, style.background),
+                accent: element.accent,
+                radius: element.radius,
+                outline: element.outline,
+                focus: style.focus,
+                font: None,
+                width: None,
+                height: None,
+                default: element.default_focus,
+            };
+            let name = format!("ui:{}", element.entity);
+            let (was_clicked, _, item) = shared.button_widget(
+                (element.text.clone(), &name),
+                element.area(),
+                &look,
+                element.focusable,
+            );
+            items.push(item);
+            if was_clicked {
+                clicked.push(element.entity);
+            }
+        }
+        if !items.is_empty() {
+            shared.hud.borrow_mut().splice(0..0, items);
+        }
+        *self.ui_clicks.borrow_mut() = clicked.iter().copied().collect();
+        self.dispatch_clicks(scene_id, &clicked);
+    }
+
+    /// Call `on_click(scene_id, entity_id)` in the scripts of the buttons
+    /// clicked.
+    fn dispatch_clicks(&mut self, scene_id: Uuid, clicked: &[Uuid]) {
+        let Some(manager) = self.scene_manager.clone() else {
+            return;
+        };
+        for entity in clicked {
+            let scripts = manager
+                .borrow()
+                .get_scene(scene_id)
+                .and_then(|scene| scene.get_entity(*entity).ok())
+                .map(|entity| entity.scripts.clone())
+                .unwrap_or_default();
+            let args = self
+                .lua_id(scene_id)
+                .and_then(|scene| (scene, self.lua_id(*entity)?).into_lua_multi(&self.lua));
+            let Ok(args) = args else {
+                continue;
+            };
+            for path in &scripts {
+                let script = self.runner.ensure_loaded(&self.lua, path);
+                let key = super::instances::InstanceKey {
+                    entity: *entity,
+                    script,
+                };
+                let result =
+                    self.runner
+                        .call_function(&self.lua, key, scene_id, "on_click", args.clone());
+                if let Err(error) = result {
+                    LOGGER.error(format!(
+                        "Script on_click error for entity {} ({}): {}",
+                        entity,
+                        path.display(),
+                        error
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// A button's background hovered or pressed: `background` changed as the
+/// engine's look changes its own (`from` to `to`), channel by channel.
+fn lighter(background: Color32, to: Color32, from: Color32) -> Color32 {
+    let channel = |index: usize| {
+        let (b, t, f) = (
+            f32::from(background[index]),
+            f32::from(to[index]),
+            f32::from(from[index]),
+        );
+        (b + t - f).clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgba_premultiplied(channel(0), channel(1), channel(2), background[3])
+}
+
 fn scrollbar(area: Area, scroll: f32, farthest: f32, color: Color32) -> HudItem {
     let ((x, y), (width, height)) = area;
     let content = height + farthest;

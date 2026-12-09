@@ -97,7 +97,10 @@ graph TD
    follows got in the last frame; see
    [render.md](render.md#following-shaking-and-transitions)), and every
    active entity's scripts' `update` runs (once per rendered frame, even
-   while paused), seeing the camera where it will be painted.
+   while paused), seeing the camera where it will be painted. Then the
+   scene's UI elements are drawn (under what scripts drew), and the
+   buttons among them that were clicked call their scripts' `on_click`
+   (see [render.md](render.md#ui-elements)).
 4. Physics runs as many fixed steps (`1/target_fps`) as the accumulated game
    time allows. Before each, the scripts' `fixed_update` hooks run
    (`run_fixed_update`, skipped when no script has one); after **each step**,

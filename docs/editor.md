@@ -188,7 +188,7 @@ Save failures are reported in the console.
   colliders, gravity scale, gravity field, and joints: hinge, slider, rope,
   spring, weld and a joint motor), sprites (scale, rotation, mirror,
   opacity, tint, blend mode), animation (sprite sheet, atlas sprite,
-  animation), effects
+  animation), UI (panel, label, button, image, bar), effects
   (particles, light, shader) and, for the camera, lighting and
   post-processing (ambient light, bloom, color grading, pixelate, vignette,
   post shader). Attributes the entity has keep their values; presets it has
@@ -267,6 +267,13 @@ the game, `spawn` and exported games see ordinary entities.
 
 ## Viewport (Viewer tab)
 
+- **UI elements** (see [render.md](render.md#ui-elements)) are drawn in the
+  game's camera frame (the red rectangle), over the scene, as the game
+  draws them. A click selects one (they're over the sprites); a drag moves
+  it in the frame (its `x` / `y`, from its UI parent's corner, on the grid
+  unless Shift is held); the square at the selected one's bottom-right
+  corner sizes it (`ui_size`). The inspector's Add Feature → UI makes an
+  entity a panel, a label, a button, an image or a bar.
 - **Left-click**: select the topmost entity under the cursor (a gold
   outline, turned with it); click empty space to deselect. Ctrl+click
   (Cmd+click) adds the entity to the selection, or takes it out of it.
@@ -430,6 +437,9 @@ game playing with the Debugger, and the script editor there as PNG files.
 
 - The Debugger shows the CPU's side of frames, not the GPU's; it shows
   the game's active scene only, and up to 500 entities of it.
+- UI elements are placed one at a time (a box selection leaves them out,
+  and a drag moves only the one grabbed); hidden ones aren't shown in the
+  viewport (the hierarchy selects them).
 - The Animator window edits the state machine of the selected entity,
   without undo; its graph's arrows are curves that can pass behind other
   boxes, and a transition can't be drawn by dragging from state to state.

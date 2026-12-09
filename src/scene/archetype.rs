@@ -302,6 +302,61 @@ pub fn attribute_presets() -> Vec<AttributePreset> {
             vec![("frame_size", Vector2(32.0, 32.0)), ("frame", Integer(0))],
         ),
         preset(
+            "UI",
+            "Panel",
+            "A rectangle of the game's UI, laid out in the camera frame (x, y from its top-left \
+             corner, or a UI parent's); UI elements put under it go with it",
+            vec![
+                ("ui", text("panel")),
+                ("ui_size", Vector2(320.0, 200.0)),
+                ("color", text("#10182ce0")),
+                ("radius", Float(12.0)),
+            ],
+        ),
+        preset(
+            "UI",
+            "Label",
+            "Text of the game's UI, in the camera frame; scripts set its text",
+            vec![
+                ("ui", text("label")),
+                ("ui_size", Vector2(200.0, 40.0)),
+                ("text", text("Label")),
+                ("text_size", Float(22.0)),
+                ("align", text("left")),
+            ],
+        ),
+        preset(
+            "UI",
+            "Button",
+            "A button of the game's UI: clicked (or pressed with Enter or gamepad A while it has \
+             the focus), it calls its scripts' on_click(scene_id, entity_id), and ui_clicked \
+             says so",
+            vec![
+                ("ui", text("button")),
+                ("ui_size", Vector2(180.0, 50.0)),
+                ("text", text("Button")),
+                ("text_size", Float(24.0)),
+                ("default", Boolean(false)),
+            ],
+        ),
+        preset(
+            "UI",
+            "Image",
+            "The entity's image in the game's UI, at its ui_size",
+            vec![("ui", text("image")), ("ui_size", Vector2(64.0, 64.0))],
+        ),
+        preset(
+            "UI",
+            "Bar",
+            "A bar of the game's UI filled value (0 to 1) of the way: health, progress",
+            vec![
+                ("ui", text("bar")),
+                ("ui_size", Vector2(200.0, 18.0)),
+                ("value", Float(0.75)),
+                ("accent", text("#e04848")),
+            ],
+        ),
+        preset(
             "Animation",
             "Atlas sprite",
             "Shows a frame of a texture atlas (a packer's JSON: choose it in the inspector), \

@@ -29,6 +29,7 @@ mod particles;
 pub mod shaders;
 mod text;
 mod transition;
+pub mod ui_elements;
 
 pub use animation::{DEFAULT_ANIMATION_FPS, advance_animations, parse_frames};
 pub use atlas::{ATLAS_ATTRIBUTE, Atlas, AtlasFrame, AtlasTag, FRAME_NAME_ATTRIBUTE, TagDirection};
@@ -51,6 +52,9 @@ pub use particles::{
 };
 pub use text::{HudText, TextAlign, paint_texts, parse_color, parse_rgba};
 pub use transition::{TRANSITIONS, Transition, TransitionKind};
+pub use ui_elements::{
+    UI_ATTRIBUTE, UI_KINDS, UI_SIZE, UiElement, UiKind, is_ui_element, ui_elements,
+};
 
 /// One sprite draw command in viewport-relative screen space.
 #[derive(Debug, Clone)]
@@ -809,6 +813,11 @@ impl RenderEngine {
         if let Some(tilemap) = &entity.tilemap {
             let world = scene.world_transform_cached(entity, parents);
             return self.tilemap_entry(entity_id, entity, tilemap, world);
+        }
+        // A UI element is drawn in the camera frame, not the world (see
+        // ui_elements)
+        if ui_elements::is_ui_element(entity) {
+            return None;
         }
         // An emitter's image is its particles' texture
         if is_particle_emitter(entity) {
