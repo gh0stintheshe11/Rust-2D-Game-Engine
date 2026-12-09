@@ -9,6 +9,14 @@ versions may contain breaking changes).
 
 ### Added
 
+- Scripts share code through modules: `require("util")` runs
+  `assets/scripts/util.lua` once a session and gives what it returns (or
+  its top-level variables), and `require("enemies.ai")` one in a folder.
+  An edited module reloads, and so do the scripts that required it.
+- Scripts read a game's data files from the project's assets:
+  `load_json(path)` as Lua tables, `load_text(path)` as a string. The
+  script editor opens `.json` files (checked as JSON), `.txt` and `.csv`
+  from the file browser.
 - Each entity has its own variables in its scripts: `self`. Entities
   running the same script file used to share all its variables, so scripts
   kept per-entity state in tables keyed by `entity_id`. Now every entity
@@ -358,6 +366,8 @@ versions may contain breaking changes).
   reads them, and needs it). Windows and macOS builds always read
   gamepads. A build without them says so in the Input Actions window, and
   an editor built with the feature builds exported games' players with it.
+- Script errors say where as `path:line:` (the end of a long path) instead
+  of `[string "path…"]` cut short, which could hide the file's name.
 
 ### Fixed
 

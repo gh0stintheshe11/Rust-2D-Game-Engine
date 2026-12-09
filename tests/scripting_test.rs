@@ -957,7 +957,9 @@ mod session_tests {
                 s.execute = os.execute == nil
                 s.remove = os.remove == nil
                 s.exit = os.exit == nil
-                s.require = require == nil
+                -- The engine's require loads the project's modules; Lua's
+                -- package (package.loadlib loads native code) isn't there
+                s.package = package == nil
                 s.dofile = dofile == nil
                 s.clock = type(os.clock()) == "number"
                 s.binary = load(string.dump(function() end)) == nil
@@ -967,7 +969,7 @@ mod session_tests {
         session.lua.run_scripts_for_scene(session.scene_id).unwrap();
 
         for key in [
-            "io", "execute", "remove", "exit", "require", "dofile", "clock", "binary",
+            "io", "execute", "remove", "exit", "package", "dofile", "clock", "binary",
         ] {
             assert!(
                 state::<bool>(&session, key),

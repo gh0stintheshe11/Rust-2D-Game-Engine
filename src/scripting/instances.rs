@@ -1,12 +1,12 @@
-//! Script files and their instances.
+//! Script files and their instances, and the modules they require.
 //!
 //! An entity runs each of its script files as an instance of its own: the
 //! file's code and top-level variables are shared by every entity using it,
 //! but each instance has its own `self` table and runs its own `init`.
 //! [`Runner`] keeps the files and instances and makes every call into
 //! scripts. The scripting engine and the bindings that call scripts (`send`,
-//! `remove_entity`'s `on_destroy`, timers) share one, so none of its
-//! `RefCell`s is borrowed while Lua runs.
+//! `remove_entity`'s `on_destroy`, timers, `require`) share one, so none
+//! of its `RefCell`s is borrowed while Lua runs.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -24,6 +24,38 @@ use crate::logger::LOGGER;
 
 /// The time calls into each script file took, and how many there were.
 type ScriptProfile = HashMap<ScriptId, (Duration, u32)>;
+
+/// The module files a file's load required, directly or through other
+/// modules, each with when it was modified then: the file loads again when
+/// one of them changes.
+type Stamp = Vec<(PathBuf, Option<SystemTime>)>;
+
+/// The name a script or module file's chunk goes by: its path, marked as
+/// a file's, so Lua's messages show `path:line:`, shortened from the start
+/// (where they'd show `[string "path"]`, cut at the end). Breakpoints and
+/// stacks get the path back with [`chunk_file`].
+pub(crate) fn chunk_name(path: &Path) -> String {
+    format!("@{}", path.display())
+}
+
+/// The file a chunk named by [`chunk_name`] is (other chunks' names as
+/// they are).
+pub(crate) fn chunk_file(source: &str) -> String {
+    source.strip_prefix('@').unwrap_or(source).to_string()
+}
+
+/// When a file was last modified, if it can be told.
+fn modified_time(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// Whether the module files of a `stamp` are as they were, by `files`, the
+/// times the module files were modified as last checked.
+fn up_to_date(files: &HashMap<PathBuf, Option<SystemTime>>, stamp: &Stamp) -> bool {
+    stamp
+        .iter()
+        .all(|(path, modified)| files.get(path).is_none_or(|now| now == modified))
+}
 
 /// A script file of the session, by number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -65,31 +97,53 @@ struct InstanceCalls {
     hook: LuaFunction,
 }
 
-/// What is known about one script file this session.
+/// What is known about one script file this session, with the modules its
+/// last load required.
 enum ScriptSlot {
-    Ready(CompiledScript),
+    Ready(CompiledScript, Stamp),
     /// The file at `modified` doesn't compile or run; the last version that
-    /// did (if any) keeps running until the file is fixed.
+    /// did (if any) keeps running until the file, or a module it required,
+    /// is fixed.
     Broken {
         modified: Option<SystemTime>,
         last_good: Option<CompiledScript>,
+        stamp: Stamp,
     },
 }
 
 impl ScriptSlot {
     fn usable(&self) -> Option<&CompiledScript> {
         match self {
-            ScriptSlot::Ready(script) => Some(script),
+            ScriptSlot::Ready(script, _) => Some(script),
             ScriptSlot::Broken { last_good, .. } => last_good.as_ref(),
         }
     }
 
     fn modified(&self) -> Option<SystemTime> {
         match self {
-            ScriptSlot::Ready(script) => script.modified,
+            ScriptSlot::Ready(script, _) => script.modified,
             ScriptSlot::Broken { modified, .. } => *modified,
         }
     }
+
+    fn stamp(&self) -> &Stamp {
+        match self {
+            ScriptSlot::Ready(_, stamp) | ScriptSlot::Broken { stamp, .. } => stamp,
+        }
+    }
+}
+
+/// A module of the session (see [`Runner::require`]).
+enum ModuleSlot {
+    /// Its top-level code runs: requiring it now is a loop
+    Loading,
+    Ready {
+        modified: Option<SystemTime>,
+        /// What `require` gives
+        value: Value,
+        /// The modules it required
+        stamp: Stamp,
+    },
 }
 
 /// Where an instance is with its `init`.
@@ -153,6 +207,14 @@ struct Host {
     instances: HashMap<InstanceKey, Instance, BuildHasherDefault<KeyHasher>>,
     /// The scene the instances belong to (`self.scene_id`)
     scene: Option<Uuid>,
+    /// The modules scripts required, by file
+    modules: HashMap<PathBuf, ModuleSlot>,
+    /// When each module file required this session was modified, as last
+    /// checked (see [`Runner::refresh_modules`])
+    module_files: HashMap<PathBuf, Option<SystemTime>>,
+    /// The files whose top-level code runs, the innermost last, with the
+    /// modules each required so far
+    loading: Vec<(PathBuf, Stamp)>,
 }
 
 /// Keeps the session's script files and their instances, and makes the
@@ -295,16 +357,21 @@ impl Runner {
         host.slots.get(id.0)?.as_ref()?.usable().cloned()
     }
 
-    /// Load a script file if it's new or changed on disk since it was last
-    /// loaded. Errors are logged once per change of the file; a file that
-    /// breaks keeps running its last good version.
+    /// Load a script file if it's new, or it or a module it required
+    /// changed on disk since it was last loaded (modules as last checked by
+    /// [`refresh_modules`](Self::refresh_modules)). Errors are logged once
+    /// per change; a file that breaks keeps running its last good version.
     pub(crate) fn refresh(&self, lua: &Lua, path: &Path) -> ScriptId {
         let id = self.id(path);
-        let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-        let unchanged = matches!(
-            &self.host.borrow().slots[id.0],
-            Some(slot) if slot.modified() == modified
-        );
+        let modified = modified_time(path);
+        let unchanged = {
+            let host = self.host.borrow();
+            matches!(
+                &host.slots[id.0],
+                Some(slot) if slot.modified() == modified
+                    && up_to_date(&host.module_files, slot.stamp())
+            )
+        };
         if !unchanged {
             self.load(lua, id, path, modified);
         }
@@ -316,8 +383,7 @@ impl Runner {
     pub(crate) fn ensure_loaded(&self, lua: &Lua, path: &Path) -> ScriptId {
         let id = self.id(path);
         if self.host.borrow().slots[id.0].is_none() {
-            let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-            self.load(lua, id, path, modified);
+            self.load(lua, id, path, modified_time(path));
         }
         id
     }
@@ -326,12 +392,13 @@ impl Runner {
         let previous = self.script(id);
         // No borrow is held while the file's top-level code runs: it may
         // call bindings
-        let slot = match self.compile(lua, path, modified, previous.as_ref()) {
+        let (result, stamp) = self.compile(lua, path, modified, previous.as_ref());
+        let slot = match result {
             Ok(script) => {
                 if previous.is_some() {
                     LOGGER.info(format!("Reloaded script {}", path.display()));
                 }
-                ScriptSlot::Ready(script)
+                ScriptSlot::Ready(script, stamp)
             }
             Err(e) => {
                 let fallback = if previous.is_some() {
@@ -343,11 +410,12 @@ impl Runner {
                 ScriptSlot::Broken {
                     modified,
                     last_good: previous,
+                    stamp,
                 }
             }
         };
         let mut host = self.host.borrow_mut();
-        if matches!(slot, ScriptSlot::Ready(_)) {
+        if matches!(slot, ScriptSlot::Ready(..)) {
             // Instances whose init failed get another chance
             host.instances
                 .retain(|key, instance| key.script != id || instance.init != Init::Failed);
@@ -356,11 +424,29 @@ impl Runner {
         host.bound[id.0] = None;
     }
 
-    /// Read and run a script file in a fresh environment. On a reload, the
+    /// Read and run a script file in a fresh environment, with the modules
+    /// its top-level code required (even if it failed). On a reload, the
     /// previous version's variables (but not its functions, nor `self`) are
     /// carried over first, so state set up in `init` survives; the file's
     /// top-level code may still overwrite it.
     fn compile(
+        &self,
+        lua: &Lua,
+        path: &Path,
+        modified: Option<SystemTime>,
+        previous: Option<&CompiledScript>,
+    ) -> (Result<CompiledScript, String>, Stamp) {
+        self.host
+            .borrow_mut()
+            .loading
+            .push((path.to_path_buf(), Stamp::new()));
+        let result = self.compile_loading(lua, path, modified, previous);
+        let stamp = self.host.borrow_mut().loading.pop().unwrap_or_default().1;
+        (result, stamp)
+    }
+
+    /// [`compile`](Self::compile), once the file is among those loading.
+    fn compile_loading(
         &self,
         lua: &Lua,
         path: &Path,
@@ -373,7 +459,7 @@ impl Runner {
             .map_err(|e| format!("Error creating script env: {}", e))?;
         self.limited(|| {
             lua.load(&source)
-                .set_name(path.display().to_string())
+                .set_name(chunk_name(path))
                 .set_mode(mlua::chunk::ChunkMode::Text)
                 .set_environment(env.clone())
                 .exec()
@@ -400,6 +486,91 @@ impl Runner {
             on_destroy_fn: hook("on_destroy"),
             env,
         })
+    }
+
+    /// Check the module files required this session for changes, once a
+    /// frame: a script that required a changed one, or a module that did,
+    /// loads again when next refreshed or required.
+    pub(crate) fn refresh_modules(&self) {
+        for (path, modified) in self.host.borrow_mut().module_files.iter_mut() {
+            *modified = modified_time(path);
+        }
+    }
+
+    /// What `require` gives for the module file at `path` (`name` as the
+    /// script gave it, `root` the folder modules are in, for messages): its
+    /// file runs once a session, in an environment of its own, and again
+    /// when it or a module it required changed (see
+    /// [`refresh_modules`](Self::refresh_modules)). The value is what it
+    /// returns, or its environment (its top-level variables) when that's
+    /// nothing. A file loading records it among the modules it requires,
+    /// even when it fails, so that file loads again once the module changes.
+    pub(crate) fn require(
+        &self,
+        lua: &Lua,
+        path: &Path,
+        name: &str,
+        root: &Path,
+    ) -> mlua::Result<Value> {
+        let (modified, reload) = {
+            let mut guard = self.host.borrow_mut();
+            let host = &mut *guard;
+            let modified = *host
+                .module_files
+                .entry(path.to_path_buf())
+                .or_insert_with(|| modified_time(path));
+            match host.modules.get(path) {
+                Some(ModuleSlot::Loading) => {
+                    return Err(loop_error(&host.loading, path, name, root));
+                }
+                Some(ModuleSlot::Ready {
+                    modified: loaded,
+                    value,
+                    stamp,
+                }) if *loaded == modified && up_to_date(&host.module_files, stamp) => {
+                    if let Some((_, outer)) = host.loading.last_mut() {
+                        outer.push((path.to_path_buf(), modified));
+                        outer.extend(stamp.iter().cloned());
+                    }
+                    return Ok(value.clone());
+                }
+                slot => {
+                    let reload = slot.is_some();
+                    host.modules.insert(path.to_path_buf(), ModuleSlot::Loading);
+                    host.loading.push((path.to_path_buf(), Stamp::new()));
+                    (modified, reload)
+                }
+            }
+        };
+        // No borrow is held while the module's top-level code runs
+        let result = self.limited(|| run_module(lua, path));
+        let mut guard = self.host.borrow_mut();
+        let host = &mut *guard;
+        let stamp = host.loading.pop().unwrap_or_default().1;
+        if let Some((_, outer)) = host.loading.last_mut() {
+            outer.push((path.to_path_buf(), modified));
+            outer.extend(stamp.iter().cloned());
+        }
+        match result {
+            Ok(value) => {
+                if reload {
+                    LOGGER.info(format!("Reloaded module {}", path.display()));
+                }
+                host.modules.insert(
+                    path.to_path_buf(),
+                    ModuleSlot::Ready {
+                        modified,
+                        value: value.clone(),
+                        stamp,
+                    },
+                );
+                Ok(value)
+            }
+            Err(e) => {
+                host.modules.remove(path);
+                Err(e)
+            }
+        }
     }
 
     /// Run a call into Lua under [`SCRIPT_TIME_LIMIT`], unless a call is
@@ -698,6 +869,53 @@ return function(env)
     return call, hook
 end
 "#;
+
+/// Run a module file in an environment of its own (falling back to the VM
+/// globals, like a script's, without `self`): what `require` gives.
+fn run_module(lua: &Lua, path: &Path) -> mlua::Result<Value> {
+    let source = std::fs::read(path).map_err(|e| {
+        mlua::Error::runtime(format!("can't read module {}: {}", path.display(), e))
+    })?;
+    let env = lua.create_table()?;
+    let meta = lua.create_table()?;
+    meta.set("__index", lua.globals())?;
+    env.set_metatable(Some(meta))?;
+    let results: MultiValue = lua
+        .load(&source)
+        .set_name(chunk_name(path))
+        .set_mode(mlua::chunk::ChunkMode::Text)
+        .set_environment(env.clone())
+        .call(())?;
+    Ok(match results.into_iter().next() {
+        None | Some(Value::Nil) => Value::Table(env),
+        Some(value) => value,
+    })
+}
+
+/// The error of a module required while it loads: the files from its own
+/// load to the one requiring it again, each requiring the next.
+fn loop_error(loading: &[(PathBuf, Stamp)], path: &Path, name: &str, root: &Path) -> mlua::Error {
+    let start = loading
+        .iter()
+        .position(|(file, _)| file == path)
+        .unwrap_or(0);
+    let shown = |file: &Path| {
+        file.strip_prefix(root)
+            .unwrap_or(file)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    let chain: Vec<String> = loading[start..]
+        .iter()
+        .map(|(file, _)| shown(file))
+        .chain(std::iter::once(shown(path)))
+        .collect();
+    mlua::Error::runtime(format!(
+        "require(\"{}\"): modules require each other in a loop: {}",
+        name,
+        chain.join(" -> ")
+    ))
+}
 
 /// A script file's environment: a table whose `__index` falls back to the
 /// VM globals, so scripts see all bindings while their own top-level

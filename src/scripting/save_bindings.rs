@@ -63,8 +63,8 @@ fn to_json(value: &Value, depth: usize) -> mlua::Result<Json> {
 }
 
 /// JSON back into Lua: lists become sequences, objects tables with string
-/// keys; integers stay integers.
-fn to_lua(lua: &Lua, json: &Json) -> mlua::Result<Value> {
+/// keys, null nil; integers stay integers.
+pub(super) fn to_lua(lua: &Lua, json: &Json) -> mlua::Result<Value> {
     Ok(match json {
         Json::Null => Value::Nil,
         Json::Bool(b) => Value::Boolean(*b),

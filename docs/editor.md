@@ -389,6 +389,9 @@ machine (its `animator` attribute's file; see
 ## Script editor (Editor tab)
 
 - Lua syntax highlighting, line numbers, Ln/Col, live syntax checking.
+- Data files (`load_json`, `load_text`) open from the file browser too
+  (`TextKind`): `.json` highlighted and checked as JSON, `.txt` and `.csv`
+  as plain text, without breakpoints or a template.
 - Engine API palette (📖 API): every binding with its signature and doc; click
   to insert at the cursor.
 - Empty files offer a template with `init`, `update`, `on_collision` and
@@ -466,6 +469,8 @@ game playing with the Debugger, and the script editor there as PNG files.
 - Grid settings (snapping, size) aren't saved: every session starts with
   snapping on and 32 px cells.
 - `rfd` file dialogs block the UI while open.
+- Files can't be made in the editor: scripts, modules and data files are
+  made elsewhere (or imported) and show up in the file browser.
 - The editor and the runtime each own a `RenderEngine`, so images are decoded
   and uploaded twice.
 - The file tree is rescanned on the UI thread every 2 seconds.

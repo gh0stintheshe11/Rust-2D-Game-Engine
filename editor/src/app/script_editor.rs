@@ -7,7 +7,51 @@ use super::EditorApp;
 use eframe::egui;
 use rust_2d_game_engine::logger::LOGGER;
 use rust_2d_game_engine::scripting::check_syntax;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// What the script editor makes of a file it opens, by its extension: Lua
+/// scripts are checked as Lua and can have breakpoints; a game's data files
+/// (`load_json`, `load_text`) are checked as JSON, or not at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextKind {
+    Lua,
+    Json,
+    Plain,
+}
+
+impl TextKind {
+    /// The kind of a file the script editor opens (any case of extension);
+    /// `None` for files it doesn't.
+    pub(crate) fn of(path: &Path) -> Option<TextKind> {
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        match extension.as_str() {
+            "lua" => Some(TextKind::Lua),
+            "json" => Some(TextKind::Json),
+            "txt" | "csv" => Some(TextKind::Plain),
+            _ => None,
+        }
+    }
+
+    /// What's wrong with `text` as this kind of file, if anything.
+    fn check(self, text: &str) -> Option<String> {
+        match self {
+            TextKind::Lua => check_syntax(text),
+            TextKind::Json => serde_json::from_str::<serde_json::Value>(text)
+                .err()
+                .map(|e| format!("Invalid JSON: {}", e)),
+            TextKind::Plain => None,
+        }
+    }
+
+    /// The syntax highlighting's language.
+    fn language(self) -> &'static str {
+        match self {
+            TextKind::Lua => "lua",
+            TextKind::Json => "json",
+            TextKind::Plain => "txt",
+        }
+    }
+}
 
 /// One palette entry: (label, snippet, doc).
 type ApiEntry = (&'static str, &'static str, &'static str);
@@ -746,6 +790,26 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
         )],
     ),
     (
+        "Modules and data",
+        &[
+            (
+                "require",
+                "local util = require(\"util\")",
+                "Code scripts share: runs assets/scripts/util.lua once (\"enemies.ai\" is enemies/ai.lua) and gives what it returns, else its top-level variables",
+            ),
+            (
+                "load_json",
+                "local items = load_json(\"assets/data/items.json\")",
+                "A JSON file in the project's assets, as Lua tables (null is nil); read every call, so keep what it gives",
+            ),
+            (
+                "load_text",
+                "local text = load_text(\"assets/data/dialogue.txt\")",
+                "A text file in the project's assets, as a string; read every call",
+            ),
+        ],
+    ),
+    (
         "Game flow",
         &[
             (
@@ -827,6 +891,19 @@ fn editor_id() -> egui::Id {
 }
 
 impl EditorApp {
+    /// The kind of the open file (Lua when none is open).
+    fn edited_kind(&self) -> TextKind {
+        self.current_edited_file
+            .as_deref()
+            .and_then(TextKind::of)
+            .unwrap_or(TextKind::Lua)
+    }
+
+    /// Check the buffer as the open file's kind, for the status bar.
+    pub(super) fn check_editor_content(&mut self) {
+        self.syntax_error = self.edited_kind().check(&self.editor_content);
+    }
+
     /// Write the editor buffer to its file if it has unsaved changes.
     /// Returns false if there were changes and they couldn't be written
     /// (the buffer stays dirty).
@@ -862,9 +939,9 @@ impl EditorApp {
         }
         match std::fs::read_to_string(&path) {
             Ok(content) => {
-                self.syntax_error = check_syntax(&content);
                 self.editor_content = content;
                 self.current_edited_file = Some(path);
+                self.check_editor_content();
                 self.editor_dirty = false;
                 self.reset_editor_cursor = true;
             }
@@ -918,7 +995,7 @@ impl EditorApp {
 
         self.editor_content.insert_str(byte_index, text);
         self.editor_dirty = true;
-        self.syntax_error = check_syntax(&self.editor_content);
+        self.check_editor_content();
 
         // Place the cursor after the inserted snippet
         let new_cursor =
@@ -960,8 +1037,10 @@ impl EditorApp {
             ui.ctx()
                 .memory_mut(|memory| memory.request_focus(editor_id()));
         }
-        // F9: a breakpoint on the cursor's line, or none
-        if ui.input(|i| i.key_pressed(egui::Key::F9))
+        // F9: a breakpoint on the cursor's line, or none (in a script)
+        let kind = self.edited_kind();
+        if kind == TextKind::Lua
+            && ui.input(|i| i.key_pressed(egui::Key::F9))
             && let Some(file) = self.current_edited_file.clone()
             && let Some(state) = egui::text_edit::TextEditState::load(ui.ctx(), editor_id())
             && let Some(range) = state.cursor.char_range()
@@ -1029,15 +1108,18 @@ impl EditorApp {
             });
         });
 
-        // Empty file: offer the lifecycle template
-        if self.current_edited_file.is_some() && self.editor_content.trim().is_empty() {
+        // Empty script: offer the lifecycle template
+        if kind == TextKind::Lua
+            && self.current_edited_file.is_some()
+            && self.editor_content.trim().is_empty()
+        {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.weak("Empty script —");
                 if ui.link("insert the lifecycle template").clicked() {
                     self.editor_content = SCRIPT_TEMPLATE.to_string();
                     self.editor_dirty = true;
-                    self.syntax_error = check_syntax(&self.editor_content);
+                    self.check_editor_content();
                 }
             });
         }
@@ -1062,7 +1144,7 @@ impl EditorApp {
                 ui.style(),
                 &theme,
                 text.as_str(),
-                "lua",
+                kind.language(),
             );
             layout_job.wrap.max_width = wrap_width;
             ui.fonts_mut(|f| f.layout_job(layout_job))
@@ -1085,11 +1167,16 @@ impl EditorApp {
             .show(ui, |ui| {
                 ui.horizontal_top(|ui| {
                     // Line number gutter (same monospace metrics as the
-                    // code): a click on a number sets or removes a
-                    // breakpoint there, a red dot
+                    // code): in a script, a click on a number sets or
+                    // removes a breakpoint there, a red dot
+                    let sense = if kind == TextKind::Lua {
+                        egui::Sense::click()
+                    } else {
+                        egui::Sense::hover()
+                    };
                     let (gutter, clicked) = ui.allocate_exact_size(
                         egui::vec2(gutter_width + 12.0, row_height * line_count as f32),
-                        egui::Sense::click(),
+                        sense,
                     );
                     let painter = ui.painter_at(gutter);
                     let font = egui::TextStyle::Monospace.resolve(ui.style());
@@ -1122,7 +1209,9 @@ impl EditorApp {
                             self.toggle_breakpoint(file, line);
                         }
                     }
-                    clicked.on_hover_text("Click a line's number: the game pauses after a frame that reaches it (F9 on the cursor's line)");
+                    if kind == TextKind::Lua {
+                        clicked.on_hover_text("Click a line's number: the game pauses after a frame that reaches it (F9 on the cursor's line)");
+                    }
 
                     let response = ui.add_sized(
                         egui::vec2(
@@ -1141,7 +1230,7 @@ impl EditorApp {
                     // focus loss, or when switching files/views
                     if response.changed() {
                         self.editor_dirty = true;
-                        self.syntax_error = check_syntax(&self.editor_content);
+                        self.check_editor_content();
                     }
                     if response.lost_focus() {
                         self.save_editor_if_dirty();

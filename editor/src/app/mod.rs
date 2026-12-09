@@ -24,6 +24,7 @@ mod console;
 mod exit;
 mod gizmos;
 mod script_editor;
+pub(crate) use script_editor::TextKind;
 mod viewport;
 
 pub struct EditorApp {
@@ -692,6 +693,44 @@ mod tests {
         app.open_script(second.clone());
         assert_eq!(std::fs::read_to_string(&first).unwrap(), "-- edited");
         assert_eq!(app.editor_content, "-- second");
+        run_frames(&mut app, &ctx, 1280.0, 2);
+    }
+
+    #[test]
+    fn test_data_files_open_in_the_script_editor_checked_as_json() {
+        let (_guard, ctx, mut app, project) = app_with_project();
+        let left = egui::PointerButton::Primary;
+        let data = project.join("assets").join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let items = data.join("items.json");
+        let notes = data.join("notes.txt");
+        std::fs::write(&items, "{\"sword\": 3,\n}").unwrap();
+        std::fs::write(&notes, "end end").unwrap();
+        let kind = |name: &str| TextKind::of(std::path::Path::new(name));
+        assert_eq!(kind("items.json"), Some(TextKind::Json));
+        assert_eq!(kind("table.CSV"), Some(TextKind::Plain));
+        assert_eq!(kind("hero.lua"), Some(TextKind::Lua));
+        assert_eq!(kind("hero.png"), None);
+
+        // Checked as JSON, and without breakpoints
+        app.open_script(items.clone());
+        let error = app.syntax_error.clone().expect("a trailing comma");
+        assert!(
+            error.starts_with("Invalid JSON") && error.contains("line 2"),
+            "{}",
+            error
+        );
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "2", left);
+        assert!(app.gui_state.breakpoints.is_empty());
+        app.editor_content = "{\"sword\": 3}".to_string();
+        app.check_editor_content();
+        assert_eq!(app.syntax_error, None);
+
+        // Text isn't checked at all
+        app.open_script(notes);
+        assert_eq!(app.syntax_error, None);
         run_frames(&mut app, &ctx, 1280.0, 2);
     }
 

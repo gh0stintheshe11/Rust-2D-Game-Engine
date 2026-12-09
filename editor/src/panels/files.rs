@@ -261,8 +261,8 @@ impl FileSystem {
             if response.clicked() {
                 self.selected_file = Some(file.path.clone());
                 gui_state.selected_item = SelectedItem::File(file.path.clone());
-                // Scripts open in the script editor
-                if file.path.extension().is_some_and(|e| e == "lua") {
+                // Scripts and data files open in the script editor
+                if crate::app::TextKind::of(&file.path).is_some() {
                     gui_state.open_script_request = Some(file.path.clone());
                 }
             }

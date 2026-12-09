@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use instances::{CompiledScript, InstanceKey, Runner, ScriptId};
+use instances::{CompiledScript, InstanceKey, Runner, ScriptId, chunk_file};
 use mlua::{HookTriggers, Lua, LuaOptions, StdLib, VmState};
 use uuid::Uuid;
 
@@ -27,6 +27,7 @@ mod clip_bindings;
 mod entity_bindings;
 mod input_bindings;
 mod instances;
+mod module_bindings;
 mod path_bindings;
 mod physics_bindings;
 mod render_bindings;
@@ -38,6 +39,7 @@ mod timers;
 mod ui_bindings;
 mod widgets;
 
+pub use module_bindings::{DATA_FILE_FOLDER, MODULE_FOLDER};
 pub use timers::{EASES, Ease, MAX_TIMERS};
 
 /// Fastest the game can run: `set_time_scale` takes 0 (paused) to this.
@@ -55,8 +57,8 @@ const SCRIPT_MEMORY_LIMIT: usize = 256 * 1024 * 1024;
 const TIME_CHECK_INTERVAL: u32 = 10_000;
 
 /// Standard libraries available to scripts. Notably absent: `io`,
-/// `package`/`require` and `debug`; `os` is reduced to its clock functions
-/// by [`SANDBOX_PRELUDE`].
+/// `package` (the engine's own `require` loads the project's modules) and
+/// `debug`; `os` is reduced to its clock functions by [`SANDBOX_PRELUDE`].
 fn script_libs() -> StdLib {
     StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8 | StdLib::COROUTINE | StdLib::OS
 }
@@ -297,7 +299,7 @@ impl Breakpoints {
         let Some(files) = self.lines.get(&line) else {
             return;
         };
-        let Some(source) = debug.source().source.map(|source| source.into_owned()) else {
+        let Some(source) = debug.source().source.map(|source| chunk_file(&source)) else {
             return;
         };
         if !files.contains(&source) {
@@ -311,7 +313,7 @@ impl Breakpoints {
                         function: frame.names().name.map(|name| name.into_owned()),
                         source: source
                             .source
-                            .map_or_else(String::new, |source| source.into_owned()),
+                            .map_or_else(String::new, |source| chunk_file(&source)),
                         line: frame.current_line(),
                         defined: source.line_defined,
                     }
@@ -529,6 +531,7 @@ impl LuaScripting {
         self.register_camera_bindings(&scene_manager)?;
         self.register_script_bindings(&scene_manager)?;
         self.register_entity_bindings(&scene_manager, &physics_engine)?;
+        self.register_module_bindings()?;
 
         LOGGER.info("Lua scripting session started");
         Ok(())
@@ -784,7 +787,9 @@ impl LuaScripting {
         };
         self.runner.set_scene(active_scene_id);
 
-        // Each file is checked for changes once per frame
+        // Each file is checked for changes once per frame, after the
+        // modules scripts required
+        self.runner.refresh_modules();
         let scripts: Vec<(ScriptId, Option<CompiledScript>)> = files
             .iter()
             .map(|path| {

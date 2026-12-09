@@ -108,21 +108,90 @@ entity of the playing scene defines, as that script's instance (with its
   write from Rust with a protected call while the VM has a memory limit. A
   call into such a file costs about 90 ns more than into one without `self`.
 - Files are compiled once per session. Each frame the engine checks whether a
-  file changed on disk; if so it is **reloaded while the game keeps
-  running**: the previous version's variables are carried over (functions are
-  replaced), then the file's top-level code runs again; `init` doesn't run
-  again, and instances keep their `self`.
+  file, or a module it required (see [Modules and data
+  files](#modules-and-data-files)), changed on disk; if so it is **reloaded
+  while the game keeps running**: the previous version's variables are
+  carried over (functions are replaced), then the file's top-level code runs
+  again; `init` doesn't run again, and instances keep their `self`.
 - A file that fails to compile or run is reported once per change. If an
   earlier version worked, it keeps running until the file is fixed.
+- A file's code is named after the file (`@path`, Lua's mark of a file
+  name), so errors say where as `path:line:`, a long path shortened from
+  its start; breakpoints and stacks get the path back (`chunk_file`).
 - The entity list is snapshotted before scripts run, so scripts can add and
   remove entities mid-frame.
+
+## Modules and data files
+
+Code several scripts use goes in a **module**: a Lua file in the project's
+`assets/scripts` folder (`MODULE_FOLDER`) that `require` runs.
+
+```lua
+-- assets/scripts/util.lua
+local util = {}
+function util.clamp(value, low, high)
+    return math.max(low, math.min(high, value))
+end
+return util
+```
+
+```lua
+-- any script
+local util = require("util")
+local items = load_json("assets/data/items.json")
+
+function update(scene_id, entity_id)
+    local speed = util.clamp(items.boots.speed, 0, 400)
+end
+```
+
+- `require(name)` runs `assets/scripts/<name>.lua`, else
+  `assets/scripts/<name>/init.lua`: dots or slashes separate folders
+  (`"enemies.ai"` is `assets/scripts/enemies/ai.lua`), and a trailing `.lua`
+  is allowed. A name with an empty part (`..`, a leading `/`) is an error,
+  and so is a file a link takes out of the folder.
+- A module runs once per session, the first time it's required, in an
+  environment of its own like a script's (it sees every binding; its
+  top-level variables don't reach other files), without `self`: pass what
+  its functions need. Every `require` of it gets the same value: what the
+  file returns, or, when that's nothing, its environment (its top-level
+  functions and variables). It runs inside the call that required it,
+  sharing its time limit. `Runner::require` (`instances.rs`) keeps the
+  modules.
+- Modules requiring each other while they load is an error naming the loop
+  (`a.lua -> b.lua -> a.lua`). A module that fails isn't kept: the next
+  `require` runs it again.
+- Hot reload: the engine checks the modules required so far once a frame
+  (`refresh_modules`), before the scripts. The files that required a
+  changed module while loading, directly or through other modules, load
+  again as if they'd changed (each load notes the modules it required and
+  when they were modified), and their `require` runs the module again. A
+  module that breaks leaves them running as they were, reported once,
+  until it's fixed.
+
+A game's data (item tables, levels, dialogue) goes in files under the
+project's `assets` folder (`DATA_FILE_FOLDER`), which exports copy:
+
+- `load_json(path)` reads a JSON file into Lua values: objects become
+  tables with string keys, arrays lists (from 1), numbers integers or
+  floats as written, `null` nil (a hole in a list).
+- `load_text(path)` reads a file as a string (CSV, dialogue).
+- Paths are project-relative and start with `assets/`
+  (`"assets/data/items.json"`), with `/` between folders. Files elsewhere
+  (`project.epm`, `scenes/`, outside the project), or that a link takes
+  out of `assets`, can't be read. A leading byte order mark is dropped.
+- Both read the file at every call: read it once (in `init`, or at a
+  module's top level) and keep what it gives. A missing file or invalid
+  JSON is an error naming the file (and the line).
 
 ## Sandbox and limits
 
 - Available libraries: `string`, `table`, `math`, `utf8`, `coroutine`, and
   `os.clock` / `os.time` / `os.date` / `os.difftime`. There is no `io`,
-  `package`/`require`, `debug`, `dofile` or `loadfile`; `load` accepts text
-  only.
+  `package`, `debug`, `dofile` or `loadfile`; `load` accepts text only.
+  `require` is the engine's own, for the project's modules, and
+  `load_json` / `load_text` read its data files (see [Modules and data
+  files](#modules-and-data-files)).
 - `print(...)` writes to the editor console.
 - A single hook call (or a file's top-level code) is aborted after **1 second**
   (catches infinite loops, also inside coroutines), and a session's scripts may
@@ -503,6 +572,14 @@ Attributes:
 Game flow: `end_game()` ends the game; the runtime freezes on the current frame
 in the `Ended` state.
 
+Modules and data files (see [Modules and data files](#modules-and-data-files)):
+
+| Function | Notes |
+|---|---|
+| `require(name)` | The module `assets/scripts/<name>.lua` (or `<name>/init.lua`): what it returns, else its top-level variables; run once a session |
+| `load_json(path)` | A JSON file under `assets/`, as Lua values; read every call |
+| `load_text(path)` | A file under `assets/`, as a string; read every call |
+
 ## Parents and children
 
 An entity can be put under another, its parent: in the editor's hierarchy,
@@ -733,6 +810,10 @@ for live error reporting.
   the game plays.
 - `script_state` is shared by all scripts; key collisions are the script
   author's problem.
+- `require` looks in `assets/scripts` only. Tables a script made from a
+  module before it reloaded (kept in `self`, say) keep the old version's
+  functions. Data files are read whole at every call, and scripts write no
+  files but their save data.
 - `self` is set in the running instance's own file only: a function of
   another file (stored in `script_state`, say) sees its own file's `self`,
   which is `false` unless one of that file's instances is running.
