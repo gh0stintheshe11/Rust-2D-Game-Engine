@@ -2920,6 +2920,11 @@ mod tests {
             label_rect(&output, "left").is_some(),
             "the actions are listed"
         );
+        assert_eq!(
+            label_rect(&output, crate::panels::input_actions::NO_GAMEPADS_NOTE).is_some(),
+            !rust_2d_game_engine::input::GAMEPADS_BUILT_IN,
+            "said only by builds without gamepads"
+        );
 
         // A new action, named in the field at the bottom
         click_label(&mut app, &ctx, &output, "new action, e.g. jump", left);

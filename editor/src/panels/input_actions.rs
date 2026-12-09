@@ -31,6 +31,12 @@ const MOUSE_BUTTONS: [egui::PointerButton; 5] = [
     egui::PointerButton::Extra2,
 ];
 
+/// What the window says in a build that reads no gamepads (see
+/// [`GAMEPADS_BUILT_IN`](rust_2d_game_engine::input::GAMEPADS_BUILT_IN)).
+pub(crate) const NO_GAMEPADS_NOTE: &str = "This build reads no gamepads, so playing here ignores \
+     them: on Linux they need the gamepads feature (cargo run --features gamepads), whose build \
+     needs libudev-dev. Gamepad bindings still apply in builds that read gamepads.";
+
 /// Gamepads the window offers new gamepad bindings for: any, or one of the
 /// first few (for local multiplayer).
 const GAMEPAD_CHOICES: usize = 4;
@@ -128,6 +134,9 @@ impl InputActionsWindow {
                     "Named controls, which scripts read with is_action_pressed(\"jump\") and \
                      friends. Changes apply the next time the game plays.",
                 );
+                if !rust_2d_game_engine::input::GAMEPADS_BUILT_IN {
+                    ui.colored_label(ui.visuals().warn_fg_color, NO_GAMEPADS_NOTE);
+                }
                 ui.horizontal(|ui| {
                     ui.label("New gamepad bindings are for");
                     let label = |pad: Option<usize>| match pad {

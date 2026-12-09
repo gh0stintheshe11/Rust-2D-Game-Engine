@@ -44,6 +44,11 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # Gamepads on Linux (gilrs) are behind a feature
+      - name: Clippy (gamepads)
+        if: runner.os == 'Linux'
+        run: cargo clippy --workspace --all-targets --features gamepads -- -D warnings
+
       - name: Format check
         if: runner.os == 'Linux'
         run: cargo fmt --all --check

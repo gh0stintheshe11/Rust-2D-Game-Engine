@@ -135,9 +135,11 @@ over it, so a crash mid-save can't leave a truncated project behind.
   own platform, as cargo names it (`rust-2d-game-player`), next to the
   editor or in the engine checkout it was built from (`target/release` or
   `target/debug`). An editor run from a checkout without one builds it
-  (`build_player`: `cargo build --release -p rust-2d-game-player`, its
-  output in the console's Debug tab). Releases publish each platform's
-  player beside its editor.
+  (`build_player`: `cargo build --release -p rust-2d-game-player`, with
+  `--features gamepads` when the editor has that feature, see
+  [input.md](input.md#gamepads); its output in the console's Debug tab).
+  Releases publish each platform's player beside its editor, built with
+  that feature.
 - **The player** (`player::run_project`, see [runtime.md](runtime.md))
   runs the game in the `data` folder next to it, or one given on its
   command line (`rust-2d-game-player my_game/`), titled with the project's
@@ -154,3 +156,6 @@ over it, so a crash mid-save can't leave a truncated project behind.
   game's data is readable as is.
 - `import_asset` copies flat (no subfolders) and doesn't rename on
   collisions.
+- An editor run from a checkout exports with the player already built there
+  as it is: it may be older than the engine, or, on Linux, built without
+  the `gamepads` feature.

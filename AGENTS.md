@@ -34,7 +34,9 @@ cargo fmt --all --check                                # must be clean, CI enfor
 cargo bench --bench frame                              # frame-time benchmark (headless); compare before/after per-frame changes
 ```
 
-Linux system packages needed to build are listed in `README.md`. Editor UI
+Linux system packages needed to build are listed in `README.md`. On Linux,
+gamepad support is the `gamepads` feature, whose build needs `libudev-dev`;
+CI also runs clippy with `--features gamepads`. Editor UI
 code can be tested headlessly through `EditorApp::frame` (see the tests in
 `editor/src/app/mod.rs`).
 

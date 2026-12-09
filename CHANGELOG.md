@@ -353,6 +353,11 @@ versions may contain breaking changes).
 - `set_script` in scripts replaces all of an entity's scripts, and stops
   the timers and tweens of those it replaces.
 - `on_destroy` runs only for entities removed from the playing scene.
+- On Linux, gamepads are the `gamepads` cargo feature, off by default, so
+  building no longer needs `libudev-dev` (`cargo run --features gamepads`
+  reads them, and needs it). Windows and macOS builds always read
+  gamepads. A build without them says so in the Input Actions window, and
+  an editor built with the feature builds exported games' players with it.
 
 ### Fixed
 

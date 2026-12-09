@@ -7,3 +7,8 @@ publish = false
 
 [dependencies]
 rust-2d-game-engine = { path = "../.." }
+
+[features]
+# Gamepads on Linux (needs libudev-dev to build); Windows and macOS always
+# have them
+gamepads = ["rust-2d-game-engine/gamepads"]

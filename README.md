@@ -28,7 +28,7 @@ standalone executable.
 
 ```bash
 # Linux (Debian/Ubuntu) build dependencies; macOS and Windows need none
-sudo apt-get install -y build-essential pkg-config libasound2-dev libudev-dev \
+sudo apt-get install -y build-essential pkg-config libasound2-dev \
   libx11-dev libxi-dev libxcursor-dev libxrandr-dev \
   libxkbcommon-dev libgl1-mesa-dev libwayland-dev
 
@@ -36,6 +36,10 @@ git clone https://github.com/gh0stintheshe11/Rust-2D-Game-Engine
 cd Rust-2D-Game-Engine
 cargo run --release            # launches the editor
 ```
+
+On Linux, gamepads are the `gamepads` cargo feature, whose build also needs
+`libudev-dev`: `cargo run --release --features gamepads`. Windows and macOS
+builds always read gamepads.
 
 Requires Rust 1.95 or newer. Prebuilt editor binaries for Linux, Windows and
 macOS (Apple Silicon) are attached to each

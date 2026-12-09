@@ -222,7 +222,9 @@ multiplayer). Actions are added (scrolled into view), renamed (✏) and
 removed (🗑); an action with a stick or trigger has a threshold, how far
 it's pushed to press the action. Changes are saved to `project.epm` at once
 (a dragged threshold when the drag ends) and reach the game the next time
-it plays.
+it plays. A build that reads no gamepads (on Linux, one without the
+`gamepads` feature, see [input.md](input.md#gamepads)) says so at the top
+of the window; gamepad bindings can still be added.
 
 Project → Display Settings… edits the game's display settings (see
 [project.md](project.md#layout)): the size its window opens at (the camera

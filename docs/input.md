@@ -82,8 +82,15 @@ message in the console, where the system has no gamepad support or its
 devices can't be read), and `poll()` returns the events since the last call,
 announcing the pads already connected the first time. Stick Y axes are
 flipped to point down, analog triggers become the trigger axes, and d-pads
-reported as axes become d-pad buttons. Building on Linux needs libudev's
-development files (`libudev-dev` on Debian and Ubuntu).
+reported as axes become d-pad buttons.
+
+Windows and macOS builds always have it. On Linux, gilrs reads pads through
+udev, and building it needs libudev's development files (`libudev-dev` on
+Debian and Ubuntu), so there it comes with the engine's `gamepads` cargo
+feature, which the editor, the player and the demos pass on (`cargo run
+--features gamepads`). Without, `GamepadBackend` is a stand-in whose
+`open()` returns `None`, saying so in the console. `GAMEPADS_BUILT_IN`
+tells which a build has.
 
 ## Input actions
 
@@ -165,4 +172,4 @@ spaces around them.
   Delete), and an input method's text shows once it's committed, not while
   it's composed.
 - Input actions: a binding is one key or button, without modifiers (no `Ctrl+S`), and an action's strength is its strongest binding's, not a sum. Button focus in the game UI (arrow keys, Tab, Enter, the d-pad, A) uses fixed keys and buttons rather than actions. `just_pressed_binding` reports gamepad bindings for any gamepad.
-- Gamepads: no rumble, and pads are renumbered when one disconnects (the later ones move up). Analog buttons other than the triggers read as pressed or not, and pads gilrs has no mapping for may report their triggers on axes the engine ignores. Gamepads are read even while the window isn't focused.
+- Gamepads: on Linux, only builds with the `gamepads` feature read them. No rumble, and pads are renumbered when one disconnects (the later ones move up). Analog buttons other than the triggers read as pressed or not, and pads gilrs has no mapping for may report their triggers on axes the engine ignores. Gamepads are read even while the window isn't focused.

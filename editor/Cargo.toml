@@ -19,5 +19,10 @@ rfd = "0.18"
 serde_json = "1.0"
 strip-ansi-escapes = "0.2.1"
 
+[features]
+# Gamepads on Linux (needs libudev-dev to build); Windows and macOS always
+# have them
+gamepads = ["rust-2d-game-engine/gamepads"]
+
 [dev-dependencies]
 tempfile.workspace = true

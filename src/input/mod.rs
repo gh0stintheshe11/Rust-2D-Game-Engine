@@ -5,7 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 mod actions;
 mod gamepad;
+#[cfg(any(feature = "gamepads", not(target_os = "linux")))]
 mod gamepad_backend;
+#[cfg(all(target_os = "linux", not(feature = "gamepads")))]
+mod no_gamepads;
 
 pub use actions::{
     ACTION_PRESS_THRESHOLD, ActionState, AxisDirection, InputActions, InputBinding,
@@ -16,7 +19,16 @@ pub use gamepad::{
     GAMEPAD_AXES, GAMEPAD_BUTTONS, GamepadAxis, GamepadButton, GamepadEvent, STICK_DEADZONE,
     TRIGGER_DEADZONE, parse_gamepad_axis, parse_gamepad_button,
 };
+#[cfg(any(feature = "gamepads", not(target_os = "linux")))]
 pub use gamepad_backend::GamepadBackend;
+#[cfg(all(target_os = "linux", not(feature = "gamepads")))]
+pub use no_gamepads::GamepadBackend;
+
+/// Whether this build reads the system's gamepads: on Windows and macOS
+/// always, on Linux with the `gamepads` feature (gilrs reads them through
+/// udev there, so building it needs libudev-dev). Without, the
+/// [`GamepadBackend`] reads none.
+pub const GAMEPADS_BUILT_IN: bool = cfg!(any(feature = "gamepads", not(target_os = "linux")));
 
 /// Which parts of a frame's input belong to the game (see
 /// [`InputHandler::handle_input_with`]). An embedder such as the editor

@@ -87,8 +87,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
+      # The feature brings gamepads to Linux builds; the others always have them
       - name: Build
-        run: cargo build --release -p rust-2d-game-editor -p rust-2d-game-player
+        run: cargo build --release -p rust-2d-game-editor -p rust-2d-game-player --features gamepads
 
       - name: Stage artifacts
         shell: bash

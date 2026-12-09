@@ -1,5 +1,6 @@
 //! The system's gamepads, read through gilrs and turned into
-//! [`GamepadEvent`]s.
+//! [`GamepadEvent`]s. Built on Windows and macOS, and on Linux with the
+//! `gamepads` feature (see [`GAMEPADS_BUILT_IN`](super::GAMEPADS_BUILT_IN)).
 
 use super::{GamepadAxis, GamepadButton, GamepadEvent};
 use crate::logger::LOGGER;

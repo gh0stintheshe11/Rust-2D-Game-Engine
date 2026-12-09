@@ -133,24 +133,27 @@ pub fn engine_checkout() -> Option<PathBuf> {
 /// Build the player for this computer with cargo, in the engine checkout
 /// the editor was built from (an editor run from a checkout, with no
 /// player next to it): its output goes to the console's Debug tab. Returns
-/// where the player is.
+/// where the player is. It reads gamepads when the editor does (on Linux,
+/// both are built with the `gamepads` feature).
 pub fn build_player() -> Result<PathBuf, String> {
     let checkout = engine_checkout()
         .ok_or("No player was found next to the editor, nor an engine checkout")?;
     let platform = Platform::current().ok_or("Games can't be exported on this computer")?;
     LOGGER.info("Building the player (once): see the console's Debug tab");
-    let mut child = spawn_cargo(
-        &[
-            "build",
-            "--release",
-            "--color=always",
-            "-p",
-            PLAYER,
-            "--manifest-path",
-            &checkout.join("Cargo.toml").to_string_lossy(),
-        ],
-        &checkout,
-    )?;
+    let manifest = checkout.join("Cargo.toml").to_string_lossy().into_owned();
+    let mut args = vec![
+        "build",
+        "--release",
+        "--color=always",
+        "-p",
+        PLAYER,
+        "--manifest-path",
+        &manifest,
+    ];
+    if cfg!(feature = "gamepads") {
+        args.extend(["--features", "gamepads"]);
+    }
+    let mut child = spawn_cargo(&args, &checkout)?;
     let stdout = child.stdout.take().map(|out| forward_lines(out, false));
     let stderr = child.stderr.take().map(|err| forward_lines(err, true));
     let status = child
