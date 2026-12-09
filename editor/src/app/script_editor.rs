@@ -178,6 +178,11 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
                 "First collider on the segment: {id, x, y, distance, normal_x, normal_y} or nil; skips sensors and entity_id",
             ),
             (
+                "find_path",
+                "local path = find_path(scene_id, x, y, goal_x, goal_y, {ignore = entity_id, corners = true})",
+                "The shortest way there through cells no collider blocks (or a tilemap's: {tilemap = id}): a list of {x, y} cell middles, or nil; options tilemap, cell (32), diagonal (true), max_cells, ignore, corners",
+            ),
+            (
                 "query_circle",
                 "query_circle(x, y, 120, {tag = \"enemy\", exclude = entity_id})",
                 "Ids of the entities whose colliders overlap the circle, nearest first; options sensors, exclude, tag",

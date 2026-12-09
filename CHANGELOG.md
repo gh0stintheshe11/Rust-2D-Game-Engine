@@ -213,6 +213,13 @@ versions may contain breaking changes).
   values at the playhead, easing, events, its length and looping, played
   and scrubbed in the viewport; edits are saved at once, and a game
   playing the clip picks them up.
+- Pathfinding: `find_path(scene_id, from_x, from_y, to_x, to_y [,
+  options])` gives scripts the shortest way between two places as a list
+  of points, by A* over a tilemap's cells (empty and passable tiles) or
+  over cells of `cell` units no collider blocks (but sensors and those
+  `ignore`d), four ways or eight without cutting corners, every cell's
+  middle or only where it turns; `max_cells` bounds the search. Rust code
+  uses `pathfinding::find_path` with any grid.
 - UI elements, placed in the editor: an entity whose `ui` attribute is
   `panel`, `label`, `button`, `image` or `bar` is drawn as the game's UI,
   in the camera frame (its `x` / `y` from the frame's corner, or a UI

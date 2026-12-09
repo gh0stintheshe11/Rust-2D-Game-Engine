@@ -13,12 +13,14 @@
 //! | [`player`] | Standalone game window used by exported games |
 //! | [`project`] | Project files: metadata and scene (de)serialization |
 //! | [`logger`] | In-memory log shown in the editor console |
+//! | [`pathfinding`] | A* paths on grids (tilemaps, cells colliders block) |
 
 pub mod animation;
 pub mod audio;
 mod fast_hash;
 pub mod input;
 pub mod logger;
+pub mod pathfinding;
 pub mod physics;
 pub mod player;
 pub mod project;

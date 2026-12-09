@@ -2108,6 +2108,110 @@ mod session_tests {
     }
 
     #[test]
+    fn test_find_path_goes_around_walls() {
+        use rust_2d_game_engine::scene::{AttributeValue, TileCollision, Tilemap};
+
+        let mut session = setup("find_path");
+        // A tilemap at (100, 0), 16 px tiles: a room six by four of
+        // passable grass (2), a solid wall (1) down column 3 but its
+        // bottom row
+        let map_id = {
+            let mut manager = session.scene_manager.borrow_mut();
+            let scene = manager.get_scene_mut(session.scene_id).unwrap();
+            let id = scene.create_entity("map").unwrap();
+            let mut map = Tilemap::new("tiles.png".into(), (16, 16));
+            for column in 0..6 {
+                for row in 0..4 {
+                    let tile = if column == 3 && row < 3 { 1 } else { 2 };
+                    map.set(column, row, Some(tile)).unwrap();
+                }
+            }
+            map.set_tile_collision(2, TileCollision::Passable);
+            let entity = scene.get_entity_mut(id).unwrap();
+            entity.set_position(100.0, 0.0, 0.0).unwrap();
+            entity.tilemap = Some(Box::new(map));
+            id
+        };
+        // A wall body at x 64 to 96, from y -64 to 64 (cells of 32: column
+        // 2, rows -2 to 1; the grid has no edges, so the shortest way goes
+        // under it), and a sensor (a coin) where another way goes
+        let wall = sized_body(&session, "wall", (64.0, -64.0), (32.0, 128.0), false, false);
+        sized_body(&session, "coin", (100.0, 300.0), (32.0, 32.0), false, true);
+        // Queries see the bodies once physics has stepped, as in a game
+        run_frame(&mut session);
+        let lua = session.lua.lua();
+        let globals = lua.globals();
+        globals.set("SCENE", session.scene_id.to_string()).unwrap();
+        globals.set("MAP", map_id.to_string()).unwrap();
+        globals.set("WALL", wall.to_string()).unwrap();
+
+        let results: String = lua
+            .load(
+                r#"
+                local function show(path)
+                    if not path then return "nil" end
+                    local parts = {}
+                    for _, point in ipairs(path) do
+                        parts[#parts + 1] = string.format("%g,%g", point.x, point.y)
+                    end
+                    return table.concat(parts, " ")
+                end
+                -- On the tilemap, four ways: down to the gap and up again
+                local way = find_path(SCENE, 108, 8, 188, 8, {tilemap = MAP, diagonal = false})
+                local blocked = false
+                for _, point in ipairs(way) do
+                    if point.x == 156 and point.y < 56 then blocked = true end
+                end
+                -- Only where it turns: straight runs between them
+                local corners = find_path(SCENE, 108, 8, 188, 8, {tilemap = MAP, diagonal = false, corners = true})
+                local straight = true
+                for i = 2, #corners do
+                    local a, b = corners[i - 1], corners[i]
+                    if a.x ~= b.x and a.y ~= b.y then straight = false end
+                end
+                return table.concat({
+                    #way, show({way[1], way[#way]}), tostring(blocked),
+                    tostring(#corners < #way and straight),
+                    show({corners[1], corners[#corners]}),
+                    show(find_path(SCENE, 108, 8, 300, 8, {tilemap = MAP})),
+                    -- Among colliders: around the wall body, or through it
+                    -- when ignored; sensors don't block
+                    #find_path(SCENE, 16, 16, 176, 16),
+                    #find_path(SCENE, 16, 16, 176, 16, {ignore = WALL}),
+                    #find_path(SCENE, 16, 316, 176, 316, {diagonal = false}),
+                    show(find_path(SCENE, 16, 16, 80, 16)),
+                }, " | ")
+                "#,
+            )
+            .eval()
+            .unwrap();
+        assert_eq!(
+            results, "12 | 108,8 188,8 | false | true | 108,8 188,8 | nil | 7 | 6 | 6 | nil",
+            "{}",
+            results
+        );
+
+        // Wrong options are errors
+        for (code, problem) in [
+            (
+                "find_path(SCENE, 0, 0, 1, 1, {cel = 8})",
+                "unknown option 'cel'",
+            ),
+            ("find_path(SCENE, 0, 0, 1, 1, {cell = 0})", "at least 1"),
+            (
+                "find_path(SCENE, 0, 0, 1, 1, {tilemap = WALL})",
+                "isn't a tilemap",
+            ),
+            ("find_path(SCENE, 0, 0, 1, 1, {ignore = 3})", "entity id"),
+            ("find_path(SCENE, 0/0, 0, 1, 1)", "numbers"),
+        ] {
+            let error = lua.load(code).exec().unwrap_err().to_string();
+            assert!(error.contains(problem), "{}: {}", code, error);
+        }
+        let _ = AttributeValue::Boolean(true);
+    }
+
+    #[test]
     fn test_tilemap_bindings() {
         use rust_2d_game_engine::scene::{PhysicsProperties, Tilemap};
 

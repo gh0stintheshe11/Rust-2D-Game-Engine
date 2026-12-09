@@ -27,6 +27,7 @@ mod clip_bindings;
 mod entity_bindings;
 mod input_bindings;
 mod instances;
+mod path_bindings;
 mod physics_bindings;
 mod render_bindings;
 mod save_bindings;
@@ -513,6 +514,7 @@ impl LuaScripting {
         globals.set("get_time_scale", get_time_scale)?;
 
         self.register_physics_bindings(&physics_engine, &scene_manager)?;
+        self.register_path_bindings(&physics_engine, &scene_manager)?;
         self.register_input_bindings(&input_handler)?;
         self.register_scene_bindings(&scene_manager, &physics_engine)?;
         self.register_tilemap_bindings(&scene_manager, &physics_engine)?;
