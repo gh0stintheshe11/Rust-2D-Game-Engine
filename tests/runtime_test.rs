@@ -1679,6 +1679,12 @@ fn test_dropdowns_choose_from_a_list_over_the_others() {
         .iter()
         .position(|item| matches!(item, HudItem::Label(label) if label.text == "Medium"));
     assert!(medium > button && button.is_some(), "{:?}", hud);
+    // ...on an opaque background: the button doesn't show through
+    let list = hud.iter().find_map(|item| match item {
+        HudItem::Rect(rect) if rect.position == (100.0, 90.0) => Some(rect.color),
+        _ => None,
+    });
+    assert_eq!(list.map(|color| color.a()), Some(255), "{:?}", hud);
 
     // The pointer on the list is the dropdown's: the button under its
     // second row isn't focused or clicked

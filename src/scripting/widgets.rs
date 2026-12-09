@@ -1520,9 +1520,11 @@ impl LuaScripting {
                 }
                 drop(hud);
                 if open {
-                    // Over everything else drawn this frame, the rows in view
+                    // Over everything else drawn this frame, the rows in view,
+                    // on their background made opaque: what's under it doesn't
+                    // show through
                     let mut popup = vec![
-                        rect(list, look.background, look.radius, look.outline),
+                        rect(list, look.background.to_opaque(), look.radius, look.outline),
                         HudItem::Clip(Some(HudClip {
                             position: list.0,
                             size: list.1,

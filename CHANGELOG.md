@@ -166,8 +166,8 @@ versions may contain breaking changes).
   `get_joint`). The editor draws where each goes, and the collider debug
   view the joints of the running game.
 - Game UI widgets for menus and settings screens: `slider`, `checkbox`,
-  `dropdown` (its list opens over everything, scrolls when long, and keeps
-  the pointer from the widgets under it), `list` (scrolled by the wheel;
+  `dropdown` (its list opens over everything, opaque, scrolls when long,
+  and keeps the pointer from the widgets under it), `list` (scrolled by the wheel;
   only the rows in view are read, so long lists are cheap) and `label`,
   beside `button` and `text_field`. Each returns its value and whether the
   player changed it, and works with the mouse, the keyboard and gamepads:
