@@ -3,7 +3,9 @@
 //! All state lives in attributes, so animations survive script reloads, show
 //! up in the Inspector, and can be driven by scripts and the editor alike:
 //!
-//! - `animation` (String): the frames to play, e.g. `"0-3"` or `"0,1,2,1"`
+//! - `animation` (String): the frames to play, e.g. `"0-3"` or `"0,1,2,1"`,
+//!   or, for an entity with an atlas, one of its tags (`"run"`): its frames,
+//!   each for as long as the atlas says
 //! - `animation_fps` (Float, default 10) and `animation_loop` (Boolean,
 //!   default true)
 //! - `animation_time` (Float): seconds since the animation started; created
@@ -84,18 +86,26 @@ pub fn advance_animations(scene: &mut Scene, dt: f32) -> Vec<String> {
         else {
             continue;
         };
-        let frames = match parse_frames(spec) {
-            Ok(frames) => frames,
-            Err(e) => {
-                problems.push(format!("Entity '{}': {}", entity.name, e));
-                continue;
-            }
-        };
-
         let fps = entity
             .get_float("animation_fps")
             .filter(|fps| fps.is_finite() && *fps > 0.0)
             .unwrap_or(DEFAULT_ANIMATION_FPS);
+        let frames = match parse_frames(spec) {
+            Ok(frames) => frames,
+            Err(e) => {
+                // A tag of the entity's atlas, then
+                match tag_frames(entity, spec.trim(), fps) {
+                    Some(frames) => {
+                        play_timed(entity, &frames, dt);
+                        continue;
+                    }
+                    None => {
+                        problems.push(format!("Entity '{}': {}", entity.name, e));
+                        continue;
+                    }
+                }
+            }
+        };
         let looping = entity.get_bool("animation_loop").unwrap_or(true);
         let mut time = entity
             .get_float("animation_time")
@@ -120,6 +130,53 @@ pub fn advance_animations(scene: &mut Scene, dt: f32) -> Vec<String> {
         set_frame(entity, frames[index]);
     }
     problems
+}
+
+/// The frames of a tag of an entity's atlas, each with the seconds it
+/// shows: the atlas's, or `1 / fps` without.
+fn tag_frames(entity: &Entity, name: &str, fps: f32) -> Option<Vec<(u32, f32)>> {
+    let atlas = super::atlas::entity_atlas(entity)?.ok()?;
+    let tag = atlas.tag(name)?;
+    let frames = atlas
+        .tag_frames(tag)
+        .into_iter()
+        .map(|index| {
+            let duration = atlas.frames[index].duration.unwrap_or(1.0 / fps);
+            (index as u32, duration)
+        })
+        .collect();
+    Some(frames)
+}
+
+/// Play frames each shown for its own time: `animation_time` moves on by
+/// `dt`, and `frame` is the frame then (wrapping around, or held at the
+/// last, as `animation_loop` says).
+fn play_timed(entity: &mut Entity, frames: &[(u32, f32)], dt: f32) {
+    let Some(last) = frames.last() else {
+        return;
+    };
+    let looping = entity.get_bool("animation_loop").unwrap_or(true);
+    let cycle: f32 = frames.iter().map(|(_, duration)| duration).sum();
+    let mut time = entity
+        .get_float("animation_time")
+        .filter(|time| time.is_finite())
+        .unwrap_or(0.0)
+        .max(0.0)
+        + dt.max(0.0);
+    if looping && cycle > 0.0 {
+        time %= cycle;
+    }
+    let mut elapsed = 0.0;
+    let frame = frames
+        .iter()
+        .find(|(_, duration)| {
+            elapsed += duration;
+            time < elapsed
+        })
+        .unwrap_or(last)
+        .0;
+    let _ = entity.set_or_create_attribute("animation_time", AttributeValue::Float(time));
+    set_frame(entity, frame);
 }
 
 /// Write the `frame` attribute, keeping its type if it exists (the Inspector

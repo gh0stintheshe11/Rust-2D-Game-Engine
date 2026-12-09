@@ -302,7 +302,8 @@ impl LuaScripting {
         globals.set("emit_particles", emit_particles)?;
 
         // play_animation(scene_id, entity_id, frames [, {fps = 10, loop = true, restart = false}]):
-        // play sprite sheet frames ("0-3", "0,1,2,1"). Starts over when the
+        // play sprite sheet frames ("0-3", "0,1,2,1"), or a tag of the
+        // entity's atlas ("run"). Starts over when the
         // frames differ from the current animation (or with restart = true),
         // so calling it every frame keeps the animation running. Creates the
         // animation attributes the entity doesn't have.
@@ -316,7 +317,7 @@ impl LuaScripting {
                 Option<Table>,
             )| {
                 let options = animation_options(options.as_ref())?;
-                parse_frames(&frames).map_err(play_animation_error)?;
+                let parsed = parse_frames(&frames);
                 let scene_uuid = parse_uuid(&scene_id, "scene")?;
                 let entity_uuid = parse_uuid(&entity_id, "entity")?;
 
@@ -328,6 +329,19 @@ impl LuaScripting {
                     })?
                     .get_entity_mut(entity_uuid)
                     .map_err(play_animation_error)?;
+                // Frame numbers, or a tag of the entity's atlas
+                if let Err(problem) = parsed {
+                    let tag = match crate::render::atlas::entity_atlas(entity) {
+                        Some(Ok(atlas)) => atlas.tag(frames.trim()).is_some(),
+                        _ => false,
+                    };
+                    if !tag {
+                        return Err(play_animation_error(format!(
+                            "{} (nor a tag of the entity's atlas)",
+                            problem
+                        )));
+                    }
+                }
 
                 let restart =
                     options.restart || entity.get_string("animation") != Some(frames.as_str());

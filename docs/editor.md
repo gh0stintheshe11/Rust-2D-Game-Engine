@@ -75,7 +75,8 @@ Save failures are reported in the console.
   entities under it go too.
 - **Assets** dragged from the file browser onto an entity of the hierarchy
   are attached to it (`GuiState::attach_asset`: an image, its sprite if it
-  had none; a sound; a script it then runs), and an image dropped on a
+  had none; a sound; a script it then runs; an atlas, which it then shows:
+  `project::use_atlas`), and an image dropped on a
   scene becomes a sprite in the middle of its camera frame
   (`GuiState::add_sprite`); one undo step each. Drop targets take only the
   payload they want (`panels::dropped`), so an entity and an asset can
@@ -167,6 +168,16 @@ Save failures are reported in the console.
   drag that began before, like the one that selected the tilemap, still
   moves it), right-drag still pans, and Esc ends paint mode. See
   [scene.md](scene.md#tilemaps).
+- **Atlases** (see [render.md](render.md#texture-atlases)): Import →
+  Import Atlas (or a `.json` dragged onto the window) copies a packer's
+  JSON into `assets/images/` with the image it names, which must be beside
+  it. The inspector of an entity with an `atlas` attribute (the Atlas
+  sprite preset) has an Atlas section: the atlas file, chosen among the
+  project's JSON files that read as atlases (it becomes the entity's
+  `atlas`, and its image the entity's first image), its frames as
+  thumbnails, the one shown outlined, a click on another showing it (by
+  `frame_name` when the entity names its frames, else by number), and its
+  tags, a click on one making it the entity's `animation` (again, none).
 - **Particles**: an emitter (see [render.md](render.md#particles)) shows as
   an orange ring in the viewport, where it can be clicked and dragged; while
   it's selected, it previews its particles, and the viewport keeps
@@ -176,7 +187,8 @@ Save failures are reported in the console.
   body, trigger zone, collision layers, collider size, circle and rounded
   colliders, gravity scale, gravity field, and joints: hinge, slider, rope,
   spring, weld and a joint motor), sprites (scale, rotation, mirror,
-  opacity, tint, blend mode), animation (sprite sheet, animation), effects
+  opacity, tint, blend mode), animation (sprite sheet, atlas sprite,
+  animation), effects
   (particles, light, shader) and, for the camera, lighting and
   post-processing (ambient light, bloom, color grading, pixelate, vignette,
   post shader). Attributes the entity has keep their values; presets it has

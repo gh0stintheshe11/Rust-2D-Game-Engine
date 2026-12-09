@@ -303,6 +303,13 @@ pub fn attribute_presets() -> Vec<AttributePreset> {
         ),
         preset(
             "Animation",
+            "Atlas sprite",
+            "Shows a frame of a texture atlas (a packer's JSON: choose it in the inspector), \
+             at its whole size however its transparent edges were trimmed",
+            vec![("atlas", text("")), ("frame", Integer(0))],
+        ),
+        preset(
+            "Animation",
             "Animation",
             "Plays sprite sheet frames (\"0-3\") while the game runs",
             vec![

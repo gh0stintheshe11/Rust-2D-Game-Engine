@@ -364,6 +364,133 @@ fn test_sprite_sheet_frames() {
 }
 
 #[test]
+fn test_atlas_frames_are_drawn_where_they_go_untrimmed() {
+    let mut renderer = RenderEngine::new();
+    renderer.update_viewport_size(800.0, 600.0);
+    let dir = tempfile::tempdir().unwrap();
+    // A 64 x 16 image: an idle frame, a jump frame trimmed to 10 x 12 at
+    // (2, 4) of its 16 x 16, a landing frame; "air" plays the last two
+    image::RgbaImage::new(64, 16)
+        .save(dir.path().join("hero.png"))
+        .unwrap();
+    let atlas = dir.path().join("hero.json");
+    std::fs::write(
+        &atlas,
+        r#"{"frames": {
+            "idle": {"frame": {"x": 0, "y": 0, "w": 16, "h": 16}},
+            "jump": {"frame": {"x": 16, "y": 0, "w": 10, "h": 12},
+                "spriteSourceSize": {"x": 2, "y": 4, "w": 10, "h": 12},
+                "sourceSize": {"w": 16, "h": 16}, "duration": 200},
+            "land": {"frame": {"x": 32, "y": 0, "w": 16, "h": 16}, "duration": 100}
+        }, "meta": {"image": "hero.png", "frameTags": [{"name": "air", "from": 1, "to": 2}]}}"#,
+    )
+    .unwrap();
+    let mut scene = Scene::new("atlas").unwrap();
+    let id = sprite(
+        &mut scene,
+        "hero",
+        dir.path().join("hero.png"),
+        (100.0, 50.0, 0.0),
+    );
+    let set = |scene: &mut Scene, name: &str, value: AttributeValue| {
+        scene
+            .get_entity_mut(id)
+            .unwrap()
+            .set_or_create_attribute(name, value)
+            .unwrap();
+    };
+    set(
+        &mut scene,
+        "atlas",
+        AttributeValue::String(atlas.to_string_lossy().into_owned()),
+    );
+    let entry = |renderer: &mut RenderEngine, scene: &Scene| renderer.render(scene).remove(0);
+    let close = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4;
+
+    // Frame 0 by default
+    let idle = entry(&mut renderer, &scene);
+    assert_eq!(
+        (idle.screen_pos, idle.screen_size),
+        ((100.0, 50.0), (16.0, 16.0))
+    );
+    assert_eq!((idle.uv.min.x, idle.uv.max.x), (0.0, 0.25));
+    // By name: the trimmed frame where it goes in its whole size
+    set(
+        &mut scene,
+        "frame_name",
+        AttributeValue::String("jump".into()),
+    );
+    let jump = entry(&mut renderer, &scene);
+    assert_eq!(
+        (jump.screen_pos, jump.screen_size),
+        ((102.0, 54.0), (10.0, 12.0))
+    );
+    assert_eq!((jump.uv.min.x, jump.uv.max.x), (0.25, 26.0 / 64.0));
+    assert_eq!(jump.uv.max.y, 0.75);
+    let size = rust_2d_game_engine::scene::entity_size(scene.get_entity(id).unwrap());
+    assert_eq!(
+        size,
+        Some((16.0, 16.0)),
+        "the whole frame's size, for its body"
+    );
+    // Mirrored, it goes where the mirrored frame would have it
+    set(&mut scene, "flip_x", AttributeValue::Boolean(true));
+    let flipped = entry(&mut renderer, &scene);
+    assert_eq!(flipped.screen_pos, (104.0, 54.0));
+    assert_eq!((flipped.uv.min.x, flipped.uv.max.x), (26.0 / 64.0, 0.25));
+    set(&mut scene, "flip_x", AttributeValue::Boolean(false));
+    // Turned, it turns with the whole frame, around its middle
+    set(&mut scene, "rotation", AttributeValue::Float(90.0));
+    let turned = entry(&mut renderer, &scene);
+    assert!(
+        close(turned.screen_pos, (101.0, 51.0)),
+        "{:?}",
+        turned.screen_pos
+    );
+    set(&mut scene, "rotation", AttributeValue::Float(0.0));
+
+    // A tag plays its frames, each as long as the atlas says
+    set(
+        &mut scene,
+        "frame_name",
+        AttributeValue::String(String::new()),
+    );
+    set(
+        &mut scene,
+        "animation",
+        AttributeValue::String("air".into()),
+    );
+    let frame = |scene: &mut Scene, dt: f32| {
+        assert!(rust_2d_game_engine::render::advance_animations(scene, dt).is_empty());
+        scene.get_entity(id).unwrap().get_float("frame")
+    };
+    assert_eq!(frame(&mut scene, 0.1), Some(1.0));
+    assert_eq!(frame(&mut scene, 0.15), Some(2.0));
+    assert_eq!(frame(&mut scene, 0.1), Some(1.0), "around again");
+    set(
+        &mut scene,
+        "animation",
+        AttributeValue::String("fly".into()),
+    );
+    let problems = rust_2d_game_engine::render::advance_animations(&mut scene, 0.1);
+    assert!(problems[0].contains("fly"), "{:?}", problems);
+
+    // An atlas that can't be read: the whole image, and a warning
+    set(
+        &mut scene,
+        "animation",
+        AttributeValue::String(String::new()),
+    );
+    set(
+        &mut scene,
+        "atlas",
+        AttributeValue::String("missing.json".into()),
+    );
+    let plain = entry(&mut renderer, &scene);
+    assert_eq!(plain.screen_size, (64.0, 16.0));
+}
+
+#[test]
 fn test_sensor_and_one_way_outlines_have_their_own_colors() {
     use rust_2d_game_engine::physics::{ColliderOutline, ColliderShape};
     use rust_2d_game_engine::render::{

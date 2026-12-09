@@ -15,6 +15,7 @@ editor's viewport and the runtime both paint this way.
 |---|---|
 | `Camera` | `position` = world point at the viewport's top-left, `zoom` = screen pixels per world unit; `world_to_screen` and its inverse `screen_to_world` |
 | `RenderEngine` | Owns a `Camera`, the viewport size, and caches of decoded images and GPU textures keyed by file path (`path_to_uuid`); `get_grid_lines` draws the editor grid, whose cell size `set_grid_size` sets (`DEFAULT_GRID_SIZE`, 32) |
+| `atlas::Atlas` | A texture atlas read from a packer's JSON: its image, `frames` (`AtlasFrame`: place in the image, whole size, offset, duration) and `tags` (`AtlasTag`); see [Texture atlases](#texture-atlases) |
 | `RenderQueueEntry` | One sprite: entity, texture, screen position and size (`screen_rect`), texture rectangle, tint, rotation (radians), z, `blend` mode and `shader`; or a tilemap's or emitter's textured `quads` |
 | `offscreen::Offscreen` | Draws egui frames without a window, through egui-wgpu as eframe does, into images (see [Offscreen frames](#offscreen-frames)) |
 | `paint_scene(painter, SceneDraw)` | Paints a render queue where the scene shows (`clip`), with the GPU renderer when `set_gpu` gave one, else with `paint_sprites`; `scene_effects(scene, queue)` gives the lighting and post-processing it draws |
@@ -105,6 +106,38 @@ advances every active entity with a non-empty `animation` and writes its `frame`
 looping animation's time wraps at the end of each cycle. Invalid `animation`
 values are reported once per Play and leave the entity unchanged. The editor
 doesn't play animations: it shows the current `frame`.
+
+## Texture atlases
+
+An **atlas** is frames of different sizes packed into one image, described
+by the JSON file the packer exports (`atlas::Atlas`): TexturePacker's,
+Aseprite's and most other packers' "JSON hash" (frames by name, in the
+file's order) or "JSON array" (frames with a `filename`). Each frame has
+its place in the image (`frame`), and, when its transparent edges were
+trimmed away, its whole size (`sourceSize`) and where the trimmed part
+goes in it (`spriteSourceSize`); Aseprite adds each frame's `duration` and
+`frameTags`, runs of frames (forward, reverse or ping-pong) naming
+animations. The image is the file `meta.image` names, beside it. Frames
+turned in the image (`rotated`) aren't read: the file is refused with that
+reason.
+
+An entity whose `atlas` attribute (String, project-relative) names such a
+file shows one of its frames, cut from the entity's own image (the
+atlas's, which the editor sets when it gives the entity the atlas): the
+frame its `frame_name` names, or else number `frame` (from 0, in the
+file's order; numbers wrap around). The sprite is the frame's whole size
+(times `scale`), so trimmed frames stand still from one to the next, and
+the trimmed part is drawn where it goes in it: mirrored (`flip_x`,
+`flip_y`) where it goes in the mirrored frame, and turned with the sprite
+around the whole frame's middle. Its physics body is that size too
+(`scene::entity_size`). An entity's `animation` may name one of the
+atlas's tags (`"run"`): the tag's frames play in its direction, each for
+the `duration` the atlas gives it, or `1 / animation_fps` without one
+(see [above](#sprite-sheets-and-animation)); `play_animation` takes tags
+as it takes frame numbers. An atlas that can't be read is reported once,
+and the entity drawn as a plain sprite. Atlas files are read once per
+game run (`atlas::load_atlas`; `atlas::forget_atlases`, which the runtime
+calls as a game starts and `clear_cache` calls, forgets them).
 
 ## Tilemaps
 
@@ -398,6 +431,11 @@ disk.
 
 ## Known limitations
 
+- Atlases: frames turned in the image, polygon packing, pivots and 9-slice
+  borders aren't read; an atlas changed on disk is read again only when a
+  game starts. Its frames are one entity's sprite at a time: a tilemap
+  can't take its tiles from an atlas. The editor doesn't play atlas tags:
+  it shows the entity's frame.
 - The camera entity's `rotation` attribute is not applied.
 - Without the GPU renderer (the egui painter: tests, headless), sprites
   draw `multiply` and `screen` as alpha, without their shaders, lights or

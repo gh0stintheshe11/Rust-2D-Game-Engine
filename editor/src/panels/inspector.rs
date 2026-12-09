@@ -3,7 +3,9 @@ use crate::state::{GuiState, SelectedItem, TileBrush, TileTool};
 use eframe::egui;
 use rust_2d_game_engine::audio::AudioEngine;
 use rust_2d_game_engine::logger::LOGGER;
-use rust_2d_game_engine::render::{ONE_WAY_OUTLINE_COLOR, parse_frames, sheet_frame};
+use rust_2d_game_engine::render::{
+    ATLAS_ATTRIBUTE, Atlas, FRAME_NAME_ATTRIBUTE, ONE_WAY_OUTLINE_COLOR, parse_frames, sheet_frame,
+};
 use rust_2d_game_engine::scene::{
     AttributeType, AttributeValue, Entity, TerrainTile, TileAnimation, TileCollision,
     TileNeighbors, Tilemap, attribute_presets, validate_tag,
@@ -36,6 +38,11 @@ struct NewAttribute {
 
 /// A decoded image preview, or `None` if the file couldn't be decoded.
 type ImagePreview = Option<(egui::TextureHandle, (u32, u32))>;
+
+/// The side of an atlas frame's cell in the inspector.
+const ATLAS_FRAME_SIDE: f32 = 40.0;
+/// Most atlas frames the inspector shows.
+const MAX_ATLAS_FRAMES: usize = 256;
 
 /// Color of the mark on animated tiles in the palette.
 const ANIMATED_TILE_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 170, 60);
@@ -106,6 +113,8 @@ pub struct Inspector {
     preview_audio_duration: Option<(PathBuf, Option<f32>)>,
     // The selected tilemap's tileset, for the palette
     tileset_preview: Option<(PathBuf, ImagePreview)>,
+    // The selected entity's atlas image, for its frames
+    atlas_preview: Option<(PathBuf, ImagePreview)>,
     // The brush tile's animation frames being typed, and why they were refused
     tile_animation_text: Option<TileAnimationText>,
     // Where the palette showed each tile last frame
@@ -149,6 +158,7 @@ impl Inspector {
             preview_image: None,
             preview_audio_duration: None,
             tileset_preview: None,
+            atlas_preview: None,
             tile_animation_text: None,
             palette_rects: Vec::new(),
             palette_drag: None,
@@ -181,6 +191,7 @@ impl Inspector {
         self.preview_image = None;
         self.preview_audio_duration = None;
         self.tileset_preview = None;
+        self.atlas_preview = None;
         self.tile_animation_text = None;
         self.palette_rects.clear();
         self.palette_drag = None;
@@ -527,6 +538,11 @@ impl Inspector {
                     on: &mut gui_state.painting_tiles,
                 },
             );
+        }
+
+        if entity.attribute(ATLAS_ATTRIBUTE).is_some() {
+            ui.separator();
+            self.show_atlas_section(ui, ctx, entity, &gui_state.project_path);
         }
 
         ui.separator();
@@ -1294,6 +1310,208 @@ impl Inspector {
         self.tileset_preview.as_ref()?.1.clone()
     }
 
+    /// An entity with an `atlas`: which atlas file (the project's), its
+    /// frames, a click on one showing it, and its tags, a click on one
+    /// playing it when the game runs.
+    fn show_atlas_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        entity: &mut Entity,
+        project_path: &Path,
+    ) {
+        ui.strong("Atlas");
+        let current = entity
+            .get_string(ATLAS_ATTRIBUTE)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
+        // The file's name shown; its path on hover
+        let shown_name = current
+            .as_deref()
+            .map_or("Choose an atlas…".to_string(), |path| {
+                path.rsplit('/').next().unwrap_or(path).to_string()
+            });
+        egui::ComboBox::from_id_salt("atlas file")
+            .selected_text(shown_name)
+            .width(ui.available_width().min(220.0))
+            .show_ui(ui, |ui| {
+                // Listed (and read) only while the list is open
+                for atlas in project_atlases(project_path) {
+                    let name = crate::project::display_path(&atlas, project_path);
+                    if ui
+                        .selectable_label(current.as_deref() == Some(name.as_str()), &name)
+                        .clicked()
+                    {
+                        match crate::project::use_atlas(entity, &atlas, project_path) {
+                            Ok(()) => self.data_updated = true,
+                            Err(error) => {
+                                LOGGER.warning(format!("Can't use the atlas {}: {}", name, error))
+                            }
+                        }
+                    }
+                }
+            })
+            .response
+            .on_hover_text(format!(
+                "{}A packer's JSON (TexturePacker, Aseprite, ...): its frames are cut from the entity's image",
+                current.as_deref().map_or(String::new(), |path| format!("{}\n\n", path))
+            ));
+        let Some(current) = current else {
+            return;
+        };
+        let atlas = match Atlas::load(&crate::panels::timeline::project_file(
+            project_path,
+            &current,
+        )) {
+            Ok(atlas) => atlas,
+            Err(error) => {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!("{}: {}", current, error),
+                );
+                return;
+            }
+        };
+        let shown = atlas.entity_frame(entity).name.clone();
+        ui.label(format!("{} frames; showing {}", atlas.frames.len(), shown));
+        let Some((texture, image_size)) = self.atlas_texture(ctx, &atlas.image) else {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!("Its image, {}, can't be read", atlas.image.display()),
+            );
+            return;
+        };
+        let by_name = entity
+            .get_string(FRAME_NAME_ATTRIBUTE)
+            .is_some_and(|name| !name.is_empty());
+        let mut chosen = None;
+        egui::ScrollArea::horizontal()
+            .id_salt("atlas_frames")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+                    for (index, frame) in atlas.frames.iter().enumerate().take(MAX_ATLAS_FRAMES) {
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::Vec2::splat(ATLAS_FRAME_SIDE),
+                            egui::Sense::click(),
+                        );
+                        let [x, y, w, h] = frame.rect.map(|value| value as f32);
+                        let (image_w, image_h) =
+                            (image_size.0.max(1) as f32, image_size.1.max(1) as f32);
+                        let uv = egui::Rect::from_min_size(
+                            egui::pos2(x / image_w, y / image_h),
+                            egui::vec2(w / image_w, h / image_h),
+                        );
+                        // Fitted in its cell, its proportions kept
+                        let fit = (ATLAS_FRAME_SIDE / w.max(h)).min(4.0);
+                        let drawn =
+                            egui::Rect::from_center_size(rect.center(), egui::vec2(w, h) * fit);
+                        ui.painter()
+                            .rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
+                        ui.painter()
+                            .image(texture.id(), drawn, uv, egui::Color32::WHITE);
+                        let outline = if frame.name == shown {
+                            egui::Stroke::new(2.0, ui.visuals().selection.stroke.color)
+                        } else if response.hovered() {
+                            egui::Stroke::new(1.0, egui::Color32::WHITE)
+                        } else {
+                            egui::Stroke::NONE
+                        };
+                        ui.painter()
+                            .rect_stroke(rect, 2.0, outline, egui::StrokeKind::Inside);
+                        if response
+                            .on_hover_text(format!(
+                                "{}: frame {}, {} × {} px",
+                                frame.name, index, frame.rect[2], frame.rect[3]
+                            ))
+                            .clicked()
+                        {
+                            chosen = Some(index);
+                        }
+                    }
+                });
+            });
+        if let Some(index) = chosen {
+            let value = if by_name {
+                (
+                    FRAME_NAME_ATTRIBUTE,
+                    AttributeValue::String(atlas.frames[index].name.clone()),
+                )
+            } else {
+                ("frame", AttributeValue::Integer(index as i32))
+            };
+            if entity.set_or_create_attribute(value.0, value.1).is_ok() {
+                self.data_updated = true;
+            }
+        }
+        if !atlas.tags.is_empty() {
+            let playing = entity
+                .get_string("animation")
+                .unwrap_or_default()
+                .to_string();
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Tags:");
+                for tag in &atlas.tags {
+                    let on = playing == tag.name;
+                    if ui
+                        .selectable_label(on, &tag.name)
+                        .on_hover_text(format!(
+                            "Frames {} to {}: click to play it when the game runs (its animation), again to stop",
+                            tag.from, tag.to
+                        ))
+                        .clicked()
+                    {
+                        let animation = if on { String::new() } else { tag.name.clone() };
+                        if entity
+                            .set_or_create_attribute("animation", AttributeValue::String(animation))
+                            .is_ok()
+                        {
+                            self.data_updated = true;
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    /// An atlas's image as a texture, and its size in pixels; cached per
+    /// path.
+    fn atlas_texture(
+        &mut self,
+        ctx: &egui::Context,
+        path: &Path,
+    ) -> Option<(egui::TextureHandle, (u32, u32))> {
+        if self
+            .atlas_preview
+            .as_ref()
+            .map(|(cached, _)| cached.as_path())
+            != Some(path)
+        {
+            let max_side = ctx.input(|i| i.max_texture_side) as u32;
+            let loaded = image::open(path).ok().map(|image| {
+                let size = (image.width(), image.height());
+                // Frames' places are fractions of it: a smaller texture still
+                // finds them
+                let image = if size.0 > max_side || size.1 > max_side {
+                    image.resize(max_side, max_side, image::imageops::FilterType::Triangle)
+                } else {
+                    image
+                };
+                let rgba = image.to_rgba8();
+                let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                    [rgba.width() as usize, rgba.height() as usize],
+                    rgba.as_raw(),
+                );
+                let texture =
+                    ctx.load_texture("atlas_frames", pixels, egui::TextureOptions::NEAREST);
+                (texture, size)
+            });
+            self.atlas_preview = Some((path.to_path_buf(), loaded));
+        }
+        self.atlas_preview.as_ref()?.1.clone()
+    }
+
     /// The presets menu: one submenu per group; choosing a preset adds the
     /// attributes it needs that the entity lacks. Returns whether any were
     /// added.
@@ -1551,6 +1769,31 @@ fn collision_help(collision: TileCollision) -> &'static str {
 }
 
 /// The project's images (`assets/images` and its folders), sorted.
+/// The atlases of a project: the JSON files under its `assets` folder that
+/// read as atlases.
+fn project_atlases(project_path: &Path) -> Vec<PathBuf> {
+    let mut atlases = Vec::new();
+    let mut folders = vec![project_path.join("assets")];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for path in entries.flatten().map(|entry| entry.path()) {
+            if path.is_dir() {
+                folders.push(path);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+                && Atlas::load(&path).is_ok()
+            {
+                atlases.push(path);
+            }
+        }
+    }
+    atlases.sort();
+    atlases
+}
+
 pub(crate) fn project_images(project_path: &Path) -> Vec<PathBuf> {
     let extensions = AssetType::Image.valid_extensions();
     let mut images = Vec::new();

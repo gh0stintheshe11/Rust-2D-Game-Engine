@@ -852,7 +852,10 @@ impl GuiState {
             Some(crate::project::AssetType::Image) => entity.add_image(path.to_path_buf()),
             Some(crate::project::AssetType::Sound) => entity.add_sound(path.to_path_buf()),
             Some(crate::project::AssetType::Script) => entity.add_script(path.to_path_buf()),
-            None => Err("it isn't an image, a sound or a script".to_string()),
+            Some(crate::project::AssetType::Atlas) => {
+                crate::project::use_atlas(entity, path, &self.project_path)
+            }
+            None => Err("it isn't an image, a sound, a script or an atlas".to_string()),
         };
         let name = entity.name.clone();
         match attached {

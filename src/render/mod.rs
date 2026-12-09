@@ -18,6 +18,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 mod animation;
+pub mod atlas;
 mod camera;
 mod effects;
 mod fonts;
@@ -30,6 +31,7 @@ mod text;
 mod transition;
 
 pub use animation::{DEFAULT_ANIMATION_FPS, advance_animations, parse_frames};
+pub use atlas::{ATLAS_ATTRIBUTE, Atlas, AtlasFrame, AtlasTag, FRAME_NAME_ATTRIBUTE, TagDirection};
 pub use camera::{Camera, CameraFollow, CameraRig, MAX_CAMERA_SHAKES};
 pub use effects::{
     AMBIENT_LIGHT, BLEND_ATTRIBUTE, BLEND_MODES, BlendMode, DEFAULT_BLOOM_THRESHOLD, LIGHT_COLOR,
@@ -821,16 +823,72 @@ impl RenderEngine {
 
         let rotation = world.rotation.to_radians();
         let scale = entity.get_vector2("scale").unwrap_or((1.0, 1.0));
+        let image_size = texture_info.dimensions;
+        let (flip_x, flip_y) = (
+            entity.get_bool("flip_x") == Some(true),
+            entity.get_bool("flip_y") == Some(true),
+        );
 
-        let (mut uv, pixel_size) = sprite_frame(entity, texture_info.dimensions);
-        if entity.get_bool("flip_x") == Some(true) {
+        // An atlas frame is drawn where it goes in its whole size (its
+        // transparent edges trimmed away), mirrored with the sprite
+        let atlas = match atlas::entity_atlas(entity) {
+            Some(Ok(atlas)) => Some(atlas),
+            Some(Err(problem)) => {
+                let message = format!("'{}': {}", entity.name, problem);
+                if self.reported.insert(message.clone()) {
+                    LOGGER.warning(message);
+                }
+                None
+            }
+            None => None,
+        };
+        let (mut uv, pixel_size, offset) = match &atlas {
+            Some(atlas) => {
+                let frame = atlas.entity_frame(entity);
+                let [x, y, w, h] = frame.rect.map(|value| value as f32);
+                let (image_w, image_h) = (image_size.0.max(1) as f32, image_size.1.max(1) as f32);
+                let uv = egui::Rect::from_min_size(
+                    egui::pos2(x / image_w, y / image_h),
+                    egui::vec2(w / image_w, h / image_h),
+                );
+                let [source_w, source_h] = frame.source_size.map(|value| value as f32);
+                let [left, top] = frame.offset.map(|value| value as f32);
+                let left = if flip_x { source_w - left - w } else { left };
+                let top = if flip_y { source_h - top - h } else { top };
+                (uv, (w, h), Some(((left, top), (source_w, source_h))))
+            }
+            None => {
+                let (uv, size) = sprite_frame(entity, image_size);
+                (uv, size, None)
+            }
+        };
+        if flip_x {
             std::mem::swap(&mut uv.min.x, &mut uv.max.x);
         }
-        if entity.get_bool("flip_y") == Some(true) {
+        if flip_y {
             std::mem::swap(&mut uv.min.y, &mut uv.max.y);
         }
 
-        let screen_pos = self.camera.world_to_screen((world.x, world.y));
+        let mut origin = (world.x, world.y);
+        if let Some(((left, top), (source_w, source_h))) = offset {
+            // The trimmed frame's middle, turned with the sprite around
+            // the whole frame's middle
+            let (half_w, half_h) = (source_w * scale.0 / 2.0, source_h * scale.1 / 2.0);
+            let (dx, dy) = (
+                (left + pixel_size.0 / 2.0) * scale.0 - half_w,
+                (top + pixel_size.1 / 2.0) * scale.1 - half_h,
+            );
+            let (sin, cos) = rotation.sin_cos();
+            let middle = (
+                world.x + half_w + dx * cos - dy * sin,
+                world.y + half_h + dx * sin + dy * cos,
+            );
+            origin = (
+                middle.0 - pixel_size.0 * scale.0 / 2.0,
+                middle.1 - pixel_size.1 * scale.1 / 2.0,
+            );
+        }
+        let screen_pos = self.camera.world_to_screen(origin);
         let width = pixel_size.0 * self.camera.zoom * scale.0;
         let height = pixel_size.1 * self.camera.zoom * scale.1;
 
@@ -1208,6 +1266,7 @@ impl RenderEngine {
     /// Forget all decoded images and GPU textures; they are reloaded from
     /// disk on the next render.
     pub fn clear_cache(&mut self) {
+        atlas::forget_atlases();
         self.texture_cache.clear();
         self.egui_textures.clear();
         self.failed_textures.clear();

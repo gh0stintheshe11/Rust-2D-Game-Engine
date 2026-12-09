@@ -26,11 +26,21 @@ pub fn entity_size(entity: &Entity) -> Option<(f32, f32)> {
         return Some((w.abs(), h.abs()));
     }
 
-    let image_size = image_size(entity.get_image(0).ok()?)?;
-    let (width, height) = match crate::render::frame_size(entity) {
-        // A sprite sheet: one frame, as the renderer shows it
-        Some(frame_size) => crate::render::sheet_frame(image_size, frame_size, 0).1,
-        None => (image_size.0 as f32, image_size.1 as f32),
+    let image = entity.get_image(0).ok()?;
+    let (width, height) = match crate::render::atlas::entity_atlas(entity) {
+        // An atlas frame: its whole size, untrimmed
+        Some(Ok(atlas)) => {
+            let [width, height] = atlas.entity_frame(entity).source_size;
+            (width as f32, height as f32)
+        }
+        _ => {
+            let image_size = image_size(image)?;
+            match crate::render::frame_size(entity) {
+                // A sprite sheet: one frame, as the renderer shows it
+                Some(frame_size) => crate::render::sheet_frame(image_size, frame_size, 0).1,
+                None => (image_size.0 as f32, image_size.1 as f32),
+            }
+        }
     };
     let (scale_x, scale_y) = entity.get_vector2("scale").unwrap_or((1.0, 1.0));
     Some(((width * scale_x).abs(), (height * scale_y).abs()))

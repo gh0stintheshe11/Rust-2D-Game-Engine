@@ -17,6 +17,7 @@ impl ImportMenu {
                 ("Import Sound", AssetType::Sound),
                 ("Import Image", AssetType::Image),
                 ("Import Script", AssetType::Script),
+                ("Import Atlas", AssetType::Atlas),
             ] {
                 if ui.button(label).clicked() {
                     ui.close();

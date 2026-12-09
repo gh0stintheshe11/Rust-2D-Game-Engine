@@ -213,6 +213,19 @@ versions may contain breaking changes).
   values at the playhead, easing, events, its length and looping, played
   and scrubbed in the viewport; edits are saved at once, and a game
   playing the clip picks them up.
+- Texture atlases: an entity whose `atlas` attribute names a packer's JSON
+  (TexturePacker's, Aseprite's or most others' "JSON hash" or "JSON
+  array") shows one of its frames, cut from its image, by `frame_name` or
+  by number (`frame`). Frames trimmed of their transparent edges are drawn
+  where they go in their whole size, which is the sprite's (and its
+  body's), mirrored and turned with it, so they stand still from frame to
+  frame. `animation` (and `play_animation`) may name one of the atlas's
+  tags (Aseprite's): its frames play in its direction, each for its
+  duration. The editor imports an atlas with its image (Import → Import
+  Atlas, or dropped on the window), gives it to an entity (dropped on it,
+  or chosen in the inspector's Atlas section, after the Atlas sprite
+  preset), and shows its frames as thumbnails to pick from and its tags to
+  play (`render::atlas`).
 - Animation state machines: an animator file (`.animator`) names an
   entity's states, the clip each plays (its speed, whether it loops) and
   the transitions between them, from a state or from any. An entity plays

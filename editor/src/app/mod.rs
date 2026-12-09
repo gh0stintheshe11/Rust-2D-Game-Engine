@@ -1800,6 +1800,79 @@ mod tests {
         app.game_runtime.reset();
     }
 
+    #[test]
+    fn test_the_inspector_gives_entities_atlases_and_their_frames() {
+        let (_guard, ctx, mut app, project) = app_with_project();
+        let left = egui::PointerButton::Primary;
+        let images = project.join("assets").join("images");
+        image::RgbaImage::new(48, 16)
+            .save(images.join("hero.png"))
+            .unwrap();
+        std::fs::write(
+            images.join("hero.json"),
+            r#"{"frames": {
+                "stand": {"frame": {"x": 0, "y": 0, "w": 16, "h": 16}},
+                "step": {"frame": {"x": 16, "y": 0, "w": 16, "h": 16}},
+                "hop": {"frame": {"x": 32, "y": 0, "w": 12, "h": 14},
+                    "spriteSourceSize": {"x": 2, "y": 2, "w": 12, "h": 14},
+                    "sourceSize": {"w": 16, "h": 16}}
+            }, "meta": {"image": "hero.png", "frameTags": [{"name": "walk", "from": 0, "to": 1}]}}"#,
+        )
+        .unwrap();
+        // A hero given the "Atlas sprite" preset's attributes, selected
+        let scene_id = app
+            .gui_state
+            .scene_manager
+            .as_ref()
+            .unwrap()
+            .active_scene
+            .unwrap();
+        let hero = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            let hero = scene.create_entity("hero").unwrap();
+            let entity = scene.get_entity_mut(hero).unwrap();
+            let preset = rust_2d_game_engine::scene::attribute_presets()
+                .into_iter()
+                .find(|preset| preset.name == "Atlas sprite")
+                .unwrap();
+            entity.apply_preset(&preset);
+            hero
+        };
+        app.gui_state.commit_change();
+        app.gui_state.select_entity(scene_id, hero);
+        let entity = |app: &EditorApp| {
+            app.gui_state
+                .scene_manager
+                .as_ref()
+                .unwrap()
+                .get_scene(scene_id)
+                .unwrap()
+                .get_entity(hero)
+                .unwrap()
+                .clone()
+        };
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+
+        // The atlas chosen from the project's: the entity shows its image
+        let output = click_label(&mut app, &ctx, &output, "Choose an atlas…", left);
+        click_label(&mut app, &ctx, &output, "assets/images/hero.json", left);
+        let chosen = entity(&app);
+        assert_eq!(chosen.get_string("atlas"), Some("assets/images/hero.json"));
+        assert_eq!(chosen.images, [images.join("hero.png")]);
+
+        // A click on a frame shows it; on a tag, plays it
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let summary = label_rect(&output, "3 frames; showing stand").expect("the frames");
+        let third = egui::pos2(summary.left() + 20.0 + 2.0 * 42.0, summary.bottom() + 26.0);
+        let output = click_at(&mut app, &ctx, third, left);
+        assert_eq!(entity(&app).get_float("frame"), Some(2.0));
+        assert!(label_rect(&output, "3 frames; showing hop").is_some());
+        click_label(&mut app, &ctx, &output, "walk", left);
+        assert_eq!(entity(&app).get_string("animation"), Some("walk"));
+    }
+
     /// The editor drawn offscreen with egui-wgpu (scene view, Animation
     /// window, the game playing with the Debugger, the script editor),
     /// saved as PNG files to look at:
@@ -2017,6 +2090,53 @@ mod tests {
         let (_, image) = shoot(&mut app, vec![]);
         image.save(dir.join("editor_animator.png")).unwrap();
         app.gui_state.show_animator = false;
+
+        // The crate as an atlas sprite: its frames in the inspector
+        let atlas_image = project.join("assets").join("images").join("crates.png");
+        image::RgbaImage::from_fn(96, 32, |x, y| {
+            let hue = [[200, 120, 60], [90, 160, 220], [120, 200, 90]][(x / 32) as usize];
+            let edge = x % 32 == 0 || y == 0 || x % 32 == 31 || y == 31;
+            image::Rgba(if edge {
+                [40, 30, 20, 255]
+            } else {
+                [hue[0], hue[1], hue[2], 255]
+            })
+        })
+        .save(&atlas_image)
+        .unwrap();
+        let atlas = project.join("assets").join("images").join("crates.json");
+        std::fs::write(
+            &atlas,
+            r#"{"frames": [
+                {"filename": "wood", "frame": {"x": 0, "y": 0, "w": 32, "h": 32}},
+                {"filename": "ice", "frame": {"x": 32, "y": 0, "w": 32, "h": 32}},
+                {"filename": "moss", "frame": {"x": 64, "y": 0, "w": 32, "h": 32}}
+            ], "meta": {"image": "crates.png", "frameTags": [{"name": "shimmer", "from": 0, "to": 2}]}}"#,
+        )
+        .unwrap();
+        let crate_id = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            let id = scene
+                .entities
+                .values()
+                .find(|entity| entity.name == "crate")
+                .unwrap()
+                .id;
+            let entity = scene.get_entity_mut(id).unwrap();
+            crate::project::use_atlas(entity, &atlas, &project).unwrap();
+            entity
+                .set_or_create_attribute("frame", AttributeValue::Integer(1))
+                .unwrap();
+            id
+        };
+        app.gui_state.commit_change();
+        app.gui_state.select_entity(scene_id, crate_id);
+        for _ in 0..4 {
+            shoot(&mut app, vec![]);
+        }
+        let (_, image) = shoot(&mut app, vec![]);
+        image.save(dir.join("editor_atlas.png")).unwrap();
 
         // The game playing, with the Debugger's profiler
         app.gui_state.show_debugger = true;

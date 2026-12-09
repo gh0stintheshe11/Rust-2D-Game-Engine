@@ -1449,6 +1449,45 @@ mod session_tests {
             value("animation"),
             Some(AttributeValue::String("4-7".into()))
         );
+
+        // With an atlas, its tags play by name
+        let dir = tempfile::tempdir().unwrap();
+        let atlas = dir.path().join("runner.json");
+        std::fs::write(
+            &atlas,
+            r#"{"frames": [{"frame": {"x": 0, "y": 0, "w": 8, "h": 8}}, {"frame": {"x": 8, "y": 0, "w": 8, "h": 8}}],
+                "meta": {"image": "runner.png", "frameTags": [{"name": "run", "from": 0, "to": 1}]}}"#,
+        )
+        .unwrap();
+        session
+            .scene_manager
+            .borrow_mut()
+            .get_scene_mut(session.scene_id)
+            .unwrap()
+            .get_entity_mut(runner)
+            .unwrap()
+            .set_or_create_attribute(
+                "atlas",
+                AttributeValue::String(atlas.to_string_lossy().into_owned()),
+            )
+            .unwrap();
+        lua.load(r#"play_animation(SCENE, RUNNER, "run")"#)
+            .exec()
+            .unwrap();
+        assert_eq!(
+            value("animation"),
+            Some(AttributeValue::String("run".into()))
+        );
+        let error = lua
+            .load(r#"play_animation(SCENE, RUNNER, "fly")"#)
+            .exec()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("nor a tag of the entity's atlas"),
+            "{}",
+            error
+        );
     }
 
     /// A physical entity with an explicit collider size, top-left at `x`/`y`.

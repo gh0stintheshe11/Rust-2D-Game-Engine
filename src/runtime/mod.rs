@@ -198,6 +198,7 @@ impl GameRuntime {
         // Load the scene into a fresh physics world. Image files are read
         // again, as they may have changed since the last run
         crate::scene::forget_image_sizes();
+        crate::render::atlas::forget_atlases();
         {
             let mut physics = self.physics_engine.borrow_mut();
             physics.cleanup();
