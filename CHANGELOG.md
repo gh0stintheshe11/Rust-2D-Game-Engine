@@ -301,6 +301,10 @@ versions may contain breaking changes).
 
 ### Fixed
 
+- The editor's symbols (▶, ✖, ...) and those in games' text show on
+  systems whose fonts lack them: egui's emoji and symbol fonts are bundled.
+- The inspector shows an entity's images and sounds relative to the
+  project, not by their full paths.
 - A mouse press that starts on the game stays the game's until it's
   released: scripts saw the button released as soon as the pointer moved a
   few points with it held (dragging to aim, say), in the editor and in

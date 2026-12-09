@@ -6,7 +6,6 @@
 use crate::panels::inspector::project_images;
 use crate::state::GuiState;
 use rust_2d_game_engine::project::{MAX_WINDOW_SIDE, MIN_WINDOW_SIDE};
-use std::path::Path;
 
 /// Window size first offered when the camera frame's can't be had.
 const FALLBACK_WINDOW_SIZE: (u32, u32) = (960, 540);
@@ -100,7 +99,8 @@ impl DisplaySettingsWindow {
                             }
                             // The project's images, looked for while the list is open
                             for image in project_images(&gui_state.project_path) {
-                                let Some(relative) = relative(&image, &gui_state.project_path)
+                                let Some(relative) =
+                                    crate::project::relative(&image, &gui_state.project_path)
                                 else {
                                     continue;
                                 };
@@ -142,15 +142,4 @@ fn camera_frame_size(gui_state: &GuiState) -> Option<(u32, u32)> {
     let frame = rust_2d_game_engine::render::camera_frame(scene)?;
     let side = |length: f32| (length.round() as u32).clamp(MIN_WINDOW_SIDE, MAX_WINDOW_SIDE);
     Some((side(frame.world_size.0), side(frame.world_size.1)))
-}
-
-/// A path under the project, relative to it with `/` separators, as
-/// `project.epm` stores paths.
-fn relative(path: &Path, project_path: &Path) -> Option<String> {
-    let relative = path.strip_prefix(project_path).ok()?;
-    let parts: Vec<String> = relative
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    Some(parts.join("/"))
 }

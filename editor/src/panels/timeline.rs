@@ -474,9 +474,15 @@ impl Timeline {
                 egui::Stroke::new(1.0, visuals.weak_text_color()),
             );
             if whole {
+                // Right of its tick, but left of it at the lane's end
+                let (x, align) = if x + 24.0 > lane.right() {
+                    (x - 2.0, egui::Align2::RIGHT_TOP)
+                } else {
+                    (x + 2.0, egui::Align2::LEFT_TOP)
+                };
                 painter.text(
-                    egui::pos2(x + 2.0, ruler.top() + 2.0),
-                    egui::Align2::LEFT_TOP,
+                    egui::pos2(x, ruler.top() + 2.0),
+                    align,
                     format!("{:.1}", tick),
                     egui::FontId::proportional(10.0),
                     visuals.text_color(),
@@ -502,20 +508,23 @@ impl Timeline {
             } else {
                 format!("{}.{}", track.target, track.attribute)
             };
-            let label = egui::Rect::from_min_size(row.min, egui::vec2(label_width - 52.0, ROW));
+            let label = egui::Rect::from_min_size(row.min, egui::vec2(label_width - 68.0, ROW));
             ui.put(label, egui::Label::new(name).truncate());
             let key_button = egui::Rect::from_min_size(
-                egui::pos2(rect.left() + label_width - 50.0, row.top() + 1.0),
-                egui::vec2(24.0, ROW - 2.0),
+                egui::pos2(rect.left() + label_width - 66.0, row.top() + 1.0),
+                egui::vec2(36.0, ROW - 2.0),
             );
             if ui
-                .put(key_button, egui::Button::new("◆"))
+                .put(key_button, egui::Button::new("Key"))
                 .on_hover_text("Key its value now at the playhead")
                 .clicked()
             {
                 keyed = Some(index);
             }
-            let remove = key_button.translate(egui::vec2(26.0, 0.0));
+            let remove = egui::Rect::from_min_size(
+                egui::pos2(key_button.right() + 2.0, key_button.top()),
+                egui::vec2(24.0, ROW - 2.0),
+            );
             if ui
                 .put(remove, egui::Button::new("✖"))
                 .on_hover_text("Remove the track")
@@ -632,6 +641,9 @@ impl Timeline {
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
             egui::Stroke::new(2.0, egui::Color32::from_rgb(230, 70, 70)),
         );
+        // What comes next goes under the timeline: the widgets put on its
+        // rows moved the layout's cursor back up to them
+        ui.advance_cursor_after_rect(rect);
         changed
     }
 
@@ -701,7 +713,7 @@ impl Timeline {
             }
             None => {
                 ui.label(
-                    "Click a key or an event to change it; ◆ keys a track's value at the playhead.",
+                    "Click a key or an event to change it; Key keys a track's value at the playhead.",
                 );
             }
         }

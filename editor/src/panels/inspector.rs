@@ -532,12 +532,12 @@ impl Inspector {
         ui.separator();
         ui.label("Images:");
         for path in &entity.images {
-            ui.label(path.to_string_lossy());
+            ui.label(crate::project::display_path(path, &gui_state.project_path));
         }
         ui.separator();
         ui.label("Sounds:");
         for path in &entity.sounds {
-            ui.label(path.to_string_lossy());
+            ui.label(crate::project::display_path(path, &gui_state.project_path));
         }
     }
 
@@ -770,7 +770,7 @@ impl Inspector {
         let has_tileset = !tilemap.tileset.as_os_str().is_empty();
         ui.add_enabled_ui(has_tileset, |ui| {
             ui.horizontal(|ui| {
-                ui.toggle_value(painting, "🖌 Paint")
+                ui.toggle_value(painting, "🖊 Paint")
                     .on_hover_text(
                         "Left-drag in the viewport to paint with the brush (a tile, tiles dragged \
                          across in the palette, a terrain or an eraser); Esc stops",

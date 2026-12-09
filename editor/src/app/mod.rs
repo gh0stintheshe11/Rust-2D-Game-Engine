@@ -1622,7 +1622,7 @@ mod tests {
         app.timeline.time = 0.5;
         turn(&mut app, 90.0);
         let output = frame_with(&mut app, &ctx, vec![]);
-        click_label(&mut app, &ctx, &output, "◆", left);
+        click_label(&mut app, &ctx, &output, "Key", left);
         let clip = AnimationClip::load(&file).unwrap();
         assert_eq!(clip.tracks.len(), 1);
         assert_eq!(clip.tracks[0].attribute, "rotation");
@@ -1826,6 +1826,43 @@ mod tests {
         let (_, image) = shoot(&mut app, vec![]);
         image.save(dir.join("editor_script.png")).unwrap();
         eprintln!("Screenshots in {} ({})", dir.display(), offscreen.adapter);
+    }
+
+    #[test]
+    fn test_editor_symbols_are_in_the_bundled_fonts() {
+        // Every symbol the editor's labels use draws without system fonts
+        // (a window's eframe adds those; minimal installs have none)
+        let ctx = egui::Context::default();
+        let mut app = EditorApp::new(&ctx);
+        run_frames(&mut app, &ctx, 1280.0, 1);
+        let symbols = "🖼…▶🖊🔗✏·🗑⏸➕✖⏹×🔎🔍📄❌⛔↺°ℹ🛠🔧🔆🔄📝📖💬🎵🎮🌙⭕⟳➖⚠☀⏺⏱⏮⏭—";
+        let missing: String = ctx.fonts_mut(|fonts| {
+            symbols
+                .chars()
+                .filter(|c| !fonts.has_glyph(&egui::FontId::proportional(14.0), *c))
+                .collect()
+        });
+        assert!(missing.is_empty(), "missing from the fonts: {}", missing);
+    }
+
+    #[test]
+    fn test_inspector_shows_files_relative_to_the_project() {
+        let (_guard, ctx, mut app, project) = app_with_project();
+        let image = project.join("assets").join("images").join("box.png");
+        image::RgbaImage::new(8, 8).save(&image).unwrap();
+        let (scene_id, id) = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene_id = manager.active_scene.unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            let id = scene.create_entity("box").unwrap();
+            scene.get_entity_mut(id).unwrap().add_image(image).unwrap();
+            (scene_id, id)
+        };
+        app.gui_state.commit_change();
+        app.gui_state.select_entity(scene_id, id);
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(label_rect(&output, "assets/images/box.png").is_some());
     }
 
     #[test]
@@ -2563,14 +2600,14 @@ mod tests {
 
         // Paint mode needs a tileset: tiles without one would be invisible
         let output = frame_with(&mut app, &ctx, vec![]);
-        let output = click_label(&mut app, &ctx, &output, "🖌 Paint", left);
+        let output = click_label(&mut app, &ctx, &output, "🖊 Paint", left);
         assert!(!app.gui_state.painting_tiles, "no tileset yet");
 
         // Inspector: pick the tileset, turn on paint mode
         let output = click_label(&mut app, &ctx, &output, "Choose an image…", left);
         let output = click_label(&mut app, &ctx, &output, "tiles.png", left);
         assert_eq!(entity(&app).tilemap.unwrap().tileset, tileset);
-        click_label(&mut app, &ctx, &output, "🖌 Paint", left);
+        click_label(&mut app, &ctx, &output, "🖊 Paint", left);
         assert!(app.gui_state.painting_tiles);
         assert_eq!(app.gui_state.tile_brush, TileBrush::Tile(0));
         // A brush from a larger tileset becomes one of this one's tiles
@@ -2580,7 +2617,7 @@ mod tests {
         let output = frame_with(&mut app, &ctx, vec![]);
         assert_eq!(app.gui_state.tile_brush, TileBrush::Tile(0));
         let hint =
-            label_rect(&output, "🖌 Painting 'ground' · Esc to stop").expect("the paint hint");
+            label_rect(&output, "🖊 Painting 'ground' · Esc to stop").expect("the paint hint");
         let view_origin = hint.min - egui::vec2(8.0, 36.0);
         let camera = app.render_engine.camera;
         let on_screen = |x: f32, y: f32| {
@@ -2820,7 +2857,7 @@ mod tests {
         frame_with(&mut app, &ctx, vec![]);
         let output = frame_with(&mut app, &ctx, vec![]);
         let hint =
-            label_rect(&output, "🖌 Painting 'ground' · Esc to stop").expect("the paint hint");
+            label_rect(&output, "🖊 Painting 'ground' · Esc to stop").expect("the paint hint");
         let view_origin = hint.min - egui::vec2(8.0, 36.0);
         let camera = app.render_engine.camera;
         let on_screen = Box::new(move |x: f32, y: f32| {

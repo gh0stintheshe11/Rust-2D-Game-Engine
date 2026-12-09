@@ -148,7 +148,7 @@ Save failures are reported in the console.
   [scene.md](scene.md#terrains)); painting tiles, stamps or with the Eraser
   changes the cells painted only, so tiles put by hand stay.
 - **Painting**: once the tilemap has a tileset (tiles painted without one
-  would be invisible, yet solid), 🖌 Paint turns on paint mode for the
+  would be invisible, yet solid), 🖊 Paint turns on paint mode for the
   selected tilemap, with the brush (a tile, a stamp, a terrain or an
   eraser) and a tool, picked in the inspector or with a key: **Brush** (B)
   paints the cells the pointer drags across, filling the cells between two
@@ -313,12 +313,12 @@ on a timeline (`panels/timeline.rs`):
 - The header plays the clip in the viewport (▶/⏸), takes it back to the
   start, and sets the playhead's time, the clip's length and whether it
   loops.
-- Each **track** is a row: its target and attribute, ◆ (key the
+- Each **track** is a row: its target and attribute, **Key** (key the
   attribute's current value at the playhead, replacing a key there), ✖
   (remove the track), and its keys as diamonds. **Add Track** takes a
   target (the entity, or a child by its path of names) and one of its
   attributes, keyed at once. The way to animate: move the playhead, change
-  the attribute (in the inspector or the viewport), press ◆.
+  the attribute (in the inspector or the viewport), press Key.
 - Clicking the ruler (or dragging on it) moves the playhead; clicking a key
   or an event selects it, dragging moves it (in steps of 0.01 s). The
   selected key's time and ease (`step`, `linear`, `quad_in`, ...) can be
@@ -338,7 +338,7 @@ on a timeline (`panels/timeline.rs`):
 - Empty files offer a template with `init`, `update`, `on_collision` and
   `on_collision_end`.
 - Saving: Ctrl+S (Cmd+S), focus loss, switching files or tabs, Play, Save
-  Project, Export Game. Unsaved changes show a ● marker.
+  Project, Export Game. Unsaved changes show a ⏺ marker.
 - Breakpoints: a click on a line's number (or F9 on the cursor's line) sets
   or removes one, a red dot (`GuiState::breakpoints`); the game is given
   them as they change (see [Debugger window](#debugger-window)).

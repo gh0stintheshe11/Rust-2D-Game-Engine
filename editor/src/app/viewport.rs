@@ -1021,7 +1021,7 @@ impl EditorApp {
                 egui::Color32::WHITE,
             );
         };
-        hint(36.0, format!("🖌 Painting '{}' · Esc to stop", name));
+        hint(36.0, format!("🖊 Painting '{}' · Esc to stop", name));
         hint(
             54.0,
             format!("{} · B brush, L line, R rectangle, F fill", tool.name()),

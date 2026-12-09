@@ -984,7 +984,7 @@ impl EditorApp {
                     path.file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default(),
-                    if self.editor_dirty { " ●" } else { "" }
+                    if self.editor_dirty { " ⏺" } else { "" }
                 ),
                 None => "No file open — click a script in the Files panel \
                          or in the scene hierarchy"

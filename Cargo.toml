@@ -14,7 +14,10 @@ license = "Apache-2.0"
 repository = "https://github.com/gh0stintheshe11/Rust-2D-Game-Engine"
 
 [workspace.dependencies]
-egui = "0.37"
+# Its emoji and symbol fonts bundled (the editor's icons, games' text):
+# without, egui 0.37 has them only from the system's fonts, missing on
+# minimal Linux installs
+egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 eframe = "0.37"
 image = "0.25.10"
 uuid = { version = "1.29", features = ["v4", "v5", "serde"] }
