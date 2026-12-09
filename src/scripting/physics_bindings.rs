@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::audio_bindings::{bool_option, number_option, option_error, options};
 use super::{LuaScripting, parse_uuid};
-use crate::physics::{JointKind, JointSpec, PhysicsEngine, QueryOptions};
+use crate::physics::{CharacterState, JointKind, JointSpec, PhysicsEngine, QueryOptions, Touch};
 use crate::scene::SceneManager;
 
 /// `add_joint`'s settings for a joint of `kind`: its options table read
@@ -148,6 +148,54 @@ impl LuaScripting {
             Ok(physics.drop_through_platforms(uuid))
         })?;
         globals.set("drop_through_platforms", drop_through_platforms)?;
+
+        // is_on_floor(entity_id), is_on_wall(entity_id),
+        // is_on_ceiling(entity_id) -> whether a character stood on the
+        // ground, ran into a wall, or bumped its head in the last physics
+        // step; false for what isn't a character
+        type Part = fn(&CharacterState) -> Option<Touch>;
+        let parts: [(&str, Part); 3] = [
+            ("is_on_floor", |state| state.floor),
+            ("is_on_wall", |state| state.wall),
+            ("is_on_ceiling", |state| state.ceiling),
+        ];
+        for (name, part) in parts {
+            let physics = Rc::clone(physics_engine);
+            let function = self.lua.create_function(move |_, entity_id: String| {
+                let uuid = parse_uuid(&entity_id, "entity")?;
+                let state = physics.borrow().character_state(uuid);
+                Ok(state.as_ref().and_then(part).is_some())
+            })?;
+            globals.set(name, function)?;
+        }
+
+        // get_floor(entity_id), get_wall(entity_id) -> {id, normal_x,
+        // normal_y}: what a character stands on or ran into, and the
+        // normal of its surface (pointing out of it); nil if nothing
+        let parts: [(&str, Part); 2] = [
+            ("get_floor", |state| state.floor),
+            ("get_wall", |state| state.wall),
+        ];
+        for (name, part) in parts {
+            let physics = Rc::clone(physics_engine);
+            let function = self.lua.create_function(move |lua, entity_id: String| {
+                let uuid = parse_uuid(&entity_id, "entity")?;
+                let touch = physics
+                    .borrow()
+                    .character_state(uuid)
+                    .as_ref()
+                    .and_then(part);
+                let Some(touch) = touch else {
+                    return Ok(Value::Nil);
+                };
+                let table = lua.create_table()?;
+                table.set("id", touch.entity_id.to_string())?;
+                table.set("normal_x", touch.normal.0)?;
+                table.set("normal_y", touch.normal.1)?;
+                Ok(Value::Table(table))
+            })?;
+            globals.set(name, function)?;
+        }
 
         let physics = Rc::clone(physics_engine);
         let apply_force =

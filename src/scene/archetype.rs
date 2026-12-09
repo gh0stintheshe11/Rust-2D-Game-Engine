@@ -141,6 +141,18 @@ pub fn attribute_presets() -> Vec<AttributePreset> {
         ),
         preset(
             "Physics",
+            "Character",
+            "Walks and jumps: moved by its velocity (set_velocity) and gravity, it stands on the \
+             ground (is_on_floor), walks slopes up to max_slope, and stops at walls",
+            vec![
+                ("is_character", Boolean(true)),
+                ("has_gravity", Boolean(true)),
+                ("has_collision", Boolean(true)),
+                ("max_slope", Float(crate::physics::DEFAULT_MAX_SLOPE)),
+            ],
+        ),
+        preset(
+            "Physics",
             "Trigger zone",
             "Reports overlaps to on_collision / on_collision_end without blocking",
             vec![

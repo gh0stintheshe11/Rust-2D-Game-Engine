@@ -3183,3 +3183,72 @@ fn test_scripts_draw_in_the_world_and_measure_text() {
         assert!(error.contains(expected), "{}: {}", code, error);
     }
 }
+
+#[test]
+fn test_scripts_read_where_characters_are() {
+    let mut manager = SceneManager::new();
+    let scene_id = manager.create_scene("main").unwrap();
+    manager.set_active_scene(scene_id).unwrap();
+    let scene = manager.get_scene_mut(scene_id).unwrap();
+    let preset = |name: &str| {
+        rust_2d_game_engine::scene::attribute_presets()
+            .into_iter()
+            .find(|preset| preset.name == name)
+            .unwrap()
+    };
+    let mut place = |name: &str, y: f32, presets: &[&str]| {
+        let id = scene.create_entity(name).unwrap();
+        let entity = scene.get_entity_mut(id).unwrap();
+        entity.set_position(0.0, y, 0.0).unwrap();
+        for name in presets {
+            entity.apply_preset(&preset(name));
+        }
+        id
+    };
+    let ground = place("ground", 100.0, &["Static body", "Collider size"]);
+    let hero = place("hero", 0.0, &["Character", "Collider size"]);
+    let mut runtime = runtime(manager);
+    runtime.run().unwrap();
+    lua_exec(&runtime, "set_gravity(0, 1000)");
+    for _ in 0..60 {
+        runtime.tick(FRAME);
+    }
+
+    let lua = |runtime: &GameRuntime, code: &str| -> String {
+        runtime
+            .scripting()
+            .lua()
+            .load(format!("return tostring({})", code))
+            .eval()
+            .unwrap()
+    };
+    assert_eq!(lua(&runtime, &format!("is_on_floor('{}')", hero)), "true");
+    assert_eq!(
+        lua(&runtime, &format!("get_floor('{}').id", hero)),
+        ground.to_string()
+    );
+    assert_eq!(
+        lua(&runtime, &format!("get_floor('{}').normal_y", hero)),
+        "-1.0"
+    );
+    assert_eq!(lua(&runtime, &format!("is_on_wall('{}')", hero)), "false");
+    assert_eq!(
+        lua(&runtime, &format!("is_on_ceiling('{}')", hero)),
+        "false"
+    );
+    assert_eq!(lua(&runtime, &format!("get_wall('{}')", hero)), "nil");
+    // What isn't a character stands on nothing
+    assert_eq!(
+        lua(&runtime, &format!("is_on_floor('{}')", ground)),
+        "false"
+    );
+    assert_eq!(lua(&runtime, &format!("get_floor('{}')", ground)), "nil");
+    // It jumps when its velocity says so, and lands again
+    lua_exec(&runtime, &format!("set_velocity('{}', 0, -300)", hero));
+    runtime.tick(FRAME);
+    assert_eq!(lua(&runtime, &format!("is_on_floor('{}')", hero)), "false");
+    for _ in 0..60 {
+        runtime.tick(FRAME);
+    }
+    assert_eq!(lua(&runtime, &format!("is_on_floor('{}')", hero)), "true");
+}

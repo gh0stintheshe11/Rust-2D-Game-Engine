@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use rust_2d_game_engine::physics::{
-        ColliderShape, DEFAULT_GRAVITY, DEFAULT_TIME_STEP, PhysicsEngine,
+        ColliderShape, DEFAULT_GRAVITY, DEFAULT_TIME_STEP, PhysicsEngine, Touch,
     };
     use rust_2d_game_engine::scene::{
         AttributeType, AttributeValue, Entity, PhysicsProperties, Scene, TileCollision,
@@ -1589,5 +1589,465 @@ mod tests {
         }
         assert!(y(&scene, body) > 50.0, "falling: y = {}", y(&scene, body));
         assert!(!physics.set_gravity_scale(Uuid::new_v4(), 0.0), "no body");
+    }
+
+    // Characters (is_character): moved by their velocity and gravity
+    // through the world, standing on the ground
+
+    /// A character: a box of `size` at `top_left`, falling with gravity.
+    fn character(scene: &mut Scene, top_left: (f32, f32), size: (f32, f32)) -> Uuid {
+        let id = sized_entity(
+            scene,
+            "character",
+            top_left,
+            size,
+            PhysicsProperties {
+                affected_by_gravity: true,
+                has_collision: true,
+                ..Default::default()
+            },
+        );
+        let entity = scene.get_entity_mut(id).unwrap();
+        entity
+            .create_attribute(
+                "is_character",
+                AttributeType::Boolean,
+                AttributeValue::Boolean(true),
+            )
+            .unwrap();
+        id
+    }
+
+    fn x(scene: &Scene, id: Uuid) -> f32 {
+        scene.get_entity(id).unwrap().get_x()
+    }
+
+    fn on_floor(physics: &PhysicsEngine, id: Uuid) -> Option<Touch> {
+        physics.character_state(id).unwrap().floor
+    }
+
+    /// A tilemap of 16 x 16 tiles with the origin at (0, 0) and a tile in
+    /// each of these cells.
+    fn tiles(scene: &mut Scene, cells: impl IntoIterator<Item = (i32, i32)>) -> Uuid {
+        let cells: Vec<(i32, i32)> = cells.into_iter().collect();
+        tilemap(scene, (0.0, 0.0), &cells, true)
+    }
+
+    /// Steps with the character's horizontal speed set to `vx` before each,
+    /// as its script would.
+    fn walk(physics: &mut PhysicsEngine, scene: &mut Scene, id: Uuid, vx: f32, steps: usize) {
+        for _ in 0..steps {
+            let (_, vy) = physics.get_velocity(id).unwrap();
+            physics.set_velocity(id, (vx, vy));
+            physics.step(scene);
+        }
+    }
+
+    #[test]
+    fn test_characters_land_and_stand_on_the_ground() {
+        let mut scene = Scene::new("test_scene").unwrap();
+        let mut physics = PhysicsEngine::new();
+        physics.set_gravity(0.0, 1500.0);
+        // The ground's top at y = 96
+        let ground = tiles(&mut scene, (0..20).map(|column| (column, 6)));
+        let walker = character(&mut scene, (40.0, 0.0), (12.0, 16.0));
+        physics.load_scene(&scene);
+        assert_eq!(physics.character_state(ground), None, "not a character");
+
+        let mut landed = None;
+        for step in 0..60 {
+            physics.step(&mut scene);
+            if landed.is_none() && on_floor(&physics, walker).is_some() {
+                landed = Some(step);
+            }
+        }
+        assert!(landed.is_some_and(|step| step < 40), "{:?}", landed);
+        let floor = on_floor(&physics, walker).unwrap();
+        assert_eq!(floor.entity_id, ground);
+        assert!(floor.normal.1 < -0.99, "{:?}", floor.normal);
+        // On the ground, its skin's width above it, still
+        assert!(
+            (y(&scene, walker) - 79.5).abs() < 0.3,
+            "y = {}",
+            y(&scene, walker)
+        );
+        assert_eq!(physics.get_velocity(walker), Some((0.0, 0.0)));
+        assert!(physics.get_colliding_entities(walker).contains(&ground));
+        let state = physics.character_state(walker).unwrap();
+        assert!(state.wall.is_none() && state.ceiling.is_none());
+    }
+
+    #[test]
+    fn test_characters_walk_up_and_down_slopes_at_their_speed() {
+        for speed in [120.0_f32, -120.0, 240.0, -240.0] {
+            let mut scene = Scene::new("test_scene").unwrap();
+            let mut physics = PhysicsEngine::new();
+            physics.set_gravity(0.0, 1500.0);
+            hill(&mut scene);
+            let start = if speed > 0.0 { 60.0 } else { 600.0 };
+            let walker = character(&mut scene, (start, 70.0), (12.0, 16.0));
+            physics.load_scene(&scene);
+            walk(&mut physics, &mut scene, walker, 0.0, 30);
+            assert!(on_floor(&physics, walker).is_some());
+
+            // Over both hills, 540 px
+            let from = x(&scene, walker);
+            let steps = (540.0 / speed.abs() * 60.0).round() as usize;
+            let mut off_ground = 0;
+            for _ in 0..steps {
+                walk(&mut physics, &mut scene, walker, speed, 1);
+                let (at_x, at_y) = (x(&scene, walker), y(&scene, walker));
+                let depth = depth_in_hill(at_x, at_y, 0.0);
+                assert!(
+                    depth < 0.5,
+                    "speed {}: in the ground at x = {}: {}",
+                    speed,
+                    at_x,
+                    depth
+                );
+                assert!(
+                    depth > -2.5,
+                    "speed {}: off the ground at x = {}: {}",
+                    speed,
+                    at_x,
+                    -depth
+                );
+                if on_floor(&physics, walker).is_none() {
+                    off_ground += 1;
+                }
+            }
+            let went = (x(&scene, walker) - from).abs();
+            assert!(
+                went > 0.97 * 540.0,
+                "speed {}: went {} px of 540",
+                speed,
+                went
+            );
+            assert!(
+                off_ground <= 2,
+                "speed {}: {} steps off the ground",
+                speed,
+                off_ground
+            );
+        }
+    }
+
+    #[test]
+    fn test_characters_stand_on_slopes_and_take_steps_as_told() {
+        let mut scene = Scene::new("test_scene").unwrap();
+        let mut physics = PhysicsEngine::new();
+        physics.set_gravity(0.0, 1500.0);
+        hill(&mut scene);
+        // On the 45° slope up to the hill's top
+        let stander = character(&mut scene, (170.0, 40.0), (12.0, 16.0));
+        physics.load_scene(&scene);
+        walk(&mut physics, &mut scene, stander, 0.0, 30);
+        let landed = x(&scene, stander);
+        walk(&mut physics, &mut scene, stander, 0.0, 120);
+        assert!(
+            (x(&scene, stander) - landed).abs() < 0.2,
+            "slid to {}",
+            x(&scene, stander)
+        );
+        let floor = on_floor(&physics, stander).expect("on the slope");
+        assert!(
+            floor.normal.0 < -0.6 && floor.normal.1 < -0.6,
+            "{:?}",
+            floor.normal
+        );
+
+        // A slope steeper than max_slope is a wall
+        let mut scene = Scene::new("test_scene").unwrap();
+        let mut physics = PhysicsEngine::new();
+        physics.set_gravity(0.0, 1500.0);
+        hill(&mut scene);
+        let climber = character(&mut scene, (120.0, 70.0), (12.0, 16.0));
+        set_float(scene.get_entity_mut(climber).unwrap(), "max_slope", 30.0);
+        physics.load_scene(&scene);
+        walk(&mut physics, &mut scene, climber, 120.0, 90);
+        assert!(
+            x(&scene, climber) < 160.0,
+            "climbed to x = {}",
+            x(&scene, climber)
+        );
+        let wall = physics
+            .character_state(climber)
+            .unwrap()
+            .wall
+            .expect("a wall");
+        assert!(wall.normal.0 < -0.6, "{:?}", wall.normal);
+
+        // A step a tile high: a wall, unless it's within step_height
+        for (step_height, climbs) in [(0.0, false), (17.0, true)] {
+            let mut scene = Scene::new("test_scene").unwrap();
+            let mut physics = PhysicsEngine::new();
+            physics.set_gravity(0.0, 1500.0);
+            tiles(
+                &mut scene,
+                (0..30)
+                    .map(|column| (column, 6))
+                    .chain((10..30).map(|column| (column, 5))),
+            );
+            let walker = character(&mut scene, (100.0, 70.0), (12.0, 24.0));
+            set_float(
+                scene.get_entity_mut(walker).unwrap(),
+                "step_height",
+                step_height,
+            );
+            physics.load_scene(&scene);
+            walk(&mut physics, &mut scene, walker, 120.0, 90);
+            assert_eq!(
+                x(&scene, walker) > 200.0,
+                climbs,
+                "step_height {}: x = {}",
+                step_height,
+                x(&scene, walker)
+            );
+        }
+    }
+
+    #[test]
+    fn test_characters_stop_at_walls_and_ceilings() {
+        let mut scene = Scene::new("test_scene").unwrap();
+        let mut physics = PhysicsEngine::new();
+        physics.set_gravity(0.0, 1500.0);
+        // The ground's top at y = 96, a wall's left side at x = 320, a
+        // ceiling's bottom at y = 64 from x = 32 to 144
+        let level = tiles(
+            &mut scene,
+            (0..40)
+                .map(|column| (column, 6))
+                .chain((2..6).map(|row| (20, row)))
+                .chain((2..9).map(|column| (column, 3))),
+        );
+        let runner = character(&mut scene, (280.0, 70.0), (12.0, 16.0));
+        let jumper = character(&mut scene, (60.0, 70.0), (12.0, 16.0));
+        physics.load_scene(&scene);
+        walk(&mut physics, &mut scene, runner, 0.0, 30);
+
+        walk(&mut physics, &mut scene, runner, 120.0, 40);
+        assert!(
+            (x(&scene, runner) - 307.5).abs() < 0.3,
+            "x = {}",
+            x(&scene, runner)
+        );
+        let wall = physics
+            .character_state(runner)
+            .unwrap()
+            .wall
+            .expect("at the wall");
+        assert_eq!(wall.entity_id, level);
+        assert!(wall.normal.0 < -0.99, "{:?}", wall.normal);
+        assert_eq!(
+            physics.get_velocity(runner).unwrap().0,
+            0.0,
+            "its run stopped"
+        );
+        assert!(on_floor(&physics, runner).is_some(), "still on the ground");
+        // Jumping into the wall, it goes up along it and back down: it
+        // doesn't stick to it
+        physics.set_velocity(runner, (120.0, -400.0));
+        let mut highest = f32::MAX;
+        for _ in 0..60 {
+            let (_, vy) = physics.get_velocity(runner).unwrap();
+            physics.set_velocity(runner, (120.0, vy));
+            physics.step(&mut scene);
+            highest = highest.min(y(&scene, runner));
+        }
+        assert!(highest < 40.0, "rose to y = {}", highest);
+        assert!(
+            (y(&scene, runner) - 79.5).abs() < 0.3,
+            "y = {}",
+            y(&scene, runner)
+        );
+        assert!(on_floor(&physics, runner).is_some());
+
+        // Jumping into the ceiling: its rise stops there, and it falls back
+        physics.set_velocity(jumper, (0.0, -500.0));
+        let mut bumped = false;
+        let mut highest = f32::MAX;
+        for _ in 0..40 {
+            physics.step(&mut scene);
+            highest = highest.min(y(&scene, jumper));
+            bumped |= physics.character_state(jumper).unwrap().ceiling.is_some();
+        }
+        assert!(bumped);
+        assert!(highest >= 64.0, "into the ceiling: y = {}", highest);
+        assert!(on_floor(&physics, jumper).is_some(), "back down");
+    }
+
+    #[test]
+    fn test_characters_land_on_one_way_tiles_only_from_above() {
+        let mut scene = Scene::new("test_scene").unwrap();
+        let mut physics = PhysicsEngine::new();
+        physics.set_gravity(0.0, 1500.0);
+        // The ground's top at y = 160; planks from y = 80 to 96 over x 64 to
+        // 192, and from y = 144 to 160 over x 240 to 288, on the ground
+        tiles(&mut scene, (0..30).map(|column| (column, 10)));
+        let planks = tiles(
+            &mut scene,
+            (4..12)
+                .map(|column| (column, 5))
+                .chain((15..18).map(|column| (column, 9))),
+        );
+        set_tile_kind(&mut scene, planks, TileCollision::OneWay);
+        let jumper = character(&mut scene, (100.0, 130.0), (12.0, 16.0));
+        physics.load_scene(&scene);
+        walk(&mut physics, &mut scene, jumper, 0.0, 30);
+        assert!(
+            (y(&scene, jumper) - 143.5).abs() < 0.3,
+            "y = {}",
+            y(&scene, jumper)
+        );
+        assert!(!physics.drop_through_platforms(jumper), "solid ground");
+
+        // Up through the planks, and down onto them
+        physics.set_velocity(jumper, (0.0, -550.0));
+        for _ in 0..60 {
+            physics.step(&mut scene);
+            let state = physics.character_state(jumper).unwrap();
+            assert!(state.ceiling.is_none(), "hit the planks from below");
+        }
+        assert!(
+            (y(&scene, jumper) - 63.5).abs() < 0.3,
+            "y = {}",
+            y(&scene, jumper)
+        );
+        assert_eq!(on_floor(&physics, jumper).unwrap().entity_id, planks);
+        assert!(physics.get_colliding_entities(jumper).contains(&planks));
+
+        // Down drops through them, onto the ground
+        assert!(physics.drop_through_platforms(jumper));
+        walk(&mut physics, &mut scene, jumper, 0.0, 60);
+        assert!(
+            (y(&scene, jumper) - 143.5).abs() < 0.3,
+            "y = {}",
+            y(&scene, jumper)
+        );
+
+        // Planks at its height, it walks through, staying on the ground
+        walk(&mut physics, &mut scene, jumper, 240.0, 60);
+        assert!(x(&scene, jumper) > 330.0, "x = {}", x(&scene, jumper));
+        assert!(
+            (y(&scene, jumper) - 143.5).abs() < 0.3,
+            "y = {}",
+            y(&scene, jumper)
+        );
+    }
+
+    #[test]
+    fn test_characters_ride_moving_platforms_and_push_crates() {
+        let mut scene = Scene::new("test_scene").unwrap();
+        let mut physics = PhysicsEngine::new();
+        physics.set_gravity(0.0, 1500.0);
+        let platform = sized_entity(
+            &mut scene,
+            "platform",
+            (100.0, 200.0),
+            (96.0, 16.0),
+            fixed(),
+        );
+        scene
+            .get_entity_mut(platform)
+            .unwrap()
+            .create_attribute(
+                "is_kinematic",
+                AttributeType::Boolean,
+                AttributeValue::Boolean(true),
+            )
+            .unwrap();
+        let rider = character(&mut scene, (140.0, 150.0), (12.0, 16.0));
+        physics.load_scene(&scene);
+        walk(&mut physics, &mut scene, rider, 0.0, 30);
+        assert_eq!(on_floor(&physics, rider).unwrap().entity_id, platform);
+
+        for velocity in [(60.0, 0.0), (0.0, -60.0), (0.0, 60.0), (-60.0, 30.0)] {
+            physics.set_velocity(platform, velocity);
+            let from = (x(&scene, rider), y(&scene, rider));
+            let mut off = 0;
+            for _ in 0..60 {
+                physics.step(&mut scene);
+                if on_floor(&physics, rider).is_none() {
+                    off += 1;
+                }
+            }
+            let moved = (x(&scene, rider) - from.0, y(&scene, rider) - from.1);
+            assert!(
+                (moved.0 - velocity.0).abs() < 3.0 && (moved.1 - velocity.1).abs() < 3.0,
+                "on a platform going {:?}: moved {:?}",
+                velocity,
+                moved
+            );
+            assert!(off <= 1, "{:?}: off it {} steps", velocity, off);
+        }
+
+        // A crate in its way is pushed along
+        let mut scene = Scene::new("test_scene").unwrap();
+        let mut physics = PhysicsEngine::new();
+        physics.set_gravity(0.0, 1500.0);
+        tiles(&mut scene, (0..40).map(|column| (column, 6)));
+        let pusher = character(&mut scene, (150.0, 70.0), (12.0, 16.0));
+        let crate_box = sized_entity(
+            &mut scene,
+            "crate",
+            (200.0, 80.0),
+            (16.0, 16.0),
+            dynamic(true),
+        );
+        physics.load_scene(&scene);
+        walk(&mut physics, &mut scene, pusher, 0.0, 30);
+        walk(&mut physics, &mut scene, pusher, 120.0, 90);
+        assert!(
+            x(&scene, crate_box) > 230.0,
+            "crate at x = {}",
+            x(&scene, crate_box)
+        );
+        assert!(
+            x(&scene, pusher) + 12.0 <= x(&scene, crate_box) + 1.0,
+            "went into it"
+        );
+    }
+
+    #[test]
+    fn test_characters_enter_trigger_zones_and_take_impulses() {
+        let mut scene = Scene::new("test_scene").unwrap();
+        let mut physics = PhysicsEngine::new();
+        physics.set_gravity(0.0, 1000.0);
+        tiles(&mut scene, (0..40).map(|column| (column, 6)));
+        let zone = sized_entity(&mut scene, "zone", (200.0, 40.0), (32.0, 56.0), fixed());
+        scene
+            .get_entity_mut(zone)
+            .unwrap()
+            .create_attribute(
+                "is_sensor",
+                AttributeType::Boolean,
+                AttributeValue::Boolean(true),
+            )
+            .unwrap();
+        let walker = character(&mut scene, (150.0, 70.0), (12.0, 16.0));
+        physics.load_scene(&scene);
+        walk(&mut physics, &mut scene, walker, 0.0, 30);
+        assert!(!physics.get_colliding_entities(walker).contains(&zone));
+        walk(&mut physics, &mut scene, walker, 120.0, 30);
+        assert!(physics.get_colliding_entities(walker).contains(&zone));
+
+        // An impulse changes its velocity by the impulse over its mass
+        // (12 x 16 x 1); in the air, gravity adds 1000 px/s a second
+        physics.set_position(walker, 100.0, -400.0);
+        assert_eq!(on_floor(&physics, walker), None, "teleported");
+        physics.set_velocity(walker, (0.0, 0.0));
+        physics.apply_impulse(walker, (192.0 * 50.0, 0.0));
+        assert_eq!(physics.get_velocity(walker), Some((50.0, 0.0)));
+        for _ in 0..30 {
+            physics.step(&mut scene);
+        }
+        let (vx, vy) = physics.get_velocity(walker).unwrap();
+        assert!(vx == 50.0 && (vy - 500.0).abs() < 1.0, "({}, {})", vx, vy);
+        // Without gravity it goes on as it goes
+        assert!(physics.set_gravity_scale(walker, 0.0));
+        physics.step(&mut scene);
+        let before = physics.get_velocity(walker).unwrap();
+        physics.step(&mut scene);
+        assert_eq!(physics.get_velocity(walker).unwrap(), before);
     }
 }

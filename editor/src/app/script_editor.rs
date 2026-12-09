@@ -197,6 +197,31 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
                 "Fall through the one-way platforms the body stands on (press down to drop)",
             ),
             (
+                "is_on_floor",
+                "is_on_floor(entity_id)",
+                "Whether a character (is_character) stood on the ground in the last physics step: may it jump?",
+            ),
+            (
+                "is_on_wall",
+                "is_on_wall(entity_id)",
+                "Whether a character ran into a wall (or a slope too steep to walk up)",
+            ),
+            (
+                "is_on_ceiling",
+                "is_on_ceiling(entity_id)",
+                "Whether a character bumped its head",
+            ),
+            (
+                "get_floor",
+                "local floor = get_floor(entity_id) -- floor.id, floor.normal_x, floor.normal_y",
+                "What a character stands on, and its surface's normal; nil in the air",
+            ),
+            (
+                "get_wall",
+                "local wall = get_wall(entity_id) -- wall.id, wall.normal_x, wall.normal_y",
+                "The wall a character ran into (normal_x > 0: it's on the left); nil if none",
+            ),
+            (
                 "apply_force",
                 "apply_force(entity_id, 0.0, 0.0)",
                 "Push for this frame; call every frame for a continuous force",

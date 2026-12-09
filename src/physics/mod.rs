@@ -16,8 +16,10 @@ use rapier2d::prelude::*;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+mod character;
 mod joints;
 
+pub use character::{CharacterState, DEFAULT_GROUND_SNAP, DEFAULT_MAX_SLOPE, Touch};
 pub use joints::{
     DEFAULT_SPRING_DAMPING, DEFAULT_SPRING_STIFFNESS, JointKind, JointOutline, JointSpec,
     joint_target, planned_joint,
@@ -146,6 +148,9 @@ struct BodyInfo {
     affected_by_gravity: bool,
     /// Optional `position` Vector2 attribute, kept in sync with `x`/`y`.
     position_attr: Option<Uuid>,
+    /// A character (`is_character`): a position-based kinematic body moved
+    /// before every step by its velocity and gravity (see `character.rs`)
+    character: Option<character::Character>,
 }
 
 impl BodyInfo {
@@ -285,11 +290,14 @@ impl TileShapes {
 
 /// Whether a collider is a one-way platform (a tilemap's one-way tiles).
 fn is_one_way(colliders: &ColliderSet, handle: ColliderHandle) -> bool {
-    colliders.get(handle).is_some_and(|collider| {
-        collider
-            .active_hooks()
-            .contains(ActiveHooks::MODIFY_SOLVER_CONTACTS)
-    })
+    colliders.get(handle).is_some_and(is_one_way_collider)
+}
+
+/// Whether this collider is a one-way platform (see [`is_one_way`]).
+fn is_one_way_collider(collider: &Collider) -> bool {
+    collider
+        .active_hooks()
+        .contains(ActiveHooks::MODIFY_SOLVER_CONTACTS)
 }
 
 /// Physics hooks making colliders with
@@ -375,6 +383,9 @@ pub struct PhysicsEngine {
     world_anchor: Option<RigidBodyHandle>,
     /// The kinematic bodies clips and tweens move (see `drive`)
     driven: HashMap<Driver, DriveRounds>,
+    /// The entities whose bodies are characters, so each step visits only
+    /// them (see `character.rs`)
+    characters: HashSet<Uuid>,
 }
 
 impl Default for PhysicsEngine {
@@ -402,6 +413,7 @@ impl PhysicsEngine {
             next_joint: 0,
             world_anchor: None,
             driven: HashMap::new(),
+            characters: HashSet::new(),
         }
     }
 
@@ -518,6 +530,7 @@ impl PhysicsEngine {
         let has_collision = attr_bool(entity, "has_collision", true);
         let can_rotate = attr_bool(entity, "can_rotate", false);
         let is_kinematic = attr_bool(entity, "is_kinematic", false);
+        let is_character = attr_bool(entity, "is_character", false);
         let gravity_scale = attr_float(entity, "gravity_scale", 1.0);
         let world = placement.world;
         let rotation = world.rotation.to_radians();
@@ -528,11 +541,13 @@ impl PhysicsEngine {
 
         // - carried: a fixed or kinematic child, placed where its parents
         //   take it before each step (see carry_bodies)
+        // - character: moved before each step by its velocity and gravity,
+        //   through what's in its way (see character.rs)
         // - kinematic: moved only via set_velocity; ignores gravity, forces
         //   and pushes from dynamic bodies (script-driven obstacles)
         // - dynamic (is_movable): full simulation
         // - fixed: static geometry
-        let builder = if placement.carried {
+        let builder = if placement.carried || is_character {
             RigidBodyBuilder::kinematic_position_based()
         } else if is_kinematic {
             // A sleeping kinematic body would freeze mid-motion: a constant
@@ -569,6 +584,18 @@ impl PhysicsEngine {
 
         let collider = has_collision
             .then(|| self.insert_collider(entity, collider_builder(entity, size), body));
+        let character = is_character.then(|| {
+            let scale = if has_gravity { gravity_scale } else { 0.0 };
+            let mut character =
+                character::Character::new(entity, scale, size.map_or(0.0, |(_, h)| h));
+            if let Some(collider) = collider.and_then(|handle| self.world.colliders.get(handle))
+                && collider.mass() > 0.0
+            {
+                character.mass = collider.mass();
+            }
+            self.characters.insert(entity.id);
+            character
+        });
 
         if placement.carried {
             self.carried.insert(entity.id);
@@ -583,13 +610,18 @@ impl PhysicsEngine {
                 tile_parts: Vec::new(),
                 tile_size: (0.0, 0.0),
                 half_extents,
-                is_fixed: !is_kinematic && !is_movable,
+                is_fixed: !is_kinematic && !is_movable && !is_character,
                 carried: placement.carried,
-                kinematic: is_kinematic,
+                kinematic: is_kinematic && !is_character,
                 carried_motion: (Vector::ZERO, 0.0),
-                writes_rotation: is_movable && !is_kinematic && can_rotate && !placement.carried,
-                affected_by_gravity: has_gravity,
+                writes_rotation: is_movable
+                    && !is_kinematic
+                    && !is_character
+                    && can_rotate
+                    && !placement.carried,
+                affected_by_gravity: has_gravity && !is_character,
                 position_attr: entity.attribute("position").map(|a| a.id),
+                character,
             },
         );
     }
@@ -598,6 +630,7 @@ impl PhysicsEngine {
     pub fn remove_entity(&mut self, entity_id: Uuid) {
         self.pending_impulses.remove(&entity_id);
         self.carried.remove(&entity_id);
+        self.characters.remove(&entity_id);
         if let Some(info) = self.bodies.remove(&entity_id) {
             self.dropping.remove(&info.body);
             // Also removes the attached collider and joints
@@ -702,6 +735,14 @@ impl PhysicsEngine {
         }
 
         for (id, (linear, angular)) in std::mem::take(&mut self.pending_impulses) {
+            if let Some(character) = self
+                .bodies
+                .get_mut(&id)
+                .and_then(|info| info.character.as_mut())
+            {
+                character.velocity += linear / character.mass;
+                continue;
+            }
             if let Some(rb) = self.body_mut(id) {
                 rb.apply_impulse(linear, true);
                 rb.apply_torque_impulse(angular, true);
@@ -709,6 +750,8 @@ impl PhysicsEngine {
         }
 
         self.carry_bodies(scene);
+        // Characters move through the world where carried bodies are going
+        self.move_characters();
         self.apply_gravity_fields(scene);
         let hooks = OneWayPlatforms {
             dropping: &self.dropping,
@@ -842,6 +885,7 @@ impl PhysicsEngine {
     pub fn cleanup(&mut self) {
         self.bodies.clear();
         self.carried.clear();
+        self.characters.clear();
         self.pending_impulses.clear();
         self.dropping.clear();
         self.reported_problems.clear();
@@ -855,13 +899,17 @@ impl PhysicsEngine {
         );
     }
 
-    /// A body's velocity; a kinematic child's relative to its parent.
+    /// A body's velocity; a kinematic child's relative to its parent; a
+    /// character's, which it moves at (see `character.rs`).
     pub fn get_velocity(&self, entity_id: Uuid) -> Option<(f32, f32)> {
-        if let Some(info) = self.bodies.get(&entity_id)
-            && info.carried
-        {
-            let v = info.carried_motion.0;
-            return Some((v.x, v.y));
+        if let Some(info) = self.bodies.get(&entity_id) {
+            if let Some(character) = &info.character {
+                return Some((character.velocity.x, character.velocity.y));
+            }
+            if info.carried {
+                let v = info.carried_motion.0;
+                return Some((v.x, v.y));
+            }
         }
         self.body(entity_id).map(|rb| {
             let v = rb.linvel();
@@ -870,8 +918,20 @@ impl PhysicsEngine {
     }
 
     /// Set a body's velocity. A kinematic child moves at it relative to its
-    /// parent (along with it); a fixed one doesn't move by itself.
+    /// parent (along with it); a fixed one doesn't move by itself; a
+    /// character moves at it through the world (see `character.rs`).
     pub fn set_velocity(&mut self, entity_id: Uuid, velocity: (f32, f32)) {
+        if let Some(character) = self
+            .bodies
+            .get_mut(&entity_id)
+            .and_then(|info| info.character.as_mut())
+        {
+            let velocity = Vector::new(velocity.0, velocity.1);
+            if velocity.is_finite() {
+                character.velocity = velocity;
+            }
+            return;
+        }
         if let Some(info) = self.bodies.get_mut(&entity_id)
             && info.carried
         {
@@ -895,19 +955,35 @@ impl PhysicsEngine {
         }
     }
 
-    /// Apply an instantaneous change in momentum.
+    /// Apply an instantaneous change in momentum: a character's velocity
+    /// changes by the impulse over its mass.
     pub fn apply_impulse(&mut self, entity_id: Uuid, impulse: (f32, f32)) {
+        if let Some(character) = self
+            .bodies
+            .get_mut(&entity_id)
+            .and_then(|info| info.character.as_mut())
+        {
+            let change = Vector::new(impulse.0, impulse.1) / character.mass;
+            if change.is_finite() {
+                character.velocity += change;
+            }
+            return;
+        }
         if let Some(rb) = self.body_mut(entity_id) {
             rb.apply_impulse(Vector::new(impulse.0, impulse.1), true);
         }
     }
 
     /// Teleport a body so the entity's top-left corner is at `(x, y)` in the
-    /// world. Velocity is kept.
+    /// world. Velocity is kept; a character touches nothing until its next
+    /// step.
     pub fn set_position(&mut self, entity_id: Uuid, x: f32, y: f32) {
-        let Some(info) = self.bodies.get(&entity_id) else {
+        let Some(info) = self.bodies.get_mut(&entity_id) else {
             return;
         };
+        if let Some(character) = &mut info.character {
+            character.state = CharacterState::default();
+        }
         let origin = Vector::new(x + info.half_extents.0, y + info.half_extents.1);
         if let Some(rb) = self.world.bodies.get_mut(info.body) {
             rb.set_translation(origin, true);
@@ -1055,9 +1131,15 @@ impl PhysicsEngine {
     /// stays as it is). Returns whether the entity has a body; only a
     /// dynamic one falls.
     pub fn set_gravity_scale(&mut self, entity_id: Uuid, scale: f32) -> bool {
-        let Some(info) = self.bodies.get(&entity_id) else {
+        let Some(info) = self.bodies.get_mut(&entity_id) else {
             return false;
         };
+        if let Some(character) = &mut info.character {
+            if scale.is_finite() {
+                character.gravity_scale = scale;
+            }
+            return true;
+        }
         let body = info.body;
         if let Some(rb) = self.world.bodies.get_mut(body) {
             rb.set_gravity_scale(scale, false);
@@ -1136,6 +1218,7 @@ impl PhysicsEngine {
                 writes_rotation: false,
                 affected_by_gravity: false,
                 position_attr: None,
+                character: None,
             },
         );
     }
@@ -1163,9 +1246,11 @@ impl PhysicsEngine {
             .sensor(is_sensor)
             .collision_groups(groups)
             .user_data(entity.id.as_u128());
-        if is_sensor {
+        if is_sensor || attr_bool(entity, "is_character", false) {
             // Trigger zones notice every kind of body, including kinematic
-            // ones entering fixed zones
+            // ones entering fixed zones; characters touch fixed bodies too
+            // (on_collision, get_colliding_entities, dropping through
+            // one-way platforms)
             builder = builder.active_collision_types(ActiveCollisionTypes::all());
         }
         self.world.insert_collider(builder.build(), Some(body))
@@ -1824,15 +1909,15 @@ fn attr_float(entity: &Entity, name: &str, default: f32) -> f32 {
     }
 }
 
-/// Set a Float attribute, creating it if the entity doesn't have it yet.
 /// Whether an entity of `scene` gets a carried body (see
 /// `BodyInfo::carried`): a fixed or kinematic one, or a tilemap, under a
-/// parent.
+/// parent; a character moves on its own, like a dynamic body.
 fn is_carried(scene: &Scene, entity: &Entity) -> bool {
     scene.parent(entity).is_some()
         && (entity.tilemap.is_some()
-            || !attr_bool(entity, "is_movable", false)
-            || attr_bool(entity, "is_kinematic", false))
+            || (!attr_bool(entity, "is_character", false)
+                && (!attr_bool(entity, "is_movable", false)
+                    || attr_bool(entity, "is_kinematic", false))))
 }
 
 /// Where a body put its entity: its `x`/`y` (and the optional `position`
@@ -1858,6 +1943,7 @@ fn write_pose(
     }
 }
 
+/// Set a Float attribute, creating it if the entity doesn't have it yet.
 fn set_float_attribute(entity: &mut Entity, name: &str, value: f32) {
     match entity.attribute(name).map(|a| a.id) {
         Some(id) => {

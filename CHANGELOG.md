@@ -23,6 +23,15 @@ versions may contain breaking changes).
   `get_window_size` change and read its window, and `set_cursor` picks the
   mouse cursor over the game, or hides it. In the editor, the window
   requests are only what scripts are told, so settings menus can be tried.
+- Characters: an entity with `is_character` (the inspector's Character
+  preset) moves by its velocity and gravity through the world, so a
+  platformer's player is a few lines of script. It stands on the ground
+  (`is_on_floor`, `get_floor`), walks up and down slopes up to its
+  `max_slope` as fast as on the flat, up steps up to its `step_height`,
+  follows the ground down (`ground_snap`), stops at walls and ceilings
+  (`is_on_wall`, `get_wall`, `is_on_ceiling`), rides moving platforms,
+  lands on one-way platforms from above and drops through them, and pushes
+  crates. The frame benchmark has a `characters` scenario.
 - Each entity has its own variables in its scripts: `self`. Entities
   running the same script file used to share all its variables, so scripts
   kept per-entity state in tables keyed by `entity_id`. Now every entity

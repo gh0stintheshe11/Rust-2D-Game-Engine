@@ -240,9 +240,12 @@ Physics:
 
 | Function | Notes |
 |---|---|
-| `set_velocity(entity_id, x, y)` | Entity must have a physics body |
+| `set_velocity(entity_id, x, y)` | Entity must have a physics body; a character moves at it (see below) |
 | `get_velocity(entity_id)` | `vx, vy` of the entity's physics body, px/s (+y is down): e.g. to set the horizontal speed and keep the vertical one |
 | `drop_through_platforms(entity_id)` | The body falls through the one-way tiles it stands on (see [physics.md](physics.md#tilemaps)), until it's clear of them, and it returns `true`; touching none (on solid ground), nothing happens and it returns `false`. A platformer calls it when down is pressed |
+| `is_on_floor(entity_id)` | Whether a character (`is_character`, see [physics.md](physics.md#characters)) stood on the ground in the last physics step; `false` for other entities |
+| `is_on_wall(entity_id)` / `is_on_ceiling(entity_id)` | Whether a character ran into a wall (or a slope too steep to walk up), or bumped its head, in the last physics step |
+| `get_floor(entity_id)` / `get_wall(entity_id)` | `{id, normal_x, normal_y}`: what a character stands on or ran into, and its surface's normal there, pointing out of it (`normal_x > 0`: a wall on its left); nil if nothing |
 | `apply_force(entity_id, x, y)` | Pushes for the current frame; call it every frame for a continuous force (independent of the frame rate) |
 | `apply_impulse(entity_id, x, y)` | Instant change of momentum |
 | `set_angular_velocity(entity_id, radians_per_second)` | Positive spins clockwise on screen; the body needs `can_rotate` |
@@ -259,7 +262,7 @@ Physics:
 | `remove_joint(joint_id)` | Take a joint away (cut the rope); returns whether there was one |
 | `set_joint_motor(joint_id, speed [, force])` | Drive a hinge (degrees per second, clockwise for a positive speed) or a slider (units per second); 0 holds it still, `force` caps it. Returns whether the joint exists; for a rope, a spring or a weld it raises an error |
 | `get_joint(entity_id)` | The id of the joint the entity's `joint` attributes made, or nil: a wheel's axle to drive, a rope to cut |
-| `set_gravity_scale(entity_id, scale)` | How strongly gravity pulls the entity's body while it plays: 1 as usual, 0 not at all (a character standing on a slope), 2 twice as much; its `gravity_scale` attribute stays. Returns whether the entity has a body |
+| `set_gravity_scale(entity_id, scale)` | How strongly gravity pulls the entity's body while it plays: 1 as usual, 0 not at all, 2 twice as much; its `gravity_scale` attribute stays. Returns whether the entity has a body |
 
 ```lua
 function update(scene_id, entity_id)

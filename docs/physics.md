@@ -23,6 +23,10 @@ no query finds them.
 | `has_gravity` / `has_collision` / `creates_gravity` | Boolean | — | An entity takes part only if it has at least one of these |
 | `is_movable` | Boolean | false | Dynamic body; otherwise fixed |
 | `is_kinematic` | Boolean | false | Kinematic body, moved only by `set_velocity`, or by clips and tweens (see [Moved by clips and tweens](#moved-by-clips-and-tweens)); never sleeps |
+| `is_character` | Boolean | false | A character: walks and jumps, moved by its velocity and gravity, standing on the ground (see [Characters](#characters)); `is_movable` and `is_kinematic` don't apply |
+| `max_slope` | Float (degrees) | 50 | A character's steepest slope to walk up and stand on (`DEFAULT_MAX_SLOPE`) |
+| `step_height` | Float | 0 | How high a step a character walks up |
+| `ground_snap` | Float | a quarter of its height | How far below its feet a walking character follows the ground (`DEFAULT_GROUND_SNAP`) |
 | `has_gravity` | Boolean | false | Affected by global gravity and gravity fields |
 | `gravity_scale` | Float | 1.0 | Multiplier on global gravity |
 | `has_collision` | Boolean | true | Attach a collider |
@@ -80,7 +84,8 @@ graph TD
     C["step(&mut Scene)"] --> D["Drop bodies whose entity is gone"]
     D --> E["Apply impulses from apply_force / apply_torque"]
     E --> K["Carried bodies: where their parents take them"]
-    K --> F["Gravity fields"]
+    K --> M["Characters: where they walk, fall or jump to"]
+    M --> F["Gravity fields"]
     F --> G["rapier step"]
     G --> H["Write x / y / position / rotation back"]
 ```
@@ -113,8 +118,9 @@ The runtime calls, every rendered frame:
    30, 60 or 144 fps, and a force applied in one frame is never lost.
 3. `step(&mut Scene)` zero or more times (fixed timestep, default 1/60 s).
    Each step applies the pending impulses, gives carried bodies their
-   places, applies gravity fields, simulates, and writes the results into
-   the scene. Fixed and carried bodies are not written back.
+   places, moves characters, applies gravity fields, simulates, and writes
+   the results into the scene. Fixed and carried bodies are not written
+   back.
 
 `cleanup()` removes every body and restores the default gravity, so changes a
 script made with `set_gravity` don't carry over into the next Play.
@@ -205,19 +211,82 @@ tiles collide changed, and wakes the bodies that touched them.
 Debug outlines draw a square per solid tile, its polygon per slope
 (`ColliderShape::Slope`) and the top edge of each one-way tile.
 
-### Characters on slopes
+A dynamic body pushed sideways into the foot of a slope goes up it, lifted
+by the slope's contact, and with gravity it runs off the top of a slope
+going down, as it would off a ramp. A character follows the ground instead
+(see [Characters](#characters)).
 
-A body pushed sideways into the foot of a slope goes up it, lifted by the
-slope's contact, and with gravity it runs off the top of a slope going down,
-as it would off a ramp. A platformer character follows the ground instead,
-like Hilltop Hop's player (`player.lua`): on the ground, rays under its
-bottom corners where its next step takes them (`raycast`, whose `normal`
-says how steep the ground is) give the ground's height there, its vertical
-speed takes it to that height, and `set_gravity_scale(id, 0)` keeps it from
-sliding down a slope while standing. Its feet stay 2 px above the ground,
-at the edge of rapier's reach for contacts (its prediction distance, 2 px
-at the engine's scale): the rays find the ground, and the contacts at the
-corners of slopes don't push it about.
+## Characters
+
+A **character** (`is_character`, the inspector's "Character" preset) is a
+body that walks and jumps: the player of a platformer, an enemy pacing a
+ledge, a top-down hero. Its script sets its velocity (`set_velocity`), and
+before every step `move_character` (`character.rs`) moves it through the
+world by that velocity, gravity adding to it while it's in the air
+(`has_gravity`, `gravity_scale`):
+
+```lua
+-- A platformer's player: runs, and jumps from the ground
+function update(scene_id, entity_id)
+    local _, vy = get_velocity(entity_id)
+    if is_on_floor(entity_id) and is_action_just_pressed("jump") then
+        vy = -600
+    end
+    set_velocity(entity_id, get_action_axis("left", "right") * 220, vy)
+end
+```
+
+- **What it runs into** stops it: walls, ceilings, the ground, other
+  characters and bodies. It slides along them, and the part of its
+  velocity going into them goes: the ground stops its fall, a ceiling its
+  rise, a wall its run (only that: running into a slope too steep to walk
+  up doesn't send it up the slope).
+- **Walking** (on the ground and not jumping off it, with gravity): it
+  goes along the ground at its horizontal speed, up and down slopes up to
+  its `max_slope` as fast as on the flat, follows the ground down to its
+  `ground_snap` below its feet (down a slope, a step, over the top of a
+  slope it went up) and stands on slopes without sliding down. It's lifted
+  off the ground by a pixel before it moves along it and put back after: a
+  move grazing the ground would meet the corners where tiles meet. Stopped
+  by a wall, it tries again from up to `step_height` higher and keeps that
+  if it got further: it walks up steps that low.
+- It rides the **kinematic body** it stands on (a moving platform), going
+  where it goes, as far as nothing else is in the way.
+- **One-way platforms** hold it only when its feet come down onto them from
+  above: it jumps up through them and walks through them sideways. A box
+  across its feet lands it on them, from where its feet were, skipping the
+  platforms they're inside of. `drop_through_platforms` lets it fall
+  through the ones it stands on, as for any body.
+- It **pushes** the dynamic bodies it runs into (rapier's
+  `solve_character_collision_impulses`, by its collider's mass), and it
+  touches what's around it like any body: its collider notices fixed and
+  kinematic bodies too, so `on_collision` hooks, `get_colliding_entities`
+  and trigger zones see it.
+- `character_state(entity)` says what it touched in the last step, a
+  `CharacterState`: the ground under its feet (`floor`), a wall it ran into
+  and a ceiling it hit, each a `Touch` (the entity, and its surface's
+  normal there, pointing out of it). The ground is found by rays down from
+  the middle and the corners of its feet (a shape's normal can be a
+  corner's where two tiles meet), within a pixel and a half. Scripts read
+  them with `is_on_floor`, `is_on_wall`, `is_on_ceiling`, `get_floor` and
+  `get_wall`.
+- `get_velocity` gives the velocity it moves at; `apply_force` and
+  `apply_impulse` change it by the impulse over its mass (a knock-back);
+  `set_gravity_scale` its gravity. Teleported (`set_position`, a clip), it
+  touches nothing until its next step.
+
+Its body is a position-based kinematic body, which reaches the place
+worked out for it during the step. It moves with rapier's kinematic
+character controller (`KinematicCharacterController::move_shape`), which
+casts its shape along the way and slides it along what it meets, as its
+collider grown by its skin: it keeps half a pixel from what it touches, as
+parry's casts against voxels (tilemaps) don't keep a gap. Rapier's 2D
+controller measures slopes by a signed angle, which makes a wall facing
+left ground to it: its slope handling is turned off (it slides along
+everything), and the engine tells ground from walls by their normals.
+With the script setting its velocity every frame, a character costs about
+4 µs a frame (the benchmark's `characters` scenario: 200 walking a tilemap
+with slopes take 0.8 ms).
 
 ## Raycasts
 
@@ -312,7 +381,8 @@ the scene is laid out, for the editor.
   position: its collider's middle, which the camera follows), `get_angular_velocity` /
   `set_angular_velocity`, `apply_torque`, `set_gravity_scale` (a body's,
   while playing: its attribute stays), `drop_through_platforms` (whether
-  the body falls through any)
+  the body falls through any), `character_state` (what a character
+  touched, see [Characters](#characters))
 - **Joints**: `add_joint`, `remove_joint`, `set_joint_motor`,
   `entity_joint`, `joint_ends`, `joint_outlines`, `connect_joints` (the
   joints of entities' attributes, for entities added together, like spawned
@@ -360,8 +430,8 @@ let touching = physics.get_colliding_entities(player_id);
   into it by up to three frames' way before its contact lifts it (a rounded
   one, half that); and within 2 px of a slope's corners, contacts can push
   a body back for a frame (parry clamps their normals to the faces around
-  the corner). Characters that follow the ground with rays don't meet
-  either (see [Characters on slopes](#characters-on-slopes)).
+  the corner). Characters don't meet either (see
+  [Characters](#characters)).
 - Slopes rise a cell over one or two cells; there are no steeper ones, nor
   slopes under ceilings.
 - One-way tiles only face up, and raycasts hit them from every side.
@@ -374,3 +444,10 @@ let touching = physics.get_colliding_entities(player_id);
   parent that's a moving body itself, it trails it by a step (1/60 s).
 - A dynamic child isn't taken along by its parent, even when the parent is
   teleported; a joint holds it to its parent (see [Joints](#joints)).
+- Characters stand on what's below them (+y), whichever way gravity pulls,
+  and don't turn. Gravity fields don't pull them and joints don't hold
+  them. The kinematic body a character rides takes it along by its
+  velocity, not its turning. Characters moving in the same step don't see
+  where the others go, and a character standing on a dynamic body doesn't
+  move with it. `is_on_floor` and the rest tell the last step's: a frame
+  without a step keeps them.

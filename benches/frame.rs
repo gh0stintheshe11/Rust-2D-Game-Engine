@@ -48,6 +48,7 @@ struct Assets {
     bullet_script: PathBuf,
     spawner_script: PathBuf,
     widgets_script: PathBuf,
+    walker_script: PathBuf,
 }
 
 impl Assets {
@@ -120,6 +121,22 @@ end
         .unwrap();
         // Draws `widgets` widgets (an attribute) every frame in ten columns
         // of a row: labels, buttons, sliders, checkboxes and lists by turns
+        // Walks back and forth, turning at walls: a character's script
+        let walker_script = dir.join("walker.lua");
+        std::fs::write(
+            &walker_script,
+            r#"
+function update(scene_id, entity_id)
+    self.speed = self.speed or 120
+    if is_on_wall(entity_id) then
+        self.speed = -self.speed
+    end
+    local _, vy = get_velocity(entity_id)
+    set_velocity(entity_id, self.speed, vy)
+end
+"#,
+        )
+        .unwrap();
         let widgets_script = dir.join("widgets.lua");
         std::fs::write(
             &widgets_script,
@@ -166,6 +183,7 @@ end
             bullet_script,
             spawner_script,
             widgets_script,
+            walker_script,
         }
     }
 }
@@ -312,6 +330,51 @@ const SCENARIOS: &[Scenario] = &[
                     .unwrap()
                     .add_image(assets.image.clone())
                     .unwrap();
+            }
+        },
+    },
+    Scenario {
+        name: "characters",
+        description: "a character (is_character) per 10 entities walking on a tilemap with slopes between walls, turning at them",
+        build: |scene, assets, count| {
+            // The ground: a row of 16 px tiles at y = 640, a 45° slope up
+            // and down every 20 columns, and walls at both ends
+            let columns = count.clamp(40, 1000) as i32;
+            let mut map =
+                rust_2d_game_engine::scene::Tilemap::new(assets.tileset.clone(), (16, 16));
+            map.set_tile_collision(1, rust_2d_game_engine::scene::TileCollision::SlopeUpRight);
+            for column in 0..columns {
+                map.set(column, 40, Some(0)).unwrap();
+                if column % 20 == 10 {
+                    map.set(column, 39, Some(1)).unwrap();
+                    map.set(column + 1, 39, Some(0)).unwrap();
+                }
+            }
+            for row in 30..40 {
+                map.set(-1, row, Some(0)).unwrap();
+                map.set(columns, row, Some(0)).unwrap();
+            }
+            let ground = scene
+                .create_physical_entity("ground", (0.0, 0.0, 0.0), PhysicsProperties::default())
+                .unwrap();
+            scene.get_entity_mut(ground).unwrap().tilemap = Some(Box::new(map));
+            let props = PhysicsProperties {
+                affected_by_gravity: true,
+                has_collision: true,
+                ..Default::default()
+            };
+            let walkers = (count / 10).max(1);
+            for i in 0..walkers {
+                let x = 20.0 + (columns as f32 * 16.0 - 60.0) * i as f32 / walkers as f32;
+                let id = scene
+                    .create_physical_entity("walker", (x, 600.0, 1.0), props.clone())
+                    .unwrap();
+                let entity = scene.get_entity_mut(id).unwrap();
+                entity.add_image(assets.image.clone()).unwrap();
+                entity
+                    .set_or_create_attribute("is_character", AttributeValue::Boolean(true))
+                    .unwrap();
+                entity.set_script(assets.walker_script.clone()).unwrap();
             }
         },
     },

@@ -128,6 +128,21 @@ fn test_physics_presets_do_what_they_say() {
         physics.step(&mut scene);
     }
     assert!(scene.get_entity(moon).unwrap().get_x() < 200.0, "pulled in");
+
+    // A character lands on what's under it, and stands on it
+    let mut scene = Scene::new("test_scene").unwrap();
+    let mut physics = PhysicsEngine::new();
+    physics.set_gravity(0.0, 1000.0);
+    let ground = with_presets(&mut scene, (0.0, 200.0), &["Static body", "Collider size"]);
+    let walker = with_presets(&mut scene, (0.0, 100.0), &["Character", "Collider size"]);
+    physics.load_scene(&scene);
+    for _ in 0..60 {
+        physics.step(&mut scene);
+    }
+    let floor = physics
+        .character_state(walker)
+        .and_then(|state| state.floor);
+    assert_eq!(floor.map(|floor| floor.entity_id), Some(ground));
 }
 
 #[test]
