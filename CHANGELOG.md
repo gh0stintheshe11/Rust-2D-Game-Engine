@@ -242,6 +242,14 @@ versions may contain breaking changes).
   is replaced, not merged with what was there. New projects are data only:
   no `Cargo.toml` or `src/main.rs`. `player::run_project` runs a project
   folder, titled with its name.
+- Hilltop Hop has settings on its title screen, made with the widgets in a
+  layout and kept between runs: the music's and the sounds' volumes, a
+  night (lanterns, the player, the gems and the flags light the level,
+  with bloom and a vignette), and how many hearts a round starts with. A
+  platform moves across a pit on a keyframe clip, and the player rides it;
+  lanterns hang from lamp posts on hinges and swing as the player brushes
+  past. Space or gamepad Start plays from the title screen (the up arrow
+  and Esc no longer do: they move the focus and go back).
 - Hilltop Hop has a hill with a gentle rise and 45° slopes, and its player
   walks them at full speed and stands on them without sliding: on the
   ground, it follows rays to the ground where it goes, without gravity.

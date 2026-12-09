@@ -1,13 +1,13 @@
--- The level: starts the round, has the camera follow the player (the sky
--- is under the camera, so it moves along; the hills move at half its speed
--- for depth), keeps time, and draws the heads-up display and the end
--- screens.
+-- The level: starts the round with the hearts the settings give (on the
+-- title screen), at night if they say so, has the camera follow the player
+-- (the sky is under the camera, so it moves along; the hills move at half
+-- its speed for depth), keeps time, and draws the heads-up display and the
+-- end screens.
 
 local TILE = 32
 local LEVEL_WIDTH = 110 * TILE
 local VIEW_WIDTH, VIEW_HEIGHT = 960, 540
 local HILLS_Y = 240
-local MAX_LIVES = 3
 -- The end screens' buttons take the keyboard and gamepad focus only after
 -- this long, so the jump that reached the flag doesn't press "Play again"
 local END_SCREEN_DELAY = 0.6
@@ -16,7 +16,17 @@ local FADE = { transition = "fade", seconds = 0.5 }
 local MUSIC = "assets/sounds/level_music.wav"
 local MUSIC_VOLUME = 0.45
 
-local camera, player, hills, gems_total
+local camera, player, hills, gems_total, max_lives
+
+-- At night, the level is dark blue but for its lights: the lanterns, the
+-- player's glow, the gems and the flags (their light_radius attributes,
+-- which do nothing without the camera's ambient_light), and bloom makes
+-- what's bright glow. The camera has these attributes, off, in the scene.
+local function night(scene_id)
+    set_attribute(scene_id, camera, "ambient_light", "#262d52")
+    set_attribute(scene_id, camera, "post_bloom", 0.6)
+    set_attribute(scene_id, camera, "post_vignette", 0.35)
+end
 
 function init(scene_id, entity_id)
     set_gravity(0, 1500)
@@ -25,8 +35,12 @@ function init(scene_id, entity_id)
     hills = find_entity(scene_id, "hills")
     -- However many gems the level has: the entities tagged "gem"
     gems_total = #find_entities(scene_id, { tag = "gem" })
+    max_lives = load_data("hearts") or 3
+    if load_data("night") then
+        night(scene_id)
+    end
     local state = script_state.state
-    state.lives, state.gems, state.time = MAX_LIVES, 0, 0
+    state.lives, state.gems, state.time = max_lives, 0, 0
     state.won, state.game_over = false, false
     state.music_lowered = false
     -- The title's music fades out as this one fades in. Playing again, the
@@ -49,7 +63,7 @@ end
 
 local function heads_up(state)
     draw_rect(10, 10, 190, 74, { color = "#10182c90", radius = 10 })
-    for i = 1, MAX_LIVES do
+    for i = 1, max_lives do
         draw_image("assets/images/heart.png", 22 + (i - 1) * 32, 18,
             { width = 26, opacity = i <= state.lives and 1 or 0.25 })
     end

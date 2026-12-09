@@ -1,7 +1,8 @@
 -- The player: runs and jumps with the keyboard or a gamepad, up and down
--- slopes too, drops through wooden planks with down, breaks bricks by
--- jumping into them from below, and loses a heart in a pit or on what's
--- tagged "hazard" (the spikes), coming back at the last checkpoint reached.
+-- slopes too, rides the moving platform, drops through wooden planks with
+-- down, breaks bricks by jumping into them from below, and loses a heart
+-- in a pit or on what's tagged "hazard" (the spikes), coming back at the
+-- last checkpoint reached.
 --
 -- Tuning (attributes, edit in the Inspector):
 --   speed (Float): running speed, px/s
@@ -215,8 +216,12 @@ function update(scene_id, entity_id)
     if grounded then
         -- On the ground, it goes along it: up or down a slope as fast as on
         -- the flat, its feet where this frame takes them over the ground
-        -- there, and no gravity to slide down a slope with
-        vy = (footing.y - HOVER - (y + HEIGHT)) / step
+        -- there, and no gravity to slide down a slope with. On something
+        -- moving (the platform: a kinematic body its clip moves), it moves
+        -- along too
+        local carried_x, carried_y = get_velocity(footing.id)
+        vx = vx + carried_x
+        vy = (footing.y - HOVER - (y + HEIGHT)) / step + carried_y
         set_gravity_scale(entity_id, 0)
     else
         set_gravity_scale(entity_id, 1)

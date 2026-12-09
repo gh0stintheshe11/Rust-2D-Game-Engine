@@ -1,0 +1,16 @@
+{
+  "length": 4.0,
+  "looping": true,
+  "tracks": [
+    {
+      "target": "",
+      "attribute": "x",
+      "keys": [
+        {"time": 0.0, "value": 1632.0, "ease": "sine_in_out"},
+        {"time": 2.0, "value": 1728.0, "ease": "sine_in_out"},
+        {"time": 4.0, "value": 1632.0}
+      ]
+    }
+  ],
+  "events": []
+}

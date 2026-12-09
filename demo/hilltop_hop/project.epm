@@ -40,6 +40,10 @@
     "music": [
       "key:M",
       "pad:y"
+    ],
+    "start": [
+      "key:Space",
+      "pad:start"
     ]
   }
 }

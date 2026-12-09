@@ -697,6 +697,38 @@
               "value": {
                 "Boolean": true
               }
+            },
+            "8a272168-9482-427a-909d-df50bb4a8e0d": {
+              "id": "8a272168-9482-427a-909d-df50bb4a8e0d",
+              "name": "ambient_light",
+              "data_type": "String",
+              "value": {
+                "String": ""
+              }
+            },
+            "84ca71c9-d6ff-4c4a-8ae0-445477e74df6": {
+              "id": "84ca71c9-d6ff-4c4a-8ae0-445477e74df6",
+              "name": "post_bloom",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.0
+              }
+            },
+            "cf0255b5-b369-43f0-9ced-06a788f11f08": {
+              "id": "cf0255b5-b369-43f0-9ced-06a788f11f08",
+              "name": "post_bloom_threshold",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.6
+              }
+            },
+            "0adc3f09-9cbb-4785-8cf2-5841f100582a": {
+              "id": "0adc3f09-9cbb-4785-8cf2-5841f100582a",
+              "name": "post_vignette",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.0
+              }
             }
           },
           "images": [],
@@ -1885,6 +1917,30 @@
               "value": {
                 "Float": 600.0
               }
+            },
+            "33df2927-9dbd-4c22-b8c5-af855eb5e446": {
+              "id": "33df2927-9dbd-4c22-b8c5-af855eb5e446",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 100.0
+              }
+            },
+            "f4d2cdaf-c765-4543-b37f-3000f3bcbb61": {
+              "id": "f4d2cdaf-c765-4543-b37f-3000f3bcbb61",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#ffe8c8"
+              }
+            },
+            "35555eea-63e3-41f5-a632-110d550fd55a": {
+              "id": "35555eea-63e3-41f5-a632-110d550fd55a",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.5
+              }
             }
           },
           "images": [
@@ -1993,6 +2049,30 @@
               "data_type": "Boolean",
               "value": {
                 "Boolean": true
+              }
+            },
+            "467cb677-9de9-4ad4-b84b-02ea0ebef7cd": {
+              "id": "467cb677-9de9-4ad4-b84b-02ea0ebef7cd",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "bc78c147-e281-4bcf-86b1-c79c27ee2766": {
+              "id": "bc78c147-e281-4bcf-86b1-c79c27ee2766",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "235a3cb8-b17a-4530-a76e-5a2b290ee606": {
+              "id": "235a3cb8-b17a-4530-a76e-5a2b290ee606",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
               }
             }
           },
@@ -2107,6 +2187,30 @@
               "value": {
                 "Boolean": true
               }
+            },
+            "a2421caf-b63f-4b3f-bdc9-a3d50edee5b9": {
+              "id": "a2421caf-b63f-4b3f-bdc9-a3d50edee5b9",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "1eb10e3b-c3a0-4773-a2f5-b45f5560db79": {
+              "id": "1eb10e3b-c3a0-4773-a2f5-b45f5560db79",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "da7159e3-baba-4212-80f5-2e49c3b511fd": {
+              "id": "da7159e3-baba-4212-80f5-2e49c3b511fd",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
+              }
             }
           },
           "images": [
@@ -2219,6 +2323,30 @@
               "data_type": "Boolean",
               "value": {
                 "Boolean": true
+              }
+            },
+            "fe106fe6-0d0e-431b-843f-59c8f2736393": {
+              "id": "fe106fe6-0d0e-431b-843f-59c8f2736393",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "5e660250-b9f5-418b-a51d-dba14726b399": {
+              "id": "5e660250-b9f5-418b-a51d-dba14726b399",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "7601ab5b-6355-44f6-b43b-6d581c136355": {
+              "id": "7601ab5b-6355-44f6-b43b-6d581c136355",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
               }
             }
           },
@@ -2333,6 +2461,30 @@
               "value": {
                 "Boolean": true
               }
+            },
+            "c3640aaf-e129-48b9-a0d8-0ba302f1fd3c": {
+              "id": "c3640aaf-e129-48b9-a0d8-0ba302f1fd3c",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "cb10eaf3-bc65-4238-905d-4c0aba5ec2c8": {
+              "id": "cb10eaf3-bc65-4238-905d-4c0aba5ec2c8",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "c27f6dc1-e165-4ad6-b24d-ac6b410ab79a": {
+              "id": "c27f6dc1-e165-4ad6-b24d-ac6b410ab79a",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
+              }
             }
           },
           "images": [
@@ -2445,6 +2597,30 @@
               "data_type": "Boolean",
               "value": {
                 "Boolean": true
+              }
+            },
+            "c3269746-b457-45c0-ae41-7eda686739e6": {
+              "id": "c3269746-b457-45c0-ae41-7eda686739e6",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "64e9ea1c-8ca3-4e6f-8e3e-649a1731557f": {
+              "id": "64e9ea1c-8ca3-4e6f-8e3e-649a1731557f",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "cd7b3e19-03ee-4bdc-ab39-d24153fb03ac": {
+              "id": "cd7b3e19-03ee-4bdc-ab39-d24153fb03ac",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
               }
             }
           },
@@ -2559,6 +2735,30 @@
               "value": {
                 "Boolean": true
               }
+            },
+            "c576279d-24ea-4f8a-b254-d18a751f1c53": {
+              "id": "c576279d-24ea-4f8a-b254-d18a751f1c53",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "98727cb1-102b-47a3-9355-e9f78bac7d10": {
+              "id": "98727cb1-102b-47a3-9355-e9f78bac7d10",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "3c5e6345-80d0-4393-9f80-5cbbf091697b": {
+              "id": "3c5e6345-80d0-4393-9f80-5cbbf091697b",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
+              }
             }
           },
           "images": [
@@ -2671,6 +2871,30 @@
               "data_type": "Boolean",
               "value": {
                 "Boolean": true
+              }
+            },
+            "c1e1e0bc-d6b3-4e02-b6b1-6103f9fd1b53": {
+              "id": "c1e1e0bc-d6b3-4e02-b6b1-6103f9fd1b53",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "b317412f-9103-4f30-96c8-6b0a00c1108d": {
+              "id": "b317412f-9103-4f30-96c8-6b0a00c1108d",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "6a08bc42-8d6d-4365-bfee-a927b4fe71db": {
+              "id": "6a08bc42-8d6d-4365-bfee-a927b4fe71db",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
               }
             }
           },
@@ -2785,6 +3009,30 @@
               "value": {
                 "Boolean": true
               }
+            },
+            "149e2df3-900a-4bba-b6f8-667ad497d20f": {
+              "id": "149e2df3-900a-4bba-b6f8-667ad497d20f",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "f259f28b-8311-4eff-b995-820af5a32dee": {
+              "id": "f259f28b-8311-4eff-b995-820af5a32dee",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "46a7e15d-6b39-46f1-b132-52f0a6aa6a8e": {
+              "id": "46a7e15d-6b39-46f1-b132-52f0a6aa6a8e",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
+              }
             }
           },
           "images": [
@@ -2897,6 +3145,30 @@
               "data_type": "Boolean",
               "value": {
                 "Boolean": true
+              }
+            },
+            "e4cf9f39-2acb-429d-8173-d8886e6bac3c": {
+              "id": "e4cf9f39-2acb-429d-8173-d8886e6bac3c",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "d62c3801-02f1-4ede-80a0-1dc86db22870": {
+              "id": "d62c3801-02f1-4ede-80a0-1dc86db22870",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "e3366996-a204-4604-b9eb-55b7dcaf4e3c": {
+              "id": "e3366996-a204-4604-b9eb-55b7dcaf4e3c",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
               }
             }
           },
@@ -3011,6 +3283,30 @@
               "value": {
                 "Boolean": true
               }
+            },
+            "27e538c1-621c-48b6-b31e-45985b8cdd13": {
+              "id": "27e538c1-621c-48b6-b31e-45985b8cdd13",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "533b1982-d6d8-4cbd-8b95-ae465277c398": {
+              "id": "533b1982-d6d8-4cbd-8b95-ae465277c398",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "36c8038b-2f96-40d5-b9fa-9e9337ed8279": {
+              "id": "36c8038b-2f96-40d5-b9fa-9e9337ed8279",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
+              }
             }
           },
           "images": [
@@ -3123,6 +3419,30 @@
               "data_type": "Boolean",
               "value": {
                 "Boolean": true
+              }
+            },
+            "4863be81-e9d5-4637-8b37-ab1975d5584c": {
+              "id": "4863be81-e9d5-4637-8b37-ab1975d5584c",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "f45eee9c-8ec7-465e-b612-b4b839a054d4": {
+              "id": "f45eee9c-8ec7-465e-b612-b4b839a054d4",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "aaf0ad30-d66f-46e3-ac91-11bb5fe69678": {
+              "id": "aaf0ad30-d66f-46e3-ac91-11bb5fe69678",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
               }
             }
           },
@@ -3237,6 +3557,30 @@
               "value": {
                 "Boolean": true
               }
+            },
+            "b63ff1da-55e9-401f-a595-431f051ab0eb": {
+              "id": "b63ff1da-55e9-401f-a595-431f051ab0eb",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "4246fe18-27c2-4576-9f30-92e4e4e902b5": {
+              "id": "4246fe18-27c2-4576-9f30-92e4e4e902b5",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "3607e67d-3adb-4763-a345-8386d10aa0fc": {
+              "id": "3607e67d-3adb-4763-a345-8386d10aa0fc",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
+              }
             }
           },
           "images": [
@@ -3349,6 +3693,30 @@
               "data_type": "Boolean",
               "value": {
                 "Boolean": true
+              }
+            },
+            "89152f00-2d0e-47a6-ba11-fecc0788486a": {
+              "id": "89152f00-2d0e-47a6-ba11-fecc0788486a",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "8b8cc844-e410-4bf2-b6d2-99cbfec4a7c3": {
+              "id": "8b8cc844-e410-4bf2-b6d2-99cbfec4a7c3",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "7aa1d8eb-3e32-4ce4-872d-e4f61403d18e": {
+              "id": "7aa1d8eb-3e32-4ce4-872d-e4f61403d18e",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
               }
             }
           },
@@ -3463,6 +3831,30 @@
               "value": {
                 "Boolean": true
               }
+            },
+            "0d5b4c9d-808b-4f58-81b2-107228182cb0": {
+              "id": "0d5b4c9d-808b-4f58-81b2-107228182cb0",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "87548efe-19fb-4c43-9eac-1fb68eac4086": {
+              "id": "87548efe-19fb-4c43-9eac-1fb68eac4086",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "fe1a15b3-706f-4923-82a4-93e050faef93": {
+              "id": "fe1a15b3-706f-4923-82a4-93e050faef93",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
+              }
             }
           },
           "images": [
@@ -3575,6 +3967,30 @@
               "data_type": "Boolean",
               "value": {
                 "Boolean": true
+              }
+            },
+            "640bb60c-067b-4e28-aea2-b439a87cd130": {
+              "id": "640bb60c-067b-4e28-aea2-b439a87cd130",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 46.0
+              }
+            },
+            "b237850a-cf11-43d3-a271-563ffe96de66": {
+              "id": "b237850a-cf11-43d3-a271-563ffe96de66",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#7fd8ff"
+              }
+            },
+            "ff4974b3-c1fc-420b-97df-38f751282f92": {
+              "id": "ff4974b3-c1fc-420b-97df-38f751282f92",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
               }
             }
           },
@@ -3708,6 +4124,22 @@
               "value": {
                 "Integer": 0
               }
+            },
+            "0f7d8115-d1e1-40af-8367-6ed4d7d3c488": {
+              "id": "0f7d8115-d1e1-40af-8367-6ed4d7d3c488",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 80.0
+              }
+            },
+            "aeeb5f00-3244-4d31-9bc6-c0b5ac89403b": {
+              "id": "aeeb5f00-3244-4d31-9bc6-c0b5ac89403b",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#ffe0a0"
+              }
             }
           },
           "images": [
@@ -3836,6 +4268,22 @@
               "value": {
                 "Integer": 0
               }
+            },
+            "7f009758-1e07-4a7a-baf8-730344413a5b": {
+              "id": "7f009758-1e07-4a7a-baf8-730344413a5b",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 80.0
+              }
+            },
+            "f186eef0-b96a-46f0-85b0-934a425c355e": {
+              "id": "f186eef0-b96a-46f0-85b0-934a425c355e",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#ffe0a0"
+              }
             }
           },
           "images": [
@@ -3945,6 +4393,30 @@
               "value": {
                 "Boolean": true
               }
+            },
+            "79a87567-c294-473c-af6c-7a66542827df": {
+              "id": "79a87567-c294-473c-af6c-7a66542827df",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 120.0
+              }
+            },
+            "bc65fe4f-7246-4c22-aa53-0b21a1c1df53": {
+              "id": "bc65fe4f-7246-4c22-aa53-0b21a1c1df53",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#ffe27a"
+              }
+            },
+            "664c478f-f673-4b72-a659-f990c8c7b36a": {
+              "id": "664c478f-f673-4b72-a659-f990c8c7b36a",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.8
+              }
             }
           },
           "images": [
@@ -3988,6 +4460,593 @@
           "sounds": [],
           "scripts": [
             "assets/scripts/level.lua"
+          ]
+        },
+        "378354d7-39f0-4763-8a14-9cabd2adf658": {
+          "id": "378354d7-39f0-4763-8a14-9cabd2adf658",
+          "name": "platform",
+          "attributes": {
+            "ce6ddcf8-526c-4084-a9bd-d6c44bcd95a4": {
+              "id": "ce6ddcf8-526c-4084-a9bd-d6c44bcd95a4",
+              "name": "x",
+              "data_type": "Float",
+              "value": {
+                "Float": 1632.0
+              }
+            },
+            "c3307819-c0d1-4115-9117-0e088b0e78c5": {
+              "id": "c3307819-c0d1-4115-9117-0e088b0e78c5",
+              "name": "y",
+              "data_type": "Float",
+              "value": {
+                "Float": 416.0
+              }
+            },
+            "99c57cd7-24ae-44df-b283-d7d3f9372ff8": {
+              "id": "99c57cd7-24ae-44df-b283-d7d3f9372ff8",
+              "name": "z",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.5
+              }
+            },
+            "48d8bf78-79a0-4d26-8cd8-ace3e99002d5": {
+              "id": "48d8bf78-79a0-4d26-8cd8-ace3e99002d5",
+              "name": "has_collision",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "b23a54e1-184f-4671-b35c-8ad4a20cbbf3": {
+              "id": "b23a54e1-184f-4671-b35c-8ad4a20cbbf3",
+              "name": "is_kinematic",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "ef1ab111-2596-47a6-8ab6-3258a4c02e7c": {
+              "id": "ef1ab111-2596-47a6-8ab6-3258a4c02e7c",
+              "name": "clip",
+              "data_type": "String",
+              "value": {
+                "String": "assets/animations/platform.anim"
+              }
+            }
+          },
+          "images": [
+            "assets/images/platform.png"
+          ],
+          "sounds": [],
+          "scripts": []
+        },
+        "298fe492-354d-4206-ab86-2f77337dd24f": {
+          "id": "298fe492-354d-4206-ab86-2f77337dd24f",
+          "name": "lamp_post",
+          "attributes": {
+            "7e0b6fda-c4d8-4fcf-881c-e06221037790": {
+              "id": "7e0b6fda-c4d8-4fcf-881c-e06221037790",
+              "name": "x",
+              "data_type": "Float",
+              "value": {
+                "Float": 330.0
+              }
+            },
+            "f7a15032-a5ee-4af4-9d57-08fe6153a988": {
+              "id": "f7a15032-a5ee-4af4-9d57-08fe6153a988",
+              "name": "y",
+              "data_type": "Float",
+              "value": {
+                "Float": 316.0
+              }
+            },
+            "cc41558a-1cac-4a95-81fe-2324c92ee5da": {
+              "id": "cc41558a-1cac-4a95-81fe-2324c92ee5da",
+              "name": "z",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.3
+              }
+            }
+          },
+          "images": [
+            "assets/images/lamppost.png"
+          ],
+          "sounds": [],
+          "scripts": []
+        },
+        "ec83eef4-dcbf-49e6-a0c7-73835eece6d1": {
+          "id": "ec83eef4-dcbf-49e6-a0c7-73835eece6d1",
+          "name": "lantern",
+          "attributes": {
+            "7ec26222-a27b-4fe9-a2e8-7d1b74af70e1": {
+              "id": "7ec26222-a27b-4fe9-a2e8-7d1b74af70e1",
+              "name": "x",
+              "data_type": "Float",
+              "value": {
+                "Float": 363.0
+              }
+            },
+            "113cb7a0-f99f-4ee3-b121-a5e8e2849bca": {
+              "id": "113cb7a0-f99f-4ee3-b121-a5e8e2849bca",
+              "name": "y",
+              "data_type": "Float",
+              "value": {
+                "Float": 334.0
+              }
+            },
+            "6a3e1fe1-7547-4a09-abb6-efaa7b90d666": {
+              "id": "6a3e1fe1-7547-4a09-abb6-efaa7b90d666",
+              "name": "z",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
+              }
+            },
+            "2485dc7a-df6c-4b1d-881b-bda8e514140f": {
+              "id": "2485dc7a-df6c-4b1d-881b-bda8e514140f",
+              "name": "is_movable",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "40866105-7dbd-4374-9a09-e562304759ae": {
+              "id": "40866105-7dbd-4374-9a09-e562304759ae",
+              "name": "has_gravity",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "62cb7d86-97e3-45a2-aaff-29395cd30604": {
+              "id": "62cb7d86-97e3-45a2-aaff-29395cd30604",
+              "name": "can_rotate",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "ba75e3e3-7f9d-4266-97dc-a1714cf039be": {
+              "id": "ba75e3e3-7f9d-4266-97dc-a1714cf039be",
+              "name": "has_collision",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "b278c829-c025-46a1-a20b-fd865e76b9c4": {
+              "id": "b278c829-c025-46a1-a20b-fd865e76b9c4",
+              "name": "is_sensor",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "77a3aae3-501d-42ef-a9d2-6e7a9d47b66c": {
+              "id": "77a3aae3-501d-42ef-a9d2-6e7a9d47b66c",
+              "name": "joint",
+              "data_type": "String",
+              "value": {
+                "String": "hinge"
+              }
+            },
+            "9982e772-e468-404c-b5fa-83e9c2d0c6d5": {
+              "id": "9982e772-e468-404c-b5fa-83e9c2d0c6d5",
+              "name": "joint_x",
+              "data_type": "Float",
+              "value": {
+                "Float": 8.0
+              }
+            },
+            "a1e94103-7c94-4b94-8499-ed1aab205db5": {
+              "id": "a1e94103-7c94-4b94-8499-ed1aab205db5",
+              "name": "joint_y",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.0
+              }
+            },
+            "317d2e94-1695-467e-9f7d-9598e955afb9": {
+              "id": "317d2e94-1695-467e-9f7d-9598e955afb9",
+              "name": "joint_motor_speed",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.0
+              }
+            },
+            "3826c7c8-c3e2-458b-8a4f-56c4a4584501": {
+              "id": "3826c7c8-c3e2-458b-8a4f-56c4a4584501",
+              "name": "joint_motor_force",
+              "data_type": "Float",
+              "value": {
+                "Float": 600000.0
+              }
+            },
+            "be0de749-d62a-4097-8417-552f89135ebb": {
+              "id": "be0de749-d62a-4097-8417-552f89135ebb",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 150.0
+              }
+            },
+            "564c6989-90a2-4281-8570-a6bf121f06e1": {
+              "id": "564c6989-90a2-4281-8570-a6bf121f06e1",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#ffc870"
+              }
+            },
+            "7a9defed-b1b5-4bfe-af6e-fc50825b7e66": {
+              "id": "7a9defed-b1b5-4bfe-af6e-fc50825b7e66",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
+              }
+            }
+          },
+          "images": [
+            "assets/images/lantern.png"
+          ],
+          "sounds": [],
+          "scripts": [
+            "assets/scripts/lantern.lua"
+          ]
+        },
+        "9756c0b7-e86d-46be-838d-486a568cdfbd": {
+          "id": "9756c0b7-e86d-46be-838d-486a568cdfbd",
+          "name": "lamp_post",
+          "attributes": {
+            "45d95d85-62c9-4685-8d67-d227107f79db": {
+              "id": "45d95d85-62c9-4685-8d67-d227107f79db",
+              "name": "x",
+              "data_type": "Float",
+              "value": {
+                "Float": 1576.0
+              }
+            },
+            "d1c18fa6-6c9e-4707-b9b4-1b688aef7532": {
+              "id": "d1c18fa6-6c9e-4707-b9b4-1b688aef7532",
+              "name": "y",
+              "data_type": "Float",
+              "value": {
+                "Float": 316.0
+              }
+            },
+            "11af736f-fd79-4a0f-89a5-efe77da30059": {
+              "id": "11af736f-fd79-4a0f-89a5-efe77da30059",
+              "name": "z",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.3
+              }
+            }
+          },
+          "images": [
+            "assets/images/lamppost.png"
+          ],
+          "sounds": [],
+          "scripts": []
+        },
+        "75666caa-c1da-4b5e-9ffc-0cbadd82372e": {
+          "id": "75666caa-c1da-4b5e-9ffc-0cbadd82372e",
+          "name": "lantern",
+          "attributes": {
+            "9e7b7fb9-91b2-4a89-9c08-72457b9ec64f": {
+              "id": "9e7b7fb9-91b2-4a89-9c08-72457b9ec64f",
+              "name": "x",
+              "data_type": "Float",
+              "value": {
+                "Float": 1609.0
+              }
+            },
+            "33269e56-c17a-4e9a-9433-8fd4f9a99a9d": {
+              "id": "33269e56-c17a-4e9a-9433-8fd4f9a99a9d",
+              "name": "y",
+              "data_type": "Float",
+              "value": {
+                "Float": 334.0
+              }
+            },
+            "df07cc01-49ee-455f-8102-9d9a7c7d2c61": {
+              "id": "df07cc01-49ee-455f-8102-9d9a7c7d2c61",
+              "name": "z",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
+              }
+            },
+            "2045b8c6-760e-4a7f-a6eb-af86d059d61d": {
+              "id": "2045b8c6-760e-4a7f-a6eb-af86d059d61d",
+              "name": "is_movable",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "2b693652-9d3a-45f7-a2e3-d14f51159ae8": {
+              "id": "2b693652-9d3a-45f7-a2e3-d14f51159ae8",
+              "name": "has_gravity",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "11a87947-dfca-49ad-9f1d-859f42bf83b5": {
+              "id": "11a87947-dfca-49ad-9f1d-859f42bf83b5",
+              "name": "can_rotate",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "b907ca33-deb7-409c-ad91-4a3d93086545": {
+              "id": "b907ca33-deb7-409c-ad91-4a3d93086545",
+              "name": "has_collision",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "c0e81c53-88fd-48d3-a145-c616fd95ff8e": {
+              "id": "c0e81c53-88fd-48d3-a145-c616fd95ff8e",
+              "name": "is_sensor",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "a22aba53-fb85-4509-950d-c52c63e00abd": {
+              "id": "a22aba53-fb85-4509-950d-c52c63e00abd",
+              "name": "joint",
+              "data_type": "String",
+              "value": {
+                "String": "hinge"
+              }
+            },
+            "ce0707f0-31d6-4689-a1fd-3bdcbf0646c3": {
+              "id": "ce0707f0-31d6-4689-a1fd-3bdcbf0646c3",
+              "name": "joint_x",
+              "data_type": "Float",
+              "value": {
+                "Float": 8.0
+              }
+            },
+            "37384959-ee9c-4fa6-903c-ab9c6d1e2cf4": {
+              "id": "37384959-ee9c-4fa6-903c-ab9c6d1e2cf4",
+              "name": "joint_y",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.0
+              }
+            },
+            "2a6cccde-baf3-413c-935a-5a9892c18d4e": {
+              "id": "2a6cccde-baf3-413c-935a-5a9892c18d4e",
+              "name": "joint_motor_speed",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.0
+              }
+            },
+            "2edcd457-83ed-4cd7-95af-7ffbed7df819": {
+              "id": "2edcd457-83ed-4cd7-95af-7ffbed7df819",
+              "name": "joint_motor_force",
+              "data_type": "Float",
+              "value": {
+                "Float": 600000.0
+              }
+            },
+            "309a4a93-a8e0-4583-add2-5aa4cfc71958": {
+              "id": "309a4a93-a8e0-4583-add2-5aa4cfc71958",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 150.0
+              }
+            },
+            "d48effcc-98ee-4919-b95e-16922b7ea8e6": {
+              "id": "d48effcc-98ee-4919-b95e-16922b7ea8e6",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#ffc870"
+              }
+            },
+            "bcb5a8c1-4c4e-48f2-990b-31f2b9d8518d": {
+              "id": "bcb5a8c1-4c4e-48f2-990b-31f2b9d8518d",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
+              }
+            }
+          },
+          "images": [
+            "assets/images/lantern.png"
+          ],
+          "sounds": [],
+          "scripts": [
+            "assets/scripts/lantern.lua"
+          ]
+        },
+        "ee022d95-ba0c-4bf7-93b0-a8354973fa36": {
+          "id": "ee022d95-ba0c-4bf7-93b0-a8354973fa36",
+          "name": "lamp_post",
+          "attributes": {
+            "0f4106dd-1a35-4f37-91b0-d5c6cfc2985d": {
+              "id": "0f4106dd-1a35-4f37-91b0-d5c6cfc2985d",
+              "name": "x",
+              "data_type": "Float",
+              "value": {
+                "Float": 3290.0
+              }
+            },
+            "080bd707-dcd9-40af-acf5-f0ee86f16f8d": {
+              "id": "080bd707-dcd9-40af-acf5-f0ee86f16f8d",
+              "name": "y",
+              "data_type": "Float",
+              "value": {
+                "Float": 316.0
+              }
+            },
+            "4e7c8a7f-d7e2-4bca-84d6-a4d7155460b0": {
+              "id": "4e7c8a7f-d7e2-4bca-84d6-a4d7155460b0",
+              "name": "z",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.3
+              }
+            }
+          },
+          "images": [
+            "assets/images/lamppost.png"
+          ],
+          "sounds": [],
+          "scripts": []
+        },
+        "ee597fa3-ba53-4b78-9206-717815263b0e": {
+          "id": "ee597fa3-ba53-4b78-9206-717815263b0e",
+          "name": "lantern",
+          "attributes": {
+            "81398c30-030c-4a1a-9924-06271cf2c4a7": {
+              "id": "81398c30-030c-4a1a-9924-06271cf2c4a7",
+              "name": "x",
+              "data_type": "Float",
+              "value": {
+                "Float": 3323.0
+              }
+            },
+            "61342d45-695e-4f63-a5ec-406c9951ea3d": {
+              "id": "61342d45-695e-4f63-a5ec-406c9951ea3d",
+              "name": "y",
+              "data_type": "Float",
+              "value": {
+                "Float": 334.0
+              }
+            },
+            "460e63db-16cd-44f2-862d-ae67588f809a": {
+              "id": "460e63db-16cd-44f2-862d-ae67588f809a",
+              "name": "z",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
+              }
+            },
+            "872456a8-5e8a-43ad-8783-a33d5136c8e8": {
+              "id": "872456a8-5e8a-43ad-8783-a33d5136c8e8",
+              "name": "is_movable",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "7ff0166e-2558-4c82-9e9b-4605122692a7": {
+              "id": "7ff0166e-2558-4c82-9e9b-4605122692a7",
+              "name": "has_gravity",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "c4dd8cf9-e675-4d7c-a107-6f349044ef75": {
+              "id": "c4dd8cf9-e675-4d7c-a107-6f349044ef75",
+              "name": "can_rotate",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "f1783c68-21a9-4fed-af70-9993193cc230": {
+              "id": "f1783c68-21a9-4fed-af70-9993193cc230",
+              "name": "has_collision",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "64c644a3-34bc-421c-9b3f-59c097070b1c": {
+              "id": "64c644a3-34bc-421c-9b3f-59c097070b1c",
+              "name": "is_sensor",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
+            },
+            "e78a9be8-6926-4cbd-8739-d80285e64600": {
+              "id": "e78a9be8-6926-4cbd-8739-d80285e64600",
+              "name": "joint",
+              "data_type": "String",
+              "value": {
+                "String": "hinge"
+              }
+            },
+            "5dd8d95b-283c-448c-9b14-a529ea836e68": {
+              "id": "5dd8d95b-283c-448c-9b14-a529ea836e68",
+              "name": "joint_x",
+              "data_type": "Float",
+              "value": {
+                "Float": 8.0
+              }
+            },
+            "17fbaca2-0d97-49cb-8963-7f488157aa24": {
+              "id": "17fbaca2-0d97-49cb-8963-7f488157aa24",
+              "name": "joint_y",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.0
+              }
+            },
+            "6fc9b985-ac6a-4466-bec4-cf94ad2c635e": {
+              "id": "6fc9b985-ac6a-4466-bec4-cf94ad2c635e",
+              "name": "joint_motor_speed",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.0
+              }
+            },
+            "bb9217da-fec6-420e-b37b-7d72d9adc6b8": {
+              "id": "bb9217da-fec6-420e-b37b-7d72d9adc6b8",
+              "name": "joint_motor_force",
+              "data_type": "Float",
+              "value": {
+                "Float": 600000.0
+              }
+            },
+            "1a63014f-705a-45a7-a9d8-4f55b0a4349a": {
+              "id": "1a63014f-705a-45a7-a9d8-4f55b0a4349a",
+              "name": "light_radius",
+              "data_type": "Float",
+              "value": {
+                "Float": 150.0
+              }
+            },
+            "d3d598db-ce71-4544-b19d-0d7813c7d64c": {
+              "id": "d3d598db-ce71-4544-b19d-0d7813c7d64c",
+              "name": "light_color",
+              "data_type": "String",
+              "value": {
+                "String": "#ffc870"
+              }
+            },
+            "70ab21fa-6ff5-4d6b-a964-d1f21e36d497": {
+              "id": "70ab21fa-6ff5-4d6b-a964-d1f21e36d497",
+              "name": "light_intensity",
+              "data_type": "Float",
+              "value": {
+                "Float": 0.9
+              }
+            }
+          },
+          "images": [
+            "assets/images/lantern.png"
+          ],
+          "sounds": [],
+          "scripts": [
+            "assets/scripts/lantern.lua"
           ]
         }
       },

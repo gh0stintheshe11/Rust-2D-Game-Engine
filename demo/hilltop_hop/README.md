@@ -1,9 +1,12 @@
 # Hilltop Hop
 
 A small platformer made with the Rust 2D Game Engine. Run and jump across a
-grassy hillside and over a hill, collect the 15 gems, and reach the flag at
-the end. Pits and spikes cost a heart; with all three gone, the round is
-over. The title screen shows your best time, which is saved between runs.
+grassy hillside and over a hill, ride a platform over a pit, collect the 15
+gems, and reach the flag at the end. Pits and spikes cost a heart; with all
+of them gone, the round is over. The title screen shows your best time,
+which is saved between runs, and has the settings: the music's and the
+sounds' volumes, playing at night, where lanterns light the way, and how
+many hearts a round starts with.
 
 ![Hilltop Hop](../../docs/images/hilltop_hop.png)
 
@@ -13,9 +16,11 @@ the left stick or d-pad runs and drops, (A) jumps.
 Esc (or Start) returns to the title screen. In the menus, the arrow keys or
 the d-pad choose a button and Enter or (A) presses it, or click it; on the
 end screens, Esc or (B) also goes to the title screen. On the title
-screen, M or (Y) turns the music on or off (or click the button). These keys and
-buttons are the project's input actions: change them with Project → Input
-Actions in the editor.
+screen, Space or Start plays, and M or (Y) turns the music on or off (or
+click the button). In the settings, the arrow keys or the d-pad go from
+one to the next, ← and → move a slider, and Esc or (B) go back (closing an
+open list first). These keys and buttons are the project's input actions:
+change them with Project → Input Actions in the editor.
 
 ## Running it
 
@@ -37,7 +42,11 @@ Actions in the editor.
 | Sprite sheet animation and mirroring | `player` entity (`frame_size`), `play_animation` and `flip_x` in `player.lua` |
 | Particles: pollen in the air, and bursts of dust, brick debris, sparkles and confetti | the `pollen`, `dust`, `debris`, `sparkle` and `confetti` emitters, `emit_particles` in the scripts |
 | Game UI: hearts and gem count, end screens with buttons, the title menu; buttons chosen with the keyboard or a gamepad, with a default button | `level.lua`, `title.lua` (`draw_rect`, `draw_image`, `draw_text`, `button` and its `default` option) |
-| Input actions: keyboard and gamepad controls behind names (`left`, `right`, `jump`, `down`, `menu`, `back`); the stick runs as far as it's pushed, and has to be pushed well down to drop through a plank | `project.epm` (Project → Input Actions), `read_input` in `player.lua` (`get_action_axis`, `is_action_just_pressed`), `level.lua`, `title.lua` |
+| A settings menu of widgets in a layout: two sliders, a checkbox and a dropdown, used with the mouse, the keyboard or a gamepad; each change kept at once (`save_data`) and used by the level | `settings` in `title.lua` (`ui_layout`, `label`, `slider`, `checkbox`, `dropdown`, `ui_space`, `ui_end`), `init` in `level.lua` |
+| Lights and post-processing: at night the camera's `ambient_light` darkens the level, and the lanterns, the player, the gems and the flags light it (`light_radius`, `light_color`, `light_intensity`), with bloom and a vignette; by day the lights do nothing | `night` in `level.lua`, the attributes of `main_camera` and of those entities in the `level` scene |
+| Keyframe animation moving a body: a platform goes across a pit and back on a clip; it's kinematic, so it moves at the clip's speed, and the player standing on it goes along (`get_velocity` of the ground under its feet) | the `platform` entity (its `clip` attribute), `assets/animations/platform.anim` (the Animation window, View → Panels), `update` in `player.lua` |
+| Joints: lanterns hang from lamp posts on hinges, their motors holding still with little force so their swinging dies down; the player brushing past (a lantern is a trigger zone) sets one swinging | the `lantern` entities' `joint` attributes, `lantern.lua` (`on_collision`, `apply_impulse`) |
+| Input actions: keyboard and gamepad controls behind names (`left`, `right`, `jump`, `down`, `menu`, `back`, `music`, `start`); the stick runs as far as it's pushed, and has to be pushed well down to drop through a plank | `project.epm` (Project → Input Actions), `read_input` in `player.lua` (`get_action_axis`, `is_action_just_pressed`), `level.lua`, `title.lua` |
 | Tweens and the `on_destroy` hook: gems bob with a looping tween and sparkle as they're removed; a checkpoint's flag hops when reached | `bob.lua` (`tween`), `gem.lua` (`on_destroy`), `checkpoint.lua` (`tween` and its `on_done`) |
 | Several scripts on one entity: a gem runs `bob.lua`, which makes it bob (the title screen's gems run only that), and `gem.lua`, which collects it | the `gem` entities (their scripts in the hierarchy) |
 | Each entity's own variables (`self`) and calls between scripts (`send`): each checkpoint remembers being reached, and tells the player where to come back | `checkpoint.lua`, `set_checkpoint` in `player.lua` |

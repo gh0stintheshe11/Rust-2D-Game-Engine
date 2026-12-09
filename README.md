@@ -52,8 +52,9 @@ Two small games made with the engine:
 
 - [Hilltop Hop](demo/hilltop_hop/), a platformer: run and jump across a
   tilemap level, collect the gems and reach the flag. It shows one-way
-  platforms, breakable bricks, particles, a gamepad, and a menu and HUD made
-  with the game UI functions.
+  platforms, breakable bricks, particles, a gamepad, a moving platform on a
+  keyframe clip, lanterns swinging on joints, a night lit by lights with
+  bloom, and a HUD and a settings menu made with the game UI widgets.
 - [Star Catcher](demo/star_catcher/): catch the falling stars, dodge the
   rocks.
 

@@ -7,6 +7,7 @@ use rust_2d_game_engine::input::{GamepadAxis, GamepadButton, GamepadEvent, Input
 use rust_2d_game_engine::logger::{ConsoleMessageType, LOGGER};
 use rust_2d_game_engine::physics::PhysicsEngine;
 use rust_2d_game_engine::project::ProjectManager;
+use rust_2d_game_engine::render::offscreen::Offscreen;
 use rust_2d_game_engine::render::{HudItem, RenderEngine};
 use rust_2d_game_engine::runtime::GameRuntime;
 use rust_2d_game_engine::save::SaveData;
@@ -28,6 +29,10 @@ fn demo_dir() -> PathBuf {
 struct Game {
     runtime: GameRuntime,
     ctx: egui::Context,
+    /// Draws every frame as a window would, for screenshots
+    offscreen: Option<Offscreen>,
+    /// The last frame `offscreen` drew
+    last_frame: Option<image::RgbaImage>,
 }
 
 impl Game {
@@ -38,6 +43,15 @@ impl Game {
     /// The demo playing through `audio` (an offline engine, to see what it
     /// plays).
     fn with_audio(audio: AudioEngine) -> Self {
+        Self::start(audio, None)
+    }
+
+    /// The demo drawn by `offscreen`, every frame, with the GPU renderer.
+    fn drawn(offscreen: Offscreen) -> Self {
+        Self::start(AudioEngine::new(), Some(offscreen))
+    }
+
+    fn start(audio: AudioEngine, offscreen: Option<Offscreen>) -> Self {
         let project = ProjectManager::load_project_full(&demo_dir()).expect("the demo loads");
         ProjectManager::set_project_path(demo_dir().to_string_lossy().into_owned());
         let mut runtime = GameRuntime::new(
@@ -50,10 +64,15 @@ impl Game {
         );
         runtime.set_save_data(SaveData::in_memory());
         runtime.set_input_actions(project.metadata.input_actions);
+        if let Some(offscreen) = &offscreen {
+            runtime.set_gpu(Some(offscreen.target()));
+        }
         runtime.run().expect("the demo starts");
         let mut game = Self {
             runtime,
             ctx: egui::Context::default(),
+            offscreen,
+            last_frame: None,
         };
         game.frames(2);
         game
@@ -73,7 +92,18 @@ impl Game {
             let ctx = ui.ctx().clone();
             runtime.update(&ctx, ui, ui.max_rect());
         });
-        output.textures_delta.clear();
+        match &mut self.offscreen {
+            Some(offscreen) => {
+                self.last_frame = Some(offscreen.draw(&self.ctx, output, [960, 540]));
+            }
+            None => output.textures_delta.clear(),
+        }
+    }
+
+    /// Save the last frame drawn as `<name>.png` in `dir`.
+    fn save(&self, dir: &std::path::Path, name: &str) {
+        let frame = self.last_frame.as_ref().expect("frames are drawn");
+        frame.save(dir.join(format!("{}.png", name))).unwrap();
     }
 
     fn frames(&mut self, count: usize) {
@@ -189,6 +219,26 @@ impl Game {
             self.entity("player"),
         );
         self.runtime.scripting().lua().load(&code).exec().unwrap();
+    }
+
+    /// The widgets' texts drawn this frame (labels, buttons, a dropdown's
+    /// choice and open list).
+    fn labels(&self) -> Vec<String> {
+        let hud = self.runtime.scripting().hud();
+        hud.iter()
+            .filter_map(|item| match item {
+                HudItem::Label(label) => Some(label.text.clone()),
+                HudItem::Button(button) => Some(button.label.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A float attribute of an entity of the active scene.
+    fn float(&self, id: Uuid, name: &str) -> f32 {
+        let manager = self.runtime.get_scene_manager();
+        let entity = manager.get_active_scene().unwrap().get_entity(id).unwrap();
+        entity.get_float(name).unwrap_or(0.0)
     }
 
     fn texts(&self) -> Vec<String> {
@@ -802,4 +852,213 @@ fn test_the_music_crossfades_and_can_be_turned_off() {
     game.tap(egui::Key::M);
     assert_eq!(game.runtime.audio().group_volume("music"), 1.0);
     assert!(script_errors().is_empty(), "{:?}", script_errors());
+}
+
+#[test]
+fn test_the_settings_are_kept_and_used() {
+    let mut game = Game::new();
+    let music_volume = |game: &Game| game.runtime.audio().group_volume("music");
+    // Down to Settings, Enter opens them: the music's slider has the focus
+    game.tap(egui::Key::ArrowDown);
+    game.tap(egui::Key::Enter);
+    assert!(game.labels().contains(&"Music volume".to_string()));
+    for _ in 0..4 {
+        game.tap(egui::Key::ArrowLeft);
+    }
+    assert!(
+        close(music_volume(&game), 0.8, 0.001),
+        "{}",
+        music_volume(&game)
+    );
+    // The sounds' slider, the night's box, the hearts' list
+    game.tap(egui::Key::ArrowDown);
+    for _ in 0..10 {
+        game.tap(egui::Key::ArrowLeft);
+    }
+    assert!(close(game.runtime.audio().group_volume("sfx"), 0.5, 0.001));
+    game.tap(egui::Key::ArrowDown);
+    game.tap(egui::Key::Enter);
+    game.tap(egui::Key::ArrowDown);
+    game.tap(egui::Key::Enter);
+    assert!(
+        game.labels().contains(&"5 hearts (easy)".to_string()),
+        "open"
+    );
+    game.tap(egui::Key::ArrowUp);
+    game.tap(egui::Key::Enter);
+    // Esc closes the hearts' list only, then the settings
+    game.tap(egui::Key::Enter);
+    game.tap(egui::Key::Escape);
+    let labels = game.labels();
+    assert!(labels.contains(&"Music volume".to_string()), "{:?}", labels);
+    assert!(
+        !labels.contains(&"1 heart (hard)".to_string()),
+        "{:?}",
+        labels
+    );
+    game.tap(egui::Key::Escape);
+    assert!(game.labels().contains(&"Play".to_string()));
+    let kept: (f64, f64, bool, i64) = game.lua(
+        "return load_data('music_volume'), load_data('sound_volume'), load_data('night'), load_data('hearts')",
+    );
+    assert!(close(kept.0 as f32, 0.8, 0.001) && close(kept.1 as f32, 0.5, 0.001));
+    assert_eq!((kept.2, kept.3), (true, 5));
+
+    // The round starts with 5 hearts, at night
+    game.start_level();
+    assert_eq!(game.state("lives"), 5.0);
+    let camera = game.entity("main_camera");
+    let ambient: String = game.lua(&format!(
+        "return get_attribute('{}', '{}', 'ambient_light')",
+        game.scene_id(),
+        camera
+    ));
+    assert_eq!(ambient, "#262d52");
+    assert!(game.float(camera, "post_bloom") > 0.0);
+    assert!(script_errors().is_empty(), "{:?}", script_errors());
+}
+
+#[test]
+fn test_the_platform_carries_the_player_over_the_pit() {
+    let mut game = Game::new();
+    game.start_level();
+    let platform = game.entity("platform");
+    // Its clip takes it from the pit's left edge to 96 px on and back
+    let mut seen = (f32::MAX, f32::MIN);
+    for _ in 0..240 {
+        game.frames(1);
+        let (x, y) = game.position(platform);
+        assert_eq!(y, 13.0 * TILE);
+        seen = (seen.0.min(x), seen.1.max(x));
+    }
+    assert!(
+        close(seen.0, 51.0 * TILE, 1.0) && close(seen.1, 54.0 * TILE, 1.0),
+        "{:?}",
+        seen
+    );
+
+    // Dropped onto it, the player rides it without a key pressed
+    let (x, _) = game.position(platform);
+    game.teleport(x + 34.0, 13.0 * TILE - 60.0);
+    game.frames(20);
+    for _ in 0..4 {
+        let (platform_from, _) = game.position(platform);
+        let (from, _) = game.player();
+        game.frames(30);
+        let moved = game.position(platform).0 - platform_from;
+        let rode = game.player().0 - from;
+        assert!(
+            close(rode, moved, 2.0),
+            "rode {} as it moved {}",
+            rode,
+            moved
+        );
+        let (_, y) = game.player();
+        assert!(close(y, 13.0 * TILE - 44.0, 1.0), "on it: y = {}", y);
+    }
+    assert_eq!(game.state("lives"), 3.0);
+    assert!(script_errors().is_empty(), "{:?}", script_errors());
+}
+
+#[test]
+fn test_lanterns_swing_when_brushed_and_settle() {
+    let mut game = Game::new();
+    game.start_level();
+    let lantern = *game
+        .runtime
+        .get_scene_manager()
+        .get_active_scene()
+        .unwrap()
+        .entities
+        .values()
+        .filter(|entity| entity.name == "lantern")
+        .map(|entity| entity.id)
+        .collect::<Vec<_>>()
+        .iter()
+        .min_by(|a, b| game.position(**a).0.total_cmp(&game.position(**b).0))
+        .unwrap();
+    let hanging = game.position(lantern);
+    assert_eq!(game.float(lantern, "rotation"), 0.0);
+    // Running under it sets it swinging
+    game.frame(vec![Game::key(egui::Key::ArrowRight, true)]);
+    let mut widest: f32 = 0.0;
+    for _ in 0..90 {
+        game.frames(1);
+        widest = widest.max(game.float(lantern, "rotation").abs());
+    }
+    game.frame(vec![Game::key(egui::Key::ArrowRight, false)]);
+    assert!(game.player().0 > hanging.0 + 40.0, "ran past it");
+    assert!((5.0..60.0).contains(&widest), "swung {} degrees", widest);
+    // Its hinge holds it to the post, and its motor (holding still, with
+    // little force: like friction) slows it to a stop, near upright
+    game.frames(300);
+    let rotation = game.float(lantern, "rotation");
+    game.frames(30);
+    let still = game.float(lantern, "rotation");
+    assert!(
+        (still - rotation).abs() < 0.05 && still.abs() < 2.0,
+        "still swinging: {} then {}",
+        rotation,
+        still
+    );
+    let now = game.position(lantern);
+    assert!(
+        close(now.0, hanging.0, 1.5) && close(now.1, hanging.1, 1.5),
+        "{:?}",
+        now
+    );
+    assert!(script_errors().is_empty(), "{:?}", script_errors());
+}
+
+/// The demo drawn offscreen with egui-wgpu, as a window shows it (the GPU
+/// renderer's lights and post-processing included): the title screen and
+/// places along the level, saved as PNG files to look at:
+/// `SCREENSHOT_DIR=<dir> cargo test --test hilltop_hop_test screenshots --
+/// --ignored`. Needs a GPU (a software one does).
+#[test]
+#[ignore = "draws screenshots on a GPU, run by hand"]
+fn screenshots() {
+    let Some(dir) = std::env::var_os("SCREENSHOT_DIR").map(PathBuf::from) else {
+        eprintln!("Set SCREENSHOT_DIR to where the screenshots go");
+        return;
+    };
+    let Some(offscreen) = Offscreen::new() else {
+        eprintln!("No GPU adapter");
+        return;
+    };
+    let mut game = Game::drawn(offscreen);
+    game.frames(30);
+    game.save(&dir, "hilltop_title");
+    // The settings, the hearts' list open
+    game.tap(egui::Key::ArrowDown);
+    game.tap(egui::Key::Enter);
+    for _ in 0..3 {
+        game.tap(egui::Key::ArrowDown);
+    }
+    game.tap(egui::Key::Enter);
+    game.frames(2);
+    game.save(&dir, "hilltop_settings");
+    game.tap(egui::Key::Escape);
+    game.tap(egui::Key::Escape);
+    game.tap(egui::Key::Enter);
+    game.frames(60);
+    assert_eq!(game.scene_name(), "level");
+    game.save(&dir, "hilltop_level_start");
+    // By day, then by night: the lamp posts, the moving platform, the goal
+    for night in [false, true] {
+        if night {
+            game.lua::<()>("save_data('night', true)");
+            game.tap(egui::Key::Escape);
+            game.frames(40);
+            game.tap(egui::Key::Enter);
+            game.frames(60);
+            assert_eq!(game.scene_name(), "level");
+        }
+        for x in [300.0, 1560.0, 3260.0] {
+            game.teleport(x, 300.0);
+            game.frames(90);
+            let time = if night { "night" } else { "day" };
+            game.save(&dir, &format!("hilltop_{}_{}", time, x));
+        }
+    }
 }
