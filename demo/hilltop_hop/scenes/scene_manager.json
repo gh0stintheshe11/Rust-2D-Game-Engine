@@ -1805,7 +1805,7 @@
             },
             "7b30e7f0-7a9f-45fd-aecb-cb038b7df70d": {
               "id": "7b30e7f0-7a9f-45fd-aecb-cb038b7df70d",
-              "name": "is_movable",
+              "name": "is_character",
               "data_type": "Boolean",
               "value": {
                 "Boolean": true

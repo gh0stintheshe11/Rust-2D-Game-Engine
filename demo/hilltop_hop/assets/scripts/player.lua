@@ -4,37 +4,30 @@
 -- in a pit or on what's tagged "hazard" (the spikes), coming back at the
 -- last checkpoint reached.
 --
+-- It's a character (is_character): the engine moves it by its velocity
+-- and gravity, standing it on the ground (is_on_floor), up and down the
+-- slopes at its running speed, and along with the platform it rides. This
+-- script says how fast it runs and when it jumps.
+--
 -- Tuning (attributes, edit in the Inspector):
 --   speed (Float): running speed, px/s
 --   jump_speed (Float): take-off speed, px/s (with the level's gravity of
 --     1500 px/s², 600 jumps 120 px high)
 
-local WIDTH, HEIGHT = 28, 42 -- the sprite's frame, which is also its body
+local WIDTH = 28 -- the sprite's frame, which is also its body
 local COYOTE_TIME = 0.1 -- a jump still works this long after leaving a ledge
 local JUMP_BUFFER = 0.12 -- a jump pressed this early before landing happens on landing
 local SHORT_HOP_SPEED = 220 -- letting go of jump while rising faster cuts the jump short
 local FALL_LIMIT = 620 -- below this, the player fell into a pit
 local INVULNERABLE_TIME = 1.5 -- after losing a heart
 local BRICK = 3 -- the tileset's brick tile
-local PLANK = 4 -- the tileset's wooden plank, a one-way platform
--- On the ground, the player follows it down to this far below its feet,
--- and two frames' way more: down a slope, instead of flying off it, even
--- where its top held it back a moment
-local SNAP = 12
--- The physics step: a frame moves bodies by their velocity for this long
--- at least
-local STEP = 1 / 60
--- On the ground, the player's feet are this far above it, at the edge of
--- the physics' reach for contacts (2 px), which would push it about at the
--- corners of slopes: rays find the ground instead
-local HOVER = 2
-local DROP_TIME = 0.3 -- falling through a plank, before the ground holds again
+local HEIGHT = 42
 
 local start = { x = 0, y = 0 }
 local checkpoint -- where to come back to, once a checkpoint is reached
 local ground, dust, debris
 local since_ground, since_jump_pressed, was_grounded, last_vy, invulnerable
-local jumping, dropping
+local jumping
 
 function init(scene_id, entity_id)
     start.x = get_attribute(scene_id, entity_id, "x")
@@ -45,7 +38,7 @@ function init(scene_id, entity_id)
     debris = find_entity(scene_id, "debris")
     since_ground, since_jump_pressed = 1, 1
     was_grounded, last_vy, invulnerable = false, 0, 0
-    jumping, dropping = false, 0
+    jumping = false
 end
 
 -- The project's input actions (Project > Input Actions) say which keys
@@ -54,31 +47,6 @@ end
 local function read_input()
     local move = get_action_axis("left", "right")
     return move, is_action_just_pressed("jump"), is_action_pressed("jump")
-end
-
--- The ground under the feet where they go this frame (`dx` further),
--- from `above` over them to `below` under them: the higher of what rays
--- down under the two bottom corners hit, if it's walkable (its normal
--- points up more than sideways). The rays skip sensors, like gems and
--- spikes, and the player itself.
-local function ground_below(entity_id, x, y, dx, above, below)
-    local footing
-    for _, foot_x in ipairs({ x + 1 + dx, x + WIDTH - 1 + dx }) do
-        local hit = raycast(foot_x, y + HEIGHT - above, foot_x, y + HEIGHT + below, entity_id)
-        if hit and hit.normal_y < -0.5 and (footing == nil or hit.y < footing.y) then
-            footing = hit
-        end
-    end
-    return footing
-end
-
--- Whether ground a ray hit is a wooden plank of the level
-local function is_plank(scene_id, hit)
-    if hit.id ~= ground then
-        return false
-    end
-    local column, row = get_tile_cell(scene_id, ground, hit.x, hit.y + 1)
-    return get_tile(scene_id, ground, column, row) == PLANK
 end
 
 local function dust_at(scene_id, x, y, count)
@@ -142,7 +110,7 @@ function update(scene_id, entity_id)
     local state = script_state.state
     local x = get_attribute(scene_id, entity_id, "x")
     local y = get_attribute(scene_id, entity_id, "y")
-    local vx, vy = get_velocity(entity_id)
+    local _, vy = get_velocity(entity_id)
 
     -- The end screens: stand still
     if state.won or state.game_over then
@@ -166,33 +134,16 @@ function update(scene_id, entity_id)
 
     local move, jump, held = read_input()
     local vx = move * get_attribute(scene_id, entity_id, "speed")
-    local step = math.max(delta_time, STEP)
-    -- Rising from a jump, nothing holds it until it falls again
+    -- Rising from a jump, it isn't on the ground until it falls again
     if jumping and vy >= 0 then
         jumping = false
     end
-    dropping = math.max(0, dropping - delta_time)
-    -- The ground where this frame takes it: walking, up a slope or a step
-    -- (up to 8 px), or down one; falling, only what's under its feet
-    local footing
-    if not jumping and dropping == 0 then
-        if was_grounded then
-            local below = SNAP + 2 * math.abs(vx) * step
-            footing = ground_below(entity_id, x, y, vx * step, 8, below)
-        else
-            footing = ground_below(entity_id, x, y, vx * step, 1, HOVER + 1)
-        end
-    end
-    local grounded = footing ~= nil
-    -- On a plank, down drops through it (on solid ground, nothing happens):
-    -- gravity takes it onto the plank, which then lets it through. The
-    -- stick has to be pushed well down: running down a slope, it's pushed
-    -- diagonally (the action's threshold).
-    if is_action_just_pressed("down") and grounded and is_plank(scene_id, footing) then
-        grounded, dropping = false, DROP_TIME
-    end
-    if dropping > 0 then
-        drop_through_platforms(entity_id)
+    local grounded = is_on_floor(entity_id) and not jumping
+    -- On a plank, down drops through it (on solid ground, nothing happens).
+    -- The stick has to be pushed well down: running down a slope, it's
+    -- pushed diagonally (the action's threshold).
+    if is_action_just_pressed("down") and grounded and drop_through_platforms(entity_id) then
+        grounded = false
     end
     since_ground = grounded and 0 or since_ground + delta_time
     since_jump_pressed = jump and 0 or since_jump_pressed + delta_time
@@ -212,19 +163,6 @@ function update(scene_id, entity_id)
 
     if grounded and not was_grounded and last_vy > 350 then
         dust_at(scene_id, x + WIDTH / 2, y + HEIGHT, 8)
-    end
-    if grounded then
-        -- On the ground, it goes along it: up or down a slope as fast as on
-        -- the flat, its feet where this frame takes them over the ground
-        -- there, and no gravity to slide down a slope with. On something
-        -- moving (the platform: a kinematic body its clip moves), it moves
-        -- along too
-        local carried_x, carried_y = get_velocity(footing.id)
-        vx = vx + carried_x
-        vy = (footing.y - HOVER - (y + HEIGHT)) / step + carried_y
-        set_gravity_scale(entity_id, 0)
-    else
-        set_gravity_scale(entity_id, 1)
     end
     was_grounded, last_vy = grounded, vy
 

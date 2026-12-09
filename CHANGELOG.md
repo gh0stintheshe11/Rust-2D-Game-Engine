@@ -384,6 +384,10 @@ versions may contain breaking changes).
   an editor built with the feature builds exported games' players with it.
 - Script errors say where as `path:line:` (the end of a long path) instead
   of `[string "path…"]` cut short, which could hide the file's name.
+- Hilltop Hop's player is a character: its script says how fast it runs
+  and when it jumps, and the engine keeps it on the ground, up and down the
+  hill and on the moving platform. Its feet are half a pixel above the
+  ground (they were 2).
 
 ### Fixed
 

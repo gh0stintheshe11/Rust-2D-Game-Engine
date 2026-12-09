@@ -511,9 +511,10 @@ fn test_down_drops_through_planks() {
         "{:?}",
         camera
     );
+    // Its feet half a pixel above it (a character's skin)
     let (_, on_plank) = game.player();
     assert!(
-        close(on_plank, 10.0 * TILE - 44.0, 1.0),
+        close(on_plank, 10.0 * TILE - 42.5, 1.0),
         "on the plank: y = {}",
         on_plank
     );
@@ -629,8 +630,8 @@ fn test_the_hill_is_walked_up_and_down_its_slopes() {
 
     // Up the gentle rise and the 45° step, over the top, down the other
     // side: on its slopes all along, as fast as on the flat. (On the
-    // ground, the player's feet are 2 px above it, out of the physics' way;
-    // at a corner, they may be up to 2 px higher for a moment.)
+    // ground, the player's feet are half a pixel above it, its skin as a
+    // character; at a corner, they may be a little higher for a moment.)
     let (floated, sank, slowest) = walk(&mut game, egui::Key::ArrowRight, 72);
     let (x, _) = game.player();
     assert!(x > 73.0 * TILE, "over the hill: x = {}", x);
@@ -667,7 +668,7 @@ fn test_the_hill_is_walked_up_and_down_its_slopes() {
     );
     let above = above_hill(now.0, now.1);
     assert!(
-        (1.0..3.0).contains(&above),
+        (0.0..1.5).contains(&above),
         "on the slope: {:?}, {} px above",
         now,
         above
@@ -786,7 +787,7 @@ fn test_gamepads_play_too() {
     game.frames(30);
     let (_, on_plank) = game.player();
     assert!(
-        close(on_plank, 10.0 * TILE - 44.0, 1.0),
+        close(on_plank, 10.0 * TILE - 42.5, 1.0),
         "still on a plank: y = {}",
         on_plank
     );
@@ -980,7 +981,7 @@ fn test_the_platform_carries_the_player_over_the_pit() {
             moved
         );
         let (_, y) = game.player();
-        assert!(close(y, 13.0 * TILE - 44.0, 1.0), "on it: y = {}", y);
+        assert!(close(y, 13.0 * TILE - 42.5, 1.0), "on it: y = {}", y);
     }
     assert_eq!(game.state("lives"), 3.0);
     assert!(script_errors().is_empty(), "{:?}", script_errors());
