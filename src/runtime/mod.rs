@@ -87,6 +87,8 @@ pub struct GameRuntime {
     reported_animation_problems: HashSet<String>,
     // The keyframe clips entities play, read from their files
     clips: crate::animation::ClipLibrary,
+    // The animators (state machines) entities play, and their states
+    animators: crate::animation::Animators,
     // How long the last frames' parts took
     profile: Profile,
     // The frame being timed
@@ -145,6 +147,7 @@ impl GameRuntime {
             show_colliders: false,
             reported_animation_problems: HashSet::new(),
             clips: crate::animation::ClipLibrary::default(),
+            animators: crate::animation::Animators::default(),
             profile: Profile::default(),
             timing: FrameTimes::default(),
             script_profiling: false,
@@ -220,8 +223,10 @@ impl GameRuntime {
             .set_actions(self.input_actions.clone());
         self.time_accumulator = 0.0;
         self.reported_animation_problems.clear();
-        // Clip files are read again: they may have changed since
+        // Clip and animator files are read again: they may have changed
+        // since; entities start in their animators' start states
         self.clips.clear();
+        self.animators.clear();
         self.profile = Profile::default();
         self.breakpoint = None;
         self.stepping = false;
@@ -515,7 +520,9 @@ impl GameRuntime {
         {
             let mut manager = self.scene_manager.borrow_mut();
             if let Some(scene) = manager.get_scene_mut(scene_id) {
-                let clips = crate::animation::advance_clips(
+                // Animators choose their entities' states (the clips they
+                // play), and the clips play
+                let clips = self.animators.advance(
                     scene,
                     frame_dt,
                     &mut self.clips,

@@ -3,8 +3,10 @@
 Clips are files whose tracks move an entity's attributes, and its
 children's, through keyframes over time: a walk cycle made of a body's
 parts (cutout animation), a door swinging open, a flashing tint, a
-platform's path. Events along the way call the entity's scripts. The
-editor's Animation window makes and edits clips (see
+platform's path. Events along the way call the entity's scripts. State
+machines (animators) choose which clip an entity plays, from its
+attributes, and blend from one clip to the next. The editor's Animation
+window makes and edits clips, its Animator window state machines (see
 [editor.md](editor.md#animation-window)).
 
 ## Key pieces
@@ -19,6 +21,9 @@ editor's Animation window makes and edits clips (see
 | `pose(scene, entity, clip, time)` | Put the entity and the children its tracks name where the clip has them `time` seconds in (the editor previews with it) |
 | `advance_clips(scene, dt, library, resolve)` | The player: every entity with a `clip` plays it for `dt` seconds (see below) |
 | `ClipLibrary` | The clip files entities play, read once and again when they change |
+| `Animator` | A state machine: `states` (`AnimatorState`: a `name`, the `clip` it plays, its `speed`, whether it loops, where the editor draws it), the `start` state, `transitions` (`Transition`) and a default `blend`; read and written as JSON, checked by `check` (see [State machines](#state-machines)) |
+| `Condition` | A test of an attribute, as transitions write them (`speed > 10`); `parse` reads one, `holds(entity)` tests it |
+| `Animators` | The player of state machines: `advance(scene, dt, clips, resolve)` sends entities to their states, plays the clips (`advance_clips`) and blends; it keeps the animator files (read again when they change) and each entity's state (`state(entity)`) |
 | `Ease`, `EASES` | Easing curves, shared with scripts' tweens |
 
 ## Clip files
@@ -103,11 +108,89 @@ Scripts play clips with `play_clip(scene_id, entity_id, path [, {loop,
 speed, restart}])` and stop them with `stop_clip(scene_id, entity_id)` (see
 [scripting.md](scripting.md#bindings)).
 
+## State machines
+
+An **animator** file (`.animator`, JSON; `assets/animations/` for those
+the editor makes) names an entity's states, the clip each plays, and the
+transitions between them. An entity plays the one its `animator`
+attribute names (project-relative):
+
+```json
+{
+  "start": "idle",
+  "states": [
+    {"name": "idle", "clip": "assets/animations/idle.anim"},
+    {"name": "run", "clip": "assets/animations/run.anim", "speed": 1.5},
+    {"name": "jump", "clip": "assets/animations/jump.anim", "loop": false}
+  ],
+  "transitions": [
+    {"from": "idle", "to": "run", "when": ["speed > 10"], "blend": 0.15},
+    {"from": "run", "to": "idle", "when": ["speed <= 10"], "blend": 0.15},
+    {"from": "*", "to": "jump", "when": ["jump"], "consume": true},
+    {"from": "jump", "to": "idle", "at_end": true, "blend": 0.1}
+  ]
+}
+```
+
+A state plays its clip through the entity's clip attributes, which the
+animator sets as the entity enters it: `clip`, `clip_speed` (the state's
+`speed`, 1 by default), `clip_loop` (its `loop`, the clip's own without
+it), and `clip_time` taken away, so the clip starts and sends the events
+at its start. A state without a clip leaves the entity as it is. The
+entity's `animator_state` attribute names the state it's in.
+
+Every frame the game plays, before the clips (see
+[runtime.md](runtime.md#one-tick-while-playing)), each active entity with
+an animator goes:
+
+- **new to it**: to the state its `animator_state` names, if there's one
+  by that name, else to the `start` state;
+- **where a script sent it**: a script setting `animator_state` to another
+  state sends the entity there, blending over the animator's `blend`
+  (none by default); a state that isn't there is reported, and
+  `animator_state` set back;
+- **else, by a transition**: the transitions are tried in order, the
+  first that can be taken is: one from its state, or from any state
+  (`"*"`, not to the state it's in), whose `when` conditions all hold, and
+  which, with `at_end`, waits for the state's clip to have ended (gone
+  around once, for a clip that loops). At most one is taken a frame.
+
+**Conditions** test the entity's attributes, which scripts set
+(`set_attribute`) and the inspector shows: `grounded` holds for a Boolean
+that's true, a number that isn't 0, text that isn't empty, `!grounded`
+for the opposite; `speed > 10` compares a number (`<`, `<=`, `>`, `>=`,
+`==`, `!=`); `mode == "run"` (or `mode == run`) and `grounded != true`
+compare text and Booleans with `==` and `!=`. An attribute that's missing,
+or of another type than the condition compares with, makes it not hold,
+and is reported once. A transition that **consumes** sets the Boolean
+attributes its conditions want true back to false when it's taken:
+triggers, which a script sets for one transition (`jump`).
+
+**Blending**: a transition's `blend` (seconds) blends the next state's
+clip in: over that time each value its tracks move goes from the last
+clip's value (which plays on meanwhile) to the new one, or, for what the
+last clip didn't move, from the value it had when the blend began; held
+values (tracks all of whose keys are `step`: sprite frames) change at
+once. Entities whose `x` or `y` a blend moves have their bodies moved too.
+
+Animator files are read when first played, and again when they change
+(checked every half second while they play), so a state machine edited in
+the editor's Animator window (see [editor.md](editor.md#animator-window))
+while the game runs changes in it; an entity whose state is gone from the
+file starts over. An entity with an animator plays the clips its states
+say: `play_clip` on it is overridden as soon as a transition is taken.
+
 ## Known limitations
 
-- No state machine or blending: one clip plays on an entity at a time, and
-  starting another snaps to it. No skeletal animation (bones, meshes):
-  cutout characters are entities with children.
+- One clip at a time per entity, but for a state machine's blend from one
+  to the next: no layers, blend trees (clips mixed by a parameter, a run
+  between a walk and a sprint) or additive clips. No skeletal animation
+  (bones, meshes): cutout characters are entities with children.
+- A state machine has no sub-state machines, and its conditions compare
+  one attribute with a value: no arithmetic, `or`, or comparisons between
+  attributes. A state's speed is a number, not an attribute; transitions
+  can't wait for a point in a clip (only its end). Changing states sends
+  no event of its own.
 - Tracks animate attributes only (not images, scripts or tilemaps), in the
   clip's own time: a clip can't change its speed or call another.
 - Easing is per key, from a fixed set of curves: no bezier tangents.

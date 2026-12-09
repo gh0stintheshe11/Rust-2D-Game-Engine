@@ -65,7 +65,7 @@ impl Default for Timeline {
 }
 
 /// A project-relative path (`/` separators) as a file of the project.
-fn project_file(project: &Path, relative: &str) -> PathBuf {
+pub(crate) fn project_file(project: &Path, relative: &str) -> PathBuf {
     relative
         .split('/')
         .filter(|part| !part.is_empty())
@@ -73,7 +73,7 @@ fn project_file(project: &Path, relative: &str) -> PathBuf {
 }
 
 /// The selected entity: its scene, and its id.
-fn selected_entity(gui_state: &GuiState) -> Option<(Uuid, Uuid)> {
+pub(crate) fn selected_entity(gui_state: &GuiState) -> Option<(Uuid, Uuid)> {
     match gui_state.selected_item {
         SelectedItem::Entity(scene, entity) => Some((scene, entity)),
         _ => None,

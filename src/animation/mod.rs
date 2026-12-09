@@ -1,6 +1,8 @@
 //! Keyframe animation: clips, files whose tracks move an entity's attributes
 //! (and its children's, for cutout characters) through keyframes over time,
-//! with named events along the way; and the player running them.
+//! with named events along the way; the player running them; and state
+//! machines ([`Animator`]) choosing which clip an entity plays by its
+//! attributes, blending from one to the next.
 //!
 //! As with sprite sheet animations, the state lives in attributes, so the
 //! inspector shows it and scenes, scripts and the editor drive it alike:
@@ -30,8 +32,13 @@
 //! }
 //! ```
 
+mod animator;
 mod ease;
 
+pub use animator::{
+    ANIMATOR_ATTRIBUTE, ANIMATOR_EXTENSION, ANIMATOR_STATE, ANY_STATE, Animator, AnimatorState,
+    Animators, Condition, Transition,
+};
 pub use ease::{EASES, Ease};
 
 use std::collections::HashMap;

@@ -330,6 +330,41 @@ on a timeline (`panels/timeline.rs`):
 - Every change is saved to the clip's file at once; a game playing it
   reads it again (see [animation.md](animation.md#playing-clips)).
 
+## Animator window
+
+View → Panels → Animator opens a window showing the selected entity's state
+machine (its `animator` attribute's file; see
+[animation.md](animation.md#state-machines)) as a graph
+(`panels/animator.rs`):
+
+- **New Animator**, for an entity without one, makes
+  `assets/animations/<name>.animator`, with a state `idle` playing the
+  entity's clip, and sets the entity's `animator` to it.
+- States are boxes, placed around an ellipse until they're dragged (where
+  they are is saved in the file); the start state's is outlined in green,
+  the selected one's in the selection's color. Dragging the background
+  moves the graph.
+  Transitions are arrows from state to state, each bending to its left, so
+  two ways between the same states go apart; those from any state start
+  at an **Any State** box. Hovering over an arrow says what it waits for.
+- A click on a box selects the state: its name (renaming it renames it in
+  the transitions too), its clip (the project's `.anim` files), its speed
+  and whether it loops (as the clip says, yes or no); **Start Here** makes
+  it the start state, **Delete State** removes it with its transitions, and
+  **Edit Clip** sets the entity's `clip` to the state's and opens the
+  Animation window on it.
+- A click on an arrow selects the transition: where it goes from (a state
+  or any state) and to, its blend, whether it waits for the clip's end and
+  whether it consumes its triggers, its place among the transitions (tried
+  in order: ⏶ ⏷), and its conditions, typed one a line, each checked as
+  it's typed (they're saved once every line reads).
+- **Add State** adds a state playing no clip; **Add Transition** one from
+  the selected state (or the first) to the next state.
+- Every change is saved to the file at once, once the animator checks out
+  (a state named like another, say, is shown instead). While the game
+  plays, the window says which state the entity is in, and its box is
+  lit.
+
 ## Script editor (Editor tab)
 
 - Lua syntax highlighting, line numbers, Ln/Col, live syntax checking.
@@ -383,6 +418,9 @@ game playing with the Debugger, and the script editor there as PNG files.
 
 - The Debugger shows the CPU's side of frames, not the GPU's; it shows
   the game's active scene only, and up to 500 entities of it.
+- The Animator window edits the state machine of the selected entity,
+  without undo; its graph's arrows are curves that can pass behind other
+  boxes, and a transition can't be drawn by dragging from state to state.
 - The Animation window edits one clip, the selected entity's, without
   undo (each change is saved to its file at once), copying keys or
   selecting several; its keys move by dragging one at a time.

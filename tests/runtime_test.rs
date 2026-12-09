@@ -757,6 +757,88 @@ fn test_clips_play_move_bodies_and_send_events_to_scripts() {
 }
 
 #[test]
+fn test_animators_play_the_states_scripts_lead_to() {
+    // Idle until the script says it's fast; running, its clip says "step"
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let idle = file(
+        "idle.anim",
+        r#"{"length": 1, "looping": true, "tracks": [{"attribute": "pose", "keys": [{"time": 0, "value": 1}]}]}"#,
+    );
+    let run = file(
+        "run.anim",
+        r#"{"length": 1, "looping": true, "tracks": [{"attribute": "pose", "keys": [{"time": 0, "value": 2}]}],
+            "events": [{"time": 0.25, "name": "step"}]}"#,
+    );
+    let animator = file(
+        "hero.animator",
+        &format!(
+            r#"{{"start": "idle",
+                "states": [{{"name": "idle", "clip": {:?}}}, {{"name": "run", "clip": {:?}}}],
+                "transitions": [{{"from": "idle", "to": "run", "when": ["speed > 10"], "blend": 0.1}}]}}"#,
+            idle, run
+        ),
+    );
+    let (mut manager, box_id) = falling_box_scene();
+    let entity = manager
+        .get_active_scene_mut()
+        .unwrap()
+        .get_entity_mut(box_id)
+        .unwrap();
+    entity
+        .set_or_create_attribute("animator", AttributeValue::String(animator))
+        .unwrap();
+    entity
+        .set_or_create_attribute("speed", AttributeValue::Float(0.0))
+        .unwrap();
+    let _script = with_script(
+        &mut manager,
+        box_id,
+        r#"
+        function update(scene_id, entity_id)
+            local state = script_state.state
+            state.frames = (state.frames or 0) + 1
+            if state.frames == 30 then set_attribute(scene_id, entity_id, "speed", 50) end
+            state.seen = get_attribute(scene_id, entity_id, "animator_state")
+        end
+        function on_animation_event(scene_id, entity_id, event, clip)
+            local state = script_state.state
+            state.events = (state.events or "") .. event .. ";"
+        end
+        "#,
+    );
+    let mut runtime = runtime(manager);
+    runtime.run().unwrap();
+    let pose = |runtime: &GameRuntime| {
+        runtime
+            .get_scene_manager()
+            .get_active_scene()
+            .unwrap()
+            .get_entity(box_id)
+            .unwrap()
+            .get_float("pose")
+    };
+    ticks(&mut runtime, 0.4);
+    assert_eq!(lua_string(&runtime, "script_state.state.seen"), "idle");
+    assert_eq!(pose(&runtime), Some(1.0));
+    ticks(&mut runtime, 0.2);
+    assert_eq!(lua_string(&runtime, "script_state.state.seen"), "run");
+    ticks(&mut runtime, 0.6);
+    assert_eq!(pose(&runtime), Some(2.0), "blended in");
+    assert_eq!(lua_string(&runtime, "script_state.state.events"), "step;");
+
+    // Started again, it starts in its start state
+    runtime.restart().unwrap();
+    runtime.tick(FRAME);
+    runtime.tick(FRAME);
+    assert_eq!(lua_string(&runtime, "script_state.state.seen"), "idle");
+}
+
+#[test]
 fn test_breakpoints_pause_after_the_frame_with_the_stack() {
     let (mut manager, box_id) = falling_box_scene();
     let script = with_script(

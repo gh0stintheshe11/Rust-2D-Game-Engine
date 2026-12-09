@@ -347,6 +347,8 @@ pub struct GuiState {
     pub show_debug_overlay: bool,
     /// The Animation window (the selected entity's clip on a timeline)
     pub show_timeline: bool,
+    /// The Animator window (the selected entity's state machine)
+    pub show_animator: bool,
     /// The Debugger window (the playing game's profile, entities and
     /// breakpoints)
     pub show_debugger: bool,
@@ -440,6 +442,7 @@ impl GuiState {
             show_console: true,
             show_debug_overlay: false,
             show_timeline: false,
+            show_animator: false,
             show_debugger: false,
             breakpoints: std::collections::BTreeSet::new(),
             show_colliders: true,

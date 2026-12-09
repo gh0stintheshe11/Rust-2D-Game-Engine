@@ -213,6 +213,20 @@ versions may contain breaking changes).
   values at the playhead, easing, events, its length and looping, played
   and scrubbed in the viewport; edits are saved at once, and a game
   playing the clip picks them up.
+- Animation state machines: an animator file (`.animator`) names an
+  entity's states, the clip each plays (its speed, whether it loops) and
+  the transitions between them, from a state or from any. An entity plays
+  the one its `animator` attribute names: each frame, the first transition
+  from its state whose conditions on its attributes hold (`grounded`,
+  `!grounded`, `speed > 10`, `mode == run`; optionally waiting for the
+  clip's end, optionally consuming Boolean triggers) is taken, and the next
+  state's clip blends in over the transition's `blend`; its
+  `animator_state` attribute names the state, and scripts set it to send
+  the entity elsewhere. The editor's Animator window (View → Panels) shows
+  the selected entity's state machine as a graph of states and
+  transitions, which it makes and edits, and lights the state the entity
+  is in while the game plays (`animation::{Animator, Animators,
+  Condition}`).
 - Debugging the game in the editor: the Debugger window (View → Panels)
   profiles its frames (scripts, fixed scripts, physics, animation,
   painting; the last 240 frames' graph) and, when asked, each script

@@ -11,6 +11,7 @@ pub fn dropped<T: std::any::Any + Send + Sync>(
     response.dnd_release_payload::<T>()
 }
 
+pub mod animator;
 pub mod debugger;
 pub mod display_settings;
 pub mod files;

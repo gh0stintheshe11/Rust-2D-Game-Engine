@@ -73,6 +73,8 @@ pub struct EditorApp {
     tile_stroke: Option<viewport::TileStroke>,
     /// The Animation window
     timeline: crate::panels::timeline::Timeline,
+    /// The Animator window
+    animator_window: crate::panels::animator::AnimatorWindow,
     /// The Debugger window
     debugger: crate::panels::debugger::Debugger,
     /// The breakpoints the game was last given
@@ -144,6 +146,7 @@ impl EditorApp {
             system_drops: Vec::new(),
             tile_stroke: None,
             timeline: crate::panels::timeline::Timeline::default(),
+            animator_window: crate::panels::animator::AnimatorWindow::default(),
             debugger: crate::panels::debugger::Debugger::default(),
             applied_breakpoints: Vec::new(),
             seen_breakpoint: None,
@@ -361,6 +364,7 @@ impl EditorApp {
         self.viewport_drag = None;
         self.tile_stroke = None;
         self.timeline = crate::panels::timeline::Timeline::default();
+        self.animator_window = crate::panels::animator::AnimatorWindow::default();
         self.inspector.reset();
         self.scene_hierarchy.popup_manager.close_all();
         self.file_system.reset();
@@ -532,6 +536,8 @@ impl EditorApp {
 
         // Floating windows, over the panels
         self.timeline.show(ctx, &mut self.gui_state);
+        self.animator_window
+            .show(ctx, &mut self.gui_state, &self.game_runtime);
         self.debugger
             .show(ctx, &mut self.gui_state, &mut self.game_runtime);
     }
@@ -1664,6 +1670,136 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_the_animator_window_makes_and_edits_state_machines() {
+        use rust_2d_game_engine::animation::Animator;
+
+        let (_guard, ctx, mut app, project) = app_with_project();
+        let left = egui::PointerButton::Primary;
+        let animations = project.join("assets").join("animations");
+        std::fs::create_dir_all(&animations).unwrap();
+        std::fs::write(
+            animations.join("walk.anim"),
+            r#"{"length": 1, "looping": true, "tracks": []}"#,
+        )
+        .unwrap();
+        // A hero playing the walk, selected, with the Animator window open
+        let scene_id = app
+            .gui_state
+            .scene_manager
+            .as_ref()
+            .unwrap()
+            .active_scene
+            .unwrap();
+        let hero = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            let hero = scene.create_entity("Hero").unwrap();
+            scene
+                .get_entity_mut(hero)
+                .unwrap()
+                .set_or_create_attribute(
+                    "clip",
+                    AttributeValue::String("assets/animations/walk.anim".into()),
+                )
+                .unwrap();
+            hero
+        };
+        app.gui_state.commit_change();
+        app.gui_state.select_entity(scene_id, hero);
+        app.gui_state.show_animator = true;
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+
+        // New Animator makes the file: a state playing the hero's clip
+        click_label(&mut app, &ctx, &output, "New Animator", left);
+        let file = animations.join("hero.animator");
+        let animator = Animator::load(&file).unwrap();
+        assert_eq!(animator.start, "idle");
+        assert_eq!(animator.states[0].clip, "assets/animations/walk.anim");
+        let attribute = app
+            .gui_state
+            .scene_manager
+            .as_ref()
+            .unwrap()
+            .get_scene(scene_id)
+            .unwrap()
+            .get_entity(hero)
+            .unwrap()
+            .get_string("animator")
+            .map(str::to_string);
+        assert_eq!(
+            attribute.as_deref(),
+            Some("assets/animations/hero.animator")
+        );
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(
+            label_rect(&output, "idle").is_some(),
+            "its box on the graph"
+        );
+
+        // Another state, and a transition from it back to idle
+        let output = click_label(&mut app, &ctx, &output, "Add State", left);
+        let output = click_label(&mut app, &ctx, &output, "Add Transition", left);
+        let animator = Animator::load(&file).unwrap();
+        let names: Vec<&str> = animator
+            .states
+            .iter()
+            .map(|state| state.name.as_str())
+            .collect();
+        assert_eq!(names, ["idle", "state"]);
+        assert_eq!(
+            (
+                animator.transitions[0].from.as_str(),
+                animator.transitions[0].to.as_str()
+            ),
+            ("state", "idle")
+        );
+        // Its conditions, typed one a line: saved once they read
+        let hint = label_rect(&output, "When (one condition a line, all must hold: grounded, !grounded, speed > 10, mode == run):")
+            .expect("the transition's editor");
+        click_at(
+            &mut app,
+            &ctx,
+            egui::pos2(hint.center().x, hint.bottom() + 20.0),
+            left,
+        );
+        frame_with(&mut app, &ctx, vec![egui::Event::Text("speed >".into())]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(
+            Animator::load(&file).unwrap().transitions[0]
+                .when
+                .is_empty()
+        );
+        assert!(
+            label_rect(&output, "\"speed >\": no value to compare with after >").is_some(),
+            "the problem shows"
+        );
+        frame_with(&mut app, &ctx, vec![egui::Event::Text(" 10".into())]);
+        assert_eq!(
+            Animator::load(&file).unwrap().transitions[0].when,
+            ["speed > 10"]
+        );
+
+        // Playing, the state the hero is in shows. (The game reads the
+        // animator by its full path here: project-relative paths resolve
+        // against the process's open project, which tests running at the
+        // same time change)
+        app.sync_scene_manager_to_runtime();
+        app.game_runtime.run().unwrap();
+        app.game_runtime
+            .set_entity_attribute(
+                hero,
+                "animator",
+                AttributeValue::String(file.to_string_lossy().into_owned()),
+            )
+            .unwrap();
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(label_rect(&output, "Playing: idle").is_some());
+        app.game_runtime.reset();
+    }
+
     /// The editor drawn offscreen with egui-wgpu (scene view, Animation
     /// window, the game playing with the Debugger, the script editor),
     /// saved as PNG files to look at:
@@ -1824,6 +1960,64 @@ mod tests {
         image.save(dir.join("editor_animation.png")).unwrap();
         app.gui_state.show_timeline = false;
 
+        // The Animator window: the hero's states, a transition selected
+        std::fs::write(
+            project
+                .join("assets")
+                .join("animations")
+                .join("hero.animator"),
+            r#"{"start": "idle",
+                "states": [
+                    {"name": "idle", "clip": "assets/animations/hero.anim"},
+                    {"name": "run", "clip": "assets/animations/hero.anim", "speed": 2},
+                    {"name": "hurt", "clip": "assets/animations/hero.anim", "loop": false}
+                ],
+                "transitions": [
+                    {"from": "idle", "to": "run", "when": ["speed > 10"], "blend": 0.2},
+                    {"from": "run", "to": "idle", "when": ["speed <= 10"], "blend": 0.2},
+                    {"from": "*", "to": "hurt", "when": ["hurt"], "consume": true},
+                    {"from": "hurt", "to": "idle", "at_end": true}
+                ]}"#,
+        )
+        .unwrap();
+        {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            scene
+                .get_entity_mut(hero)
+                .unwrap()
+                .set_or_create_attribute(
+                    "animator",
+                    AttributeValue::String("assets/animations/hero.animator".into()),
+                )
+                .unwrap();
+        }
+        app.gui_state.commit_change();
+        app.gui_state.show_animator = true;
+        for _ in 0..3 {
+            shoot(&mut app, vec![]);
+        }
+        let (output, _) = shoot(&mut app, vec![]);
+        // A click on the run state's box: its settings show
+        let on_box = label_rect(&output, "run")
+            .expect("the run state's box")
+            .center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: on_box,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        shoot(&mut app, vec![egui::Event::PointerMoved(on_box)]);
+        shoot(&mut app, vec![press(true)]);
+        shoot(&mut app, vec![press(false)]);
+        for _ in 0..30 {
+            shoot(&mut app, vec![]);
+        }
+        let (_, image) = shoot(&mut app, vec![]);
+        image.save(dir.join("editor_animator.png")).unwrap();
+        app.gui_state.show_animator = false;
+
         // The game playing, with the Debugger's profiler
         app.gui_state.show_debugger = true;
         app.sync_scene_manager_to_runtime();
@@ -1860,7 +2054,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = EditorApp::new(&ctx);
         run_frames(&mut app, &ctx, 1280.0, 1);
-        let symbols = "🖼…▶🖊🔗✏·🗑⏸➕✖⏹×🔎🔍📄❌⛔↺°ℹ🛠🔧🔆🔄📝📖💬🎵🎮🌙⭕⟳➖⚠☀⏺⏱⏮⏭—";
+        let symbols = "🖼…▶🖊🔗✏·🗑⏸➕✖⏹×🔎🔍📄❌⛔↺°ℹ🛠🔧🔆🔄📝📖💬🎵🎮🌙⭕⟳➖⚠☀⏺⏱⏮⏭—⏶⏷";
         let missing: String = ctx.fonts_mut(|fonts| {
             symbols
                 .chars()
