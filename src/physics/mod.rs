@@ -329,6 +329,24 @@ impl PhysicsHooks for OneWayPlatforms<'_> {
     }
 }
 
+/// What moves bodies by animating their entities' `x` and `y` (see
+/// [`PhysicsEngine::drive`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Driver {
+    /// Keyframe clips
+    Clips,
+    /// Scripts' tweens
+    Tweens,
+}
+
+/// The kinematic bodies a driver set moving, and along which axes: in its
+/// last round, and so far in this one.
+#[derive(Default)]
+struct DriveRounds {
+    last: HashMap<Uuid, [bool; 2]>,
+    now: HashMap<Uuid, [bool; 2]>,
+}
+
 pub struct PhysicsEngine {
     world: PhysicsWorld,
     bodies: HashMap<Uuid, BodyInfo>,
@@ -355,6 +373,8 @@ pub struct PhysicsEngine {
     /// A fixed body without colliders at the world's origin, which joints
     /// hold bodies to the world with
     world_anchor: Option<RigidBodyHandle>,
+    /// The kinematic bodies clips and tweens move (see `drive`)
+    driven: HashMap<Driver, DriveRounds>,
 }
 
 impl Default for PhysicsEngine {
@@ -381,6 +401,7 @@ impl PhysicsEngine {
             attribute_joints: HashMap::new(),
             next_joint: 0,
             world_anchor: None,
+            driven: HashMap::new(),
         }
     }
 
@@ -827,6 +848,7 @@ impl PhysicsEngine {
         self.joints.clear();
         self.attribute_joints.clear();
         self.world_anchor = None;
+        self.driven.clear();
         self.world = new_world(
             Vector::new(DEFAULT_GRAVITY.0, DEFAULT_GRAVITY.1),
             self.time_step,
@@ -889,6 +911,87 @@ impl PhysicsEngine {
         let origin = Vector::new(x + info.half_extents.0, y + info.half_extents.1);
         if let Some(rb) = self.world.bodies.get_mut(info.body) {
             rb.set_translation(origin, true);
+        }
+    }
+
+    /// Move an entity's body where something animating the entity put it
+    /// (`x`, `y`: its top-left corner in the world), as clips and tweens do.
+    /// A kinematic body is teleported there and moves on at `velocity`
+    /// (units per second along x and y; `None` leaves an axis's as it is),
+    /// the speed it's being moved at, until the driver moves it again or
+    /// stops moving it (see [`end_drive`](Self::end_drive)): what rests on
+    /// it is carried along, and [`get_velocity`](Self::get_velocity) says
+    /// how fast it goes. A carried body (a fixed or kinematic child) goes
+    /// there during the next step, as it follows the scene. Other bodies
+    /// are teleported, as by [`set_position`](Self::set_position).
+    pub fn drive(
+        &mut self,
+        driver: Driver,
+        entity_id: Uuid,
+        (x, y): (f32, f32),
+        velocity: [Option<f32>; 2],
+    ) {
+        let Some(info) = self.bodies.get(&entity_id) else {
+            return;
+        };
+        if info.carried {
+            return;
+        }
+        let kinematic = info.kinematic;
+        self.set_position(entity_id, x, y);
+        let velocity = velocity.map(|v| v.filter(|v| v.is_finite()));
+        if !kinematic || velocity == [None, None] {
+            return;
+        }
+        if let Some(rb) = self.body_mut(entity_id) {
+            let mut linvel = rb.linvel();
+            if let Some(vx) = velocity[0] {
+                linvel.x = vx;
+            }
+            if let Some(vy) = velocity[1] {
+                linvel.y = vy;
+            }
+            rb.set_linvel(linvel, true);
+        }
+        let axes = self
+            .driven
+            .entry(driver)
+            .or_default()
+            .now
+            .entry(entity_id)
+            .or_default();
+        axes[0] |= velocity[0].is_some();
+        axes[1] |= velocity[1].is_some();
+    }
+
+    /// End a driver's round (a frame of clips, or of tweens): the
+    /// kinematic bodies it set moving in its last round but not in this one
+    /// stop, along the axes it moved them.
+    pub fn end_drive(&mut self, driver: Driver) {
+        let Some(rounds) = self.driven.get_mut(&driver) else {
+            return;
+        };
+        let now = std::mem::take(&mut rounds.now);
+        let last = std::mem::replace(&mut rounds.last, now);
+        let stopped: Vec<(Uuid, [bool; 2])> = last
+            .into_iter()
+            .filter_map(|(id, axes)| {
+                let still = rounds.last.get(&id).copied().unwrap_or_default();
+                let stop = [axes[0] && !still[0], axes[1] && !still[1]];
+                (stop != [false, false]).then_some((id, stop))
+            })
+            .collect();
+        for (id, stop) in stopped {
+            if let Some(rb) = self.body_mut(id) {
+                let mut linvel = rb.linvel();
+                if stop[0] {
+                    linvel.x = 0.0;
+                }
+                if stop[1] {
+                    linvel.y = 0.0;
+                }
+                rb.set_linvel(linvel, true);
+            }
         }
     }
 

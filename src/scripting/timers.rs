@@ -10,7 +10,7 @@ use super::instances::{InstanceKey, Runner};
 use super::{LuaScripting, parse_uuid};
 pub use crate::animation::{EASES, Ease};
 use crate::logger::LOGGER;
-use crate::physics::PhysicsEngine;
+use crate::physics::{Driver, PhysicsEngine};
 use crate::scene::{AttributeValue, SceneManager};
 use mlua::{Function as LuaFunction, Table, Value};
 use std::cell::RefCell;
@@ -202,12 +202,17 @@ impl LuaScripting {
         physics: &Rc<RefCell<PhysicsEngine>>,
     ) {
         let mut finished = Vec::new();
+        // The frame's time: kinematic bodies move on as fast as their
+        // tweens move them over the next frame, if it's as long
+        let dt = f64::from(self.frame_dt);
         {
             let mut scheduler = self.scheduler.borrow_mut();
             let mut manager = scene_manager.borrow_mut();
             let Some(scene) = manager.get_scene_mut(scene_id) else {
                 return;
             };
+            // The entities tweens move, and how fast along x and y
+            let mut driven: Vec<(Uuid, [Option<f32>; 2])> = Vec::new();
             for tween in &mut scheduler.tweens {
                 if now < tween.start_time {
                     continue;
@@ -227,7 +232,20 @@ impl LuaScripting {
                 });
                 let (t, done) = progress(now - tween.start_time, tween.duration, tween.looping);
                 let eased = tween.ease.apply(t);
+                // Where the next frame takes it: at the end of a loop that
+                // starts over, its end
+                let ahead = (dt > 0.0).then(|| {
+                    let (next, next_done) =
+                        progress(now + dt - tween.start_time, tween.duration, tween.looping);
+                    let next = if tween.looping == TweenLoop::Restart && next < t {
+                        1.0
+                    } else {
+                        next
+                    };
+                    (tween.ease.apply(next), done || next_done)
+                });
                 let mut moved = false;
+                let mut velocity = [None, None];
                 for ((name, end), start) in tween.targets.iter().zip(starts.iter()) {
                     let value = if done {
                         *end
@@ -237,6 +255,19 @@ impl LuaScripting {
                     let Some(attribute) = entity.attribute(name) else {
                         continue;
                     };
+                    let axis = match name.as_str() {
+                        "x" => Some(0),
+                        "y" => Some(1),
+                        _ => None,
+                    };
+                    if let (Some(axis), Some((next_eased, next_done))) = (axis, ahead) {
+                        let next = if next_done {
+                            *end
+                        } else {
+                            start + (end - start) * next_eased
+                        };
+                        velocity[axis] = Some(((next - value) / dt) as f32);
+                    }
                     let new_value = match attribute.value {
                         AttributeValue::Float(_) => AttributeValue::Float(value as f32),
                         AttributeValue::Integer(_) => AttributeValue::Integer(value.round() as i32),
@@ -250,15 +281,29 @@ impl LuaScripting {
                         moved |= matches!(name.as_str(), "x" | "y");
                     }
                 }
-                if moved && let Some(world) = scene.world_transform(tween.entity) {
-                    physics
-                        .borrow_mut()
-                        .set_position(tween.entity, world.x, world.y);
+                if moved || velocity != [None, None] {
+                    match driven.iter_mut().find(|(id, _)| *id == tween.entity) {
+                        Some((_, both)) => {
+                            for (axis, v) in velocity.into_iter().enumerate() {
+                                both[axis] = v.or(both[axis]);
+                            }
+                        }
+                        None => driven.push((tween.entity, velocity)),
+                    }
                 }
                 if done {
                     finished.push(tween.id);
                 }
             }
+            // Bodies go where the tweens put their entities, kinematic ones
+            // moving on as fast as the tweens move them
+            let mut physics = physics.borrow_mut();
+            for (id, velocity) in driven {
+                if let Some(world) = scene.world_transform(id) {
+                    physics.drive(Driver::Tweens, id, (world.x, world.y), velocity);
+                }
+            }
+            physics.end_drive(Driver::Tweens);
         }
         // Finished tweens go, then their on_done runs (it may tween again)
         for id in finished {

@@ -5,7 +5,7 @@ use rust_2d_game_engine::input::InputHandler;
 use rust_2d_game_engine::physics::PhysicsEngine;
 use rust_2d_game_engine::render::RenderEngine;
 use rust_2d_game_engine::runtime::{CameraMode, GameRuntime, RuntimeState};
-use rust_2d_game_engine::scene::{PhysicsProperties, SceneManager};
+use rust_2d_game_engine::scene::{AttributeValue, PhysicsProperties, SceneManager};
 use tempfile::TempPath;
 use uuid::Uuid;
 
@@ -2200,6 +2200,160 @@ fn test_tweening_a_body_moves_it() {
         .unwrap()
         .get_x();
     assert!((x - 120.0).abs() < 0.5, "the body went along: x = {}", x);
+}
+
+/// A kinematic platform 200 x 20 with its top at y = 100, and a 20 x 20
+/// box resting on it near its left end: the manager, the platform and the
+/// box.
+fn platform_scene() -> (SceneManager, Uuid, Uuid) {
+    let mut manager = SceneManager::new();
+    let scene_id = manager.create_scene("main").unwrap();
+    manager.set_active_scene(scene_id).unwrap();
+    let scene = manager.get_scene_mut(scene_id).unwrap();
+    let platform = scene.create_entity("platform").unwrap();
+    let props = PhysicsProperties {
+        is_movable: true,
+        affected_by_gravity: true,
+        ..Default::default()
+    };
+    let box_id = scene
+        .create_physical_entity("box", (20.0, 80.0, 0.0), props)
+        .unwrap();
+    for (id, (x, y), attributes) in [
+        (
+            platform,
+            (0.0, 100.0),
+            vec![
+                ("has_collision", AttributeValue::Boolean(true)),
+                ("is_kinematic", AttributeValue::Boolean(true)),
+                ("collider_width", AttributeValue::Float(200.0)),
+                ("collider_height", AttributeValue::Float(20.0)),
+            ],
+        ),
+        (
+            box_id,
+            (20.0, 80.0),
+            vec![
+                ("collider_width", AttributeValue::Float(20.0)),
+                ("collider_height", AttributeValue::Float(20.0)),
+            ],
+        ),
+    ] {
+        let entity = scene.get_entity_mut(id).unwrap();
+        entity.set_position(x, y, 0.0).unwrap();
+        for (name, value) in attributes {
+            entity.set_or_create_attribute(name, value).unwrap();
+        }
+    }
+    (manager, platform, box_id)
+}
+
+#[test]
+fn test_clips_and_tweens_carry_what_rests_on_kinematic_bodies() {
+    // Regression: clips and tweens teleported the bodies they moved, which
+    // so had no velocity: a box resting on a moving platform stayed behind,
+    // and scripts' characters couldn't ride one (get_velocity said 0)
+    let clip = common::temp_file("rust2d_clip_", ".anim");
+    std::fs::write(
+        &clip,
+        r#"{"length": 2, "looping": false,
+            "tracks": [{"attribute": "x", "keys": [{"time": 0, "value": 0}, {"time": 2, "value": 200}]}]}"#,
+    )
+    .unwrap();
+    // Both move the platform 200 to the right over 2 s, 100 a second
+    for (moved_by, start) in [
+        (
+            "a clip",
+            format!(
+                "play_clip(scene_id, entity_id, {:?})",
+                clip.to_str().unwrap()
+            ),
+        ),
+        ("a tween", "tween(entity_id, {x = 200}, 2)".to_string()),
+    ] {
+        let (mut manager, platform, box_id) = platform_scene();
+        let _script = with_script(
+            &mut manager,
+            platform,
+            &format!(
+                "function init(scene_id, entity_id) set_gravity(0, 1500) {} end",
+                start
+            ),
+        );
+        let mut runtime = runtime(manager);
+        runtime.run().unwrap();
+        let x = |runtime: &GameRuntime, id: Uuid| {
+            runtime
+                .get_scene_manager()
+                .get_active_scene()
+                .unwrap()
+                .get_entity(id)
+                .unwrap()
+                .get_x()
+        };
+        let speed = |runtime: &GameRuntime| {
+            lua_number(runtime, &format!("(get_velocity('{}'))", platform)) as f32
+        };
+        ticks(&mut runtime, 1.0);
+        assert!((x(&runtime, platform) - 100.0).abs() < 1.0, "{}", moved_by);
+        assert!(
+            (speed(&runtime) - 100.0).abs() < 1.0,
+            "moved by {}, the platform's speed: {}",
+            moved_by,
+            speed(&runtime)
+        );
+        assert!(
+            x(&runtime, box_id) - 20.0 > 80.0,
+            "moved by {}, the box rode along: x = {}",
+            moved_by,
+            x(&runtime, box_id)
+        );
+        // At its end it stops, and stays there
+        ticks(&mut runtime, 1.5);
+        assert!((x(&runtime, platform) - 200.0).abs() < 0.01, "{}", moved_by);
+        assert_eq!(speed(&runtime), 0.0, "moved by {}", moved_by);
+        ticks(&mut runtime, 0.5);
+        assert!(
+            (x(&runtime, platform) - 200.0).abs() < 0.01,
+            "moved by {}: x = {}",
+            moved_by,
+            x(&runtime, platform)
+        );
+    }
+
+    // A clip stopped halfway stops its body there
+    let (mut manager, platform, _) = platform_scene();
+    let scene_id = manager.active_scene.unwrap();
+    manager
+        .get_active_scene_mut()
+        .unwrap()
+        .get_entity_mut(platform)
+        .unwrap()
+        .set_or_create_attribute(
+            "clip",
+            AttributeValue::String(clip.to_str().unwrap().to_string()),
+        )
+        .unwrap();
+    let mut runtime = runtime(manager);
+    runtime.run().unwrap();
+    ticks(&mut runtime, 1.0);
+    lua_exec(
+        &runtime,
+        &format!("stop_clip('{}', '{}')", scene_id, platform),
+    );
+    ticks(&mut runtime, 0.5);
+    let platform_x = runtime
+        .get_scene_manager()
+        .get_active_scene()
+        .unwrap()
+        .get_entity(platform)
+        .unwrap()
+        .get_x();
+    assert!((platform_x - 100.0).abs() < 2.0, "x = {}", platform_x);
+    assert_eq!(
+        lua_number(&runtime, &format!("(get_velocity('{}'))", platform)),
+        0.0
+    );
 }
 
 #[test]

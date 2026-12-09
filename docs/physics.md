@@ -22,7 +22,7 @@ no query finds them.
 |---|---|---|---|
 | `has_gravity` / `has_collision` / `creates_gravity` | Boolean | — | An entity takes part only if it has at least one of these |
 | `is_movable` | Boolean | false | Dynamic body; otherwise fixed |
-| `is_kinematic` | Boolean | false | Kinematic body, moved only by `set_velocity`; never sleeps |
+| `is_kinematic` | Boolean | false | Kinematic body, moved only by `set_velocity`, or by clips and tweens (see [Moved by clips and tweens](#moved-by-clips-and-tweens)); never sleeps |
 | `has_gravity` | Boolean | false | Affected by global gravity and gravity fields |
 | `gravity_scale` | Float | 1.0 | Multiplier on global gravity |
 | `has_collision` | Boolean | true | Attach a collider |
@@ -84,6 +84,24 @@ graph TD
     F --> G["rapier step"]
     G --> H["Write x / y / position / rotation back"]
 ```
+
+### Moved by clips and tweens
+
+Keyframe clips and scripts' tweens move entities by their `x` and `y`, and
+move their bodies there with `drive(driver, entity, (x, y), velocity)`
+(`Driver::Clips`, `Driver::Tweens`). A **kinematic** body (moving
+platforms) is teleported there and moves on at `velocity`, the speed the
+clip or tween moves it at, worked out a frame ahead from its keys or its
+ease: during the next steps it goes where the clip or tween takes it next,
+what rests on it is carried along by friction, and `get_velocity` says how
+fast it goes, so a script's character standing on it can move along too.
+When a driver's round ends (`end_drive`, after each frame's clips and each
+frame's tweens), the kinematic bodies it set moving and no longer moves (a
+clip stopped, a tween ended or cancelled) stop, along the axes it moved
+them. A carried body follows the scene as always, reaching the new place
+during the next step. Fixed and dynamic bodies are only teleported:
+what rests on a fixed body doesn't move with it, so make a moving platform
+kinematic.
 
 ## Per-frame use
 
@@ -289,7 +307,8 @@ the scene is laid out, for the editor.
 - **World**: `set_gravity` / `get_gravity`, `set_time_step` / `get_time_step`
 - **Bodies**: `get_velocity` / `set_velocity`, `apply_force`, `apply_impulse`,
   `set_position` (teleport to a top-left corner in the world, keeps
-  velocity), `body_center` (the body's
+  velocity), `drive` / `end_drive` (moved by clips and tweens, see
+  [above](#moved-by-clips-and-tweens)), `body_center` (the body's
   position: its collider's middle, which the camera follows), `get_angular_velocity` /
   `set_angular_velocity`, `apply_torque`, `set_gravity_scale` (a body's,
   while playing: its attribute stays), `drop_through_platforms` (whether

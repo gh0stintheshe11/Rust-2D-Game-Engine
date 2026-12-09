@@ -452,6 +452,11 @@ pub struct ClipFrame {
     pub events: Vec<AnimationEvent>,
     /// Entities whose `x` or `y` moved: their physics bodies follow.
     pub moved: Vec<Uuid>,
+    /// How fast the playing clips move their entities' own `x` and `y`
+    /// (units per second of game time, over the next frame if it takes as
+    /// long as this one; `None` for an axis a clip doesn't move), for
+    /// their bodies to move along at (`PhysicsEngine::drive`).
+    pub velocities: Vec<(Uuid, [Option<f32>; 2])>,
     /// Clips that can't be read, targets missing, ...: report them once.
     pub problems: Vec<String>,
 }
@@ -586,6 +591,28 @@ pub fn advance_clips(
             });
         }
         let _ = entity.set_or_create_attribute(CLIP_TIME, AttributeValue::Float(after));
+        // Where the next frame takes the entity, if it's as long as this
+        // one: at the end of a loop, its end (not around to its start)
+        if dt > 0.0 {
+            let ahead = if after + dt * speed <= clip.length {
+                after + dt * speed
+            } else {
+                clip.length
+            };
+            let velocity = ["x", "y"].map(|axis| {
+                let track = clip
+                    .tracks
+                    .iter()
+                    .find(|track| track.target.is_empty() && track.attribute == axis)?;
+                match (track.sample(after)?, track.sample(ahead)?) {
+                    (KeyValue::Number(now), KeyValue::Number(next)) => Some((next - now) / dt),
+                    _ => None,
+                }
+            });
+            if velocity != [None, None] {
+                frame.velocities.push((id, velocity));
+            }
+        }
         let mut posed = Posed::default();
         pose_with(scene, &children, id, &clip, after, &mut posed);
         for moved in posed.moved {

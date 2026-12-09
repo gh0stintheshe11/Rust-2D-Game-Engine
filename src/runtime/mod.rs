@@ -9,7 +9,7 @@ use crate::{
     audio::AudioEngine,
     input::{GamepadBackend, GamepadEvent, InputAccess, InputActions, InputHandler},
     logger::LOGGER,
-    physics::PhysicsEngine,
+    physics::{Driver, PhysicsEngine},
     render::{Camera, GameView, RenderEngine, Transition},
     save::SaveData,
     scene::{AttributeValue, Scene, SceneManager},
@@ -512,13 +512,21 @@ impl GameRuntime {
                     &mut self.clips,
                     crate::project::ProjectManager::resolve_asset_path,
                 );
-                // Bodies go where the clips put their entities
+                // Bodies go where the clips put their entities, kinematic
+                // ones moving on as fast as the clips move them
                 let mut physics = self.physics_engine.borrow_mut();
+                let mut driven = clips.velocities;
                 for id in clips.moved {
-                    if let Some(world) = scene.world_transform(id) {
-                        physics.set_position(id, world.x, world.y);
+                    if !driven.iter().any(|(driven, _)| *driven == id) {
+                        driven.push((id, [None, None]));
                     }
                 }
+                for (id, velocity) in driven {
+                    if let Some(world) = scene.world_transform(id) {
+                        physics.drive(Driver::Clips, id, (world.x, world.y), velocity);
+                    }
+                }
+                physics.end_drive(Driver::Clips);
                 drop(physics);
                 clip_events = clips.events;
                 for problem in clips

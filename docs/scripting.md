@@ -563,7 +563,7 @@ level, outside its hooks, is an error.
 |---|---|
 | `after(seconds, fn)` | Call `fn` once, `seconds` of game time from now (at least 0: `after(0, fn)` runs it next frame). Returns an id for `cancel` |
 | `every(seconds, fn)` | Call `fn` every `seconds` (above 0) until it returns `false` or is cancelled, at most once a frame: a shorter interval runs it once a frame. An error in `fn` stops the timer. Returns an id |
-| `tween(entity_id, values, seconds [, options])` | Move attributes of an entity of the playing scene from where they are when the tween starts to `values` (e.g. `{x = 300, opacity = 0}`) over `seconds`. They must be Float or Integer attributes (Integers are rounded). Moving `x` or `y` moves the entity's physics body too. Options: `ease` (`linear`, the default, `quad_in`, `quad_out`, `quad_in_out`, `cubic_…`, `sine_…`, `back_in`, `back_out`, `elastic_out`, `bounce_out`), `delay` (seconds before it starts), `loop` (`"restart"` or `"ping_pong"`: it never ends), `on_done` (a function called when it ends). Returns an id |
+| `tween(entity_id, values, seconds [, options])` | Move attributes of an entity of the playing scene from where they are when the tween starts to `values` (e.g. `{x = 300, opacity = 0}`) over `seconds`. They must be Float or Integer attributes (Integers are rounded). Moving `x` or `y` moves the entity's physics body too; a kinematic body (a moving platform) moves at the tween's speed, so what rests on it is carried along and `get_velocity` says how fast it goes. Options: `ease` (`linear`, the default, `quad_in`, `quad_out`, `quad_in_out`, `cubic_…`, `sine_…`, `back_in`, `back_out`, `elastic_out`, `bounce_out`), `delay` (seconds before it starts), `loop` (`"restart"` or `"ping_pong"`: it never ends), `on_done` (a function called when it ends). Returns an id |
 | `cancel(id)` | Stop a timer or tween; returns whether it was still there |
 
 At most 10,000 timers and tweens wait at once (`MAX_TIMERS`); making more is
@@ -717,10 +717,10 @@ for live error reporting.
 - A list selects one row and scrolls with the wheel and keys only (no
   dragging its scrollbar); a slider is horizontal. An open dropdown's list
   goes below it, even past the bottom of the frame.
-- Tweening `x` or `y` of a physics body moves it to each new place (like
-  `set_attribute`), without a velocity: bodies resting on a tweened platform
-  aren't carried along. Two tweens of one attribute both write it, and the
-  later one wins.
+- Tweening `x` or `y` of a fixed or dynamic body moves it to each new place
+  (like `set_attribute`), without a velocity: only a kinematic body moves at
+  the tween's speed, carrying what rests on it. Two tweens of one attribute
+  both write it, and the later one wins.
 - Timers fire at most once a frame, and on the frame's time: `after(0.01,
   ...)` waits for the next frame.
 - `spawn` copies a template as it was when the game started; prefab

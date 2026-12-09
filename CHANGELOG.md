@@ -301,6 +301,11 @@ versions may contain breaking changes).
 
 ### Fixed
 
+- A kinematic body moved by a tween or a clip moves at the speed it's
+  moved, so what rests on it is carried along and `get_velocity` says how
+  fast it goes: a tweened platform left a box on it behind, and a script's
+  character had no way to ride it. It stops when the tween or the clip
+  stops moving it (`PhysicsEngine::drive`, `end_drive`).
 - The editor's symbols (▶, ✖, ...) and those in games' text show on
   systems whose fonts lack them: egui's emoji and symbol fonts are bundled.
 - The inspector shows an entity's images and sounds relative to the

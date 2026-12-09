@@ -78,7 +78,12 @@ entity there: each track's value is written into its target's attribute,
 converted to the attribute's type, the attribute made when the target
 hasn't it. A clip that loops wraps around; one that doesn't stops at its
 end. Entities whose `x` or `y` moved have their physics bodies moved there
-too, as tweens do.
+too, as tweens do; a kinematic body (`is_kinematic`: a moving platform)
+also moves at the speed the clip moves it over the next frame, so what
+rests on it is carried along and `get_velocity` tells scripts how fast it
+goes (see [physics.md](physics.md#moved-by-clips-and-tweens)). A loop's
+end moves it toward its end, not around to its start: a path a body loops
+along should end where it starts.
 
 **Events**: the events a clip passed during the frame (those at its start
 included when it starts, at most once around a loop) are sent in order to
@@ -106,9 +111,10 @@ speed, restart}])` and stop them with `stop_clip(scene_id, entity_id)` (see
 - Tracks animate attributes only (not images, scripts or tilemaps), in the
   clip's own time: a clip can't change its speed or call another.
 - Easing is per key, from a fixed set of curves: no bezier tangents.
-- Clips write physics bodies' positions like tweens: a body moved by a clip
-  isn't given a velocity, so what rests on it isn't carried along; turning
-  a body with `rotation` fights its physics.
+- A clip moves a fixed or dynamic body by teleporting it: what rests on a
+  fixed one isn't carried along (a moving platform is kinematic). Turning a
+  body with `rotation` fights its physics; a body isn't given the speed of
+  a clip moving the entity's parent, or of tracks moving a child.
 - Events and `finished` reach the entity's own scripts only.
 - Children are found by name, each frame: two children with the same name
   under one parent are ambiguous (the first is animated).
