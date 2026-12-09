@@ -246,6 +246,9 @@ pub(crate) struct Ui {
     popup: Option<(String, Area)>,
     /// The popup drawn this frame, on screen once the frame ends
     next_popup: Option<(String, Area)>,
+    /// Esc or gamepad B was pressed this frame while a popup was on
+    /// screen: it closes, and the game doesn't see the press
+    popup_dismissed: bool,
     /// Problems already reported, so a frame's mistake doesn't flood the
     /// console
     reported: HashSet<String>,
@@ -268,6 +271,7 @@ impl Ui {
     pub(crate) fn end_frame(&mut self, hud: &mut Vec<HudItem>) -> Option<String> {
         hud.append(&mut self.overlay);
         self.popup = self.next_popup.take();
+        self.popup_dismissed = false;
         let open = self.layouts.len();
         self.layouts.clear();
         if open == 0 {
@@ -283,6 +287,16 @@ impl Ui {
     /// Forget everything: a game starts.
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// Start a frame's input, before the game sees it: Esc or gamepad B
+    /// close the popup on screen, if any. Returns whether they do (the
+    /// game mustn't see them then).
+    pub(crate) fn dismiss_popup(&mut self, input: &InputHandler) -> bool {
+        self.popup_dismissed = self.popup.is_some()
+            && (input.is_key_just_pressed(Key::Escape)
+                || input.is_gamepad_just_pressed(GamepadButton::East, None));
+        self.popup_dismissed
     }
 
     /// The popup on screen, and its widget's id.
@@ -1376,6 +1390,7 @@ impl LuaScripting {
                 let list = ((x, y + height), (width, row_height * rows as f32));
                 let farthest = row_height * count.saturating_sub(rows) as f32;
                 let last = count.saturating_sub(1);
+                let dismissed = ui.popup_dismissed;
                 let state = ui.state(&id);
                 if state.open {
                     if contains(list, pointer) {
@@ -1423,7 +1438,7 @@ impl LuaScripting {
                         state.open = false;
                     } else if pressed_elsewhere
                         || clicked(&input, area, free)
-                        || input.is_key_just_pressed(Key::Escape)
+                        || dismissed
                         || (!focus.focused && focus.navigated)
                     {
                         state.open = false;

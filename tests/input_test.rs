@@ -298,6 +298,55 @@ mod gamepads {
 }
 
 #[test]
+fn test_a_withheld_key_stays_hidden_until_released() {
+    use rust_2d_game_engine::input::{GamepadButton, GamepadEvent};
+
+    let ctx = egui::Context::default();
+    let mut input = InputHandler::new();
+    let escape = Key::Escape;
+    // Withheld as it goes down: hidden while held, and as it's released
+    frame(&ctx, &mut input, vec![key(escape, true)], ALL);
+    assert_eq!(key_state(&input, escape), (true, true, false));
+    input.withhold_key(escape);
+    assert_eq!(key_state(&input, escape), (false, false, false));
+    assert_eq!(input.key_presses(escape), 0);
+    assert!(input.get_all_active_inputs().is_empty());
+    frame(&ctx, &mut input, vec![], ALL);
+    assert_eq!(key_state(&input, escape), (false, false, false));
+    frame(&ctx, &mut input, vec![key(escape, false)], ALL);
+    assert_eq!(key_state(&input, escape), (false, false, false));
+    // Then it's the game's again
+    frame(&ctx, &mut input, vec![key(escape, true)], ALL);
+    assert_eq!(key_state(&input, escape), (true, true, false));
+
+    // A gamepad button the same way
+    let b = GamepadButton::East;
+    let pad = |input: &mut InputHandler, pressed: bool| {
+        input.handle_gamepad_events([if pressed {
+            GamepadEvent::ButtonPressed {
+                gamepad: 0,
+                button: b,
+            }
+        } else {
+            GamepadEvent::ButtonReleased {
+                gamepad: 0,
+                button: b,
+            }
+        }]);
+    };
+    pad(&mut input, true);
+    assert!(input.is_gamepad_just_pressed(b, None));
+    input.withhold_gamepad_button(b);
+    assert!(!input.is_gamepad_pressed(b, None) && !input.is_gamepad_just_pressed(b, None));
+    input.handle_gamepad_events([]);
+    assert!(!input.is_gamepad_pressed(b, None));
+    pad(&mut input, false);
+    assert!(!input.is_gamepad_just_released(b, None));
+    pad(&mut input, true);
+    assert!(input.is_gamepad_just_pressed(b, None));
+}
+
+#[test]
 fn test_typing_is_kept_for_text_fields() {
     let ctx = egui::Context::default();
     let mut handler = InputHandler::new();

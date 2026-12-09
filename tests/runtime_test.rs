@@ -1712,6 +1712,91 @@ fn test_dropdowns_choose_from_a_list_over_the_others() {
 }
 
 #[test]
+fn test_esc_closing_a_dropdown_or_leaving_a_field_is_not_the_games() {
+    use rust_2d_game_engine::input::{GamepadButton, GamepadEvent};
+
+    // Regression: the Esc (or gamepad B) that closed a dropdown's list was
+    // also the game's (its "back" action closed the menu too), and the Esc
+    // that left a text field showed up as just pressed on the next frame
+    // while held. A dropdown at frame pixels (100, 50) to (300, 90), a text
+    // field at (100, 200) to (300, 240): window points are twice as far
+    let (mut runtime, _script) = ui_scene(
+        r##"
+        function update(scene_id, entity_id)
+            local state = script_state.state
+            state.size = dropdown("size", {"Small", "Medium", "Large"}, state.size,
+                100, 50, 200, 40)
+            state.name = text_field("name", 100, 200, 200, 40, {text = state.name or ""})
+            if is_key_just_pressed("Escape") then state.escapes = (state.escapes or 0) + 1 end
+            if is_key_pressed("Escape") then state.held = (state.held or 0) + 1 end
+            if is_gamepad_just_pressed("b") then state.b = (state.b or 0) + 1 end
+        end
+        "##,
+    );
+    let mut window = Window::new();
+    let open = |runtime: &GameRuntime| label_area(runtime, "Small").is_some();
+    let count = |runtime: &GameRuntime, name: &str| {
+        lua_number(runtime, &format!("script_state.state.{} or 0", name))
+    };
+    let hold_escape = |window: &mut Window, runtime: &mut GameRuntime| {
+        window.frame(runtime, vec![key(egui::Key::Escape, true)], no_widgets);
+        for _ in 0..3 {
+            window.frame(runtime, vec![], no_widgets);
+        }
+        window.frame(runtime, vec![key(egui::Key::Escape, false)], no_widgets);
+        window.frame(runtime, vec![], no_widgets);
+    };
+    window.frame(&mut runtime, vec![], no_widgets);
+
+    // Esc closes the open list, and the game never sees it, held or not
+    click_window(&mut window, &mut runtime, 400.0, 140.0);
+    assert!(open(&runtime));
+    hold_escape(&mut window, &mut runtime);
+    assert!(!open(&runtime));
+    assert_eq!(
+        (count(&runtime, "escapes"), count(&runtime, "held")),
+        (0.0, 0.0)
+    );
+    // With nothing open, Esc is the game's
+    tap_key(&mut window, &mut runtime, egui::Key::Escape);
+    assert_eq!(
+        (count(&runtime, "escapes"), count(&runtime, "held")),
+        (1.0, 1.0)
+    );
+
+    // Esc leaves a focused text field, and isn't the game's either
+    click_window(&mut window, &mut runtime, 400.0, 440.0);
+    hold_escape(&mut window, &mut runtime);
+    assert_eq!(
+        (count(&runtime, "escapes"), count(&runtime, "held")),
+        (1.0, 1.0)
+    );
+    tap_key(&mut window, &mut runtime, egui::Key::Escape);
+    assert_eq!(count(&runtime, "escapes"), 2.0);
+
+    // Gamepad B closes the list too, the game not seeing it
+    let pad = |runtime: &mut GameRuntime, window: &mut Window, pressed: bool| {
+        let button = GamepadButton::East;
+        runtime.queue_gamepad_events([if pressed {
+            GamepadEvent::ButtonPressed { gamepad: 0, button }
+        } else {
+            GamepadEvent::ButtonReleased { gamepad: 0, button }
+        }]);
+        window.frame(runtime, vec![], no_widgets);
+        window.frame(runtime, vec![], no_widgets);
+    };
+    click_window(&mut window, &mut runtime, 400.0, 140.0);
+    assert!(open(&runtime));
+    pad(&mut runtime, &mut window, true);
+    pad(&mut runtime, &mut window, false);
+    assert!(!open(&runtime));
+    assert_eq!(count(&runtime, "b"), 0.0);
+    pad(&mut runtime, &mut window, true);
+    pad(&mut runtime, &mut window, false);
+    assert_eq!(count(&runtime, "b"), 1.0);
+}
+
+#[test]
 fn test_long_dropdowns_scroll_their_list() {
     // A dropdown at frame pixels (100, 50) to (300, 90) whose list shows 3
     // of its 20 choices at a time, 40 high: from y 90 to 210

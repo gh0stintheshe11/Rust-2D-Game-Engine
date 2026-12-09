@@ -39,8 +39,18 @@ input method (`ImeEvent::Commit`: Chinese, Japanese, Korean), control
 characters left out, and a `TextEdit::Erased` per Backspace press, held
 ones repeating. A withheld keyboard types nothing. While a text field has
 the keyboard, the runtime calls `withhold_keyboard()` before the frame's
-actions are updated: keys and modifiers read as released for the game,
-and what was typed stays for the field.
+actions are updated: the modifiers read as released for the game, and so
+do the keys pressed or released, and what was typed stays for the field.
+
+**Withheld presses**: `withhold_key(key)` and
+`withhold_gamepad_button(button)` give a press to something else (the
+runtime does it for the Esc or gamepad B that closes an open dropdown's
+list, and `withhold_keyboard` for a text field's keys): every check of the
+key or button reads it as released, and the actions computed after don't
+see it, while it's held and on the frame it's released. So a key still
+held when the game gets the keyboard back (the Esc that left a text field)
+doesn't show up as a new press: the game sees the key again from its next
+press.
 
 ## Gamepads
 
@@ -138,6 +148,7 @@ spaces around them.
 - **Lifecycle**: `new`, `handle_input(&egui::InputState)`, `handle_input_with(&egui::InputState, InputAccess)`
 - **Keyboard**: `is_key_pressed`, `is_key_just_pressed`, `is_key_just_released`
 - **Typing**: `text_edits` (`TextEdit`), `withhold_keyboard`
+- **Withholding**: `withhold_key`, `withhold_gamepad_button` (see [Key types](#key-types))
 - **Mouse**: `is_mouse_button_pressed`, `is_mouse_button_just_pressed`, `is_mouse_button_just_released`, `get_mouse_pos` (window coordinates), `get_mouse_delta`, `get_scroll_delta`
 - **Game pointer**: `set_game_pointer(world, screen)`, `get_mouse_world_pos`, `get_mouse_screen_pos`, `get_mouse_press_screen_pos`, `set_game_scroll(scroll)`, `get_scroll_screen_delta`
 - **Gamepads**: `handle_gamepad_events`, `gamepad_count`, `is_gamepad_pressed`, `is_gamepad_just_pressed`, `is_gamepad_just_released`, `gamepad_axis`; `GamepadBackend::open`, `poll`

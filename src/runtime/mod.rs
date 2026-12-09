@@ -7,7 +7,7 @@
 
 use crate::{
     audio::AudioEngine,
-    input::{GamepadBackend, GamepadEvent, InputAccess, InputActions, InputHandler},
+    input::{GamepadBackend, GamepadButton, GamepadEvent, InputAccess, InputActions, InputHandler},
     logger::LOGGER,
     physics::{Driver, PhysicsEngine},
     render::{Camera, GameView, RenderEngine, Transition},
@@ -450,6 +450,15 @@ impl GameRuntime {
             .update_button_focus(&self.input_handler.borrow());
         if self.lua_scripting.text_field_has_keyboard() {
             self.input_handler.borrow_mut().withhold_keyboard();
+        }
+        // Esc and gamepad B close an open dropdown's list, and only that
+        if self
+            .lua_scripting
+            .popup_takes_back_press(&self.input_handler.borrow())
+        {
+            let mut input = self.input_handler.borrow_mut();
+            input.withhold_key(egui::Key::Escape);
+            input.withhold_gamepad_button(GamepadButton::East);
         }
         self.input_handler.borrow_mut().update_actions();
         if let Err(e) = self

@@ -707,6 +707,12 @@ impl LuaScripting {
         self.button_focus.borrow().typing()
     }
 
+    /// Whether Esc or gamepad B close an open dropdown's list this frame:
+    /// the game mustn't see them then (`InputHandler::withhold_key`).
+    pub fn popup_takes_back_press(&self, input_handler: &InputHandler) -> bool {
+        self.ui.borrow_mut().dismiss_popup(input_handler)
+    }
+
     pub fn update_button_focus(&self, input_handler: &InputHandler) {
         let ui = self.ui.borrow();
         self.button_focus

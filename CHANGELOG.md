@@ -301,6 +301,12 @@ versions may contain breaking changes).
 
 ### Fixed
 
+- The Esc (or gamepad B) that closes a dropdown's open list is the
+  dropdown's only: the game's key checks and actions saw it too, so a
+  "back" action closed the menu along with the list. Keys pressed while a
+  text field has the keyboard (the Esc that leaves it) stay withheld until
+  released, instead of showing up as new presses on the next frame
+  (`InputHandler::withhold_key`, `withhold_gamepad_button`).
 - A kinematic body moved by a tween or a clip moves at the speed it's
   moved, so what rests on it is carried along and `get_velocity` says how
   fast it goes: a tweened platform left a box on it behind, and a script's

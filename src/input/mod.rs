@@ -125,6 +125,11 @@ pub struct InputHandler {
     text_edits: Vec<TextEdit>,
     // Each key's presses this frame, held keys' repeats included
     presses: HashMap<Key, u32>,
+    // Keys and gamepad buttons withheld from the game (a text field's, the
+    // Esc that closes an open dropdown): hidden from every check while
+    // held, and on the frame they're released
+    hidden_keys: HashSet<Key>,
+    hidden_buttons: HashSet<GamepadButton>,
 }
 
 impl Default for InputHandler {
@@ -155,6 +160,8 @@ impl InputHandler {
             action_states: HashMap::new(),
             text_edits: Vec::new(),
             presses: HashMap::new(),
+            hidden_keys: HashSet::new(),
+            hidden_buttons: HashSet::new(),
         }
     }
 
@@ -177,6 +184,10 @@ impl InputHandler {
             egui::Modifiers::NONE
         };
 
+        // Withheld keys stay hidden while held, and on the frame they're
+        // released
+        let held = &self.keys_pressed;
+        self.hidden_keys.retain(|key| held.contains(key));
         let old_keys = std::mem::take(&mut self.keys_pressed);
         self.keys_just_pressed.clear();
         self.keys_just_released.clear();
@@ -273,35 +284,57 @@ impl InputHandler {
     }
 
     /// Take the keyboard away from the game for this frame, while a text
-    /// field has it: keys and modifiers read as released, and the actions
-    /// computed after don't see them. What was typed stays for the field.
+    /// field has it: the modifiers read as released, and the keys pressed
+    /// or released (see [`withhold_key`](Self::withhold_key)). What was
+    /// typed stays for the field.
     pub fn withhold_keyboard(&mut self) {
-        self.keys_pressed.clear();
-        self.keys_just_pressed.clear();
-        self.keys_just_released.clear();
+        let keys: Vec<Key> = self
+            .keys_pressed
+            .iter()
+            .chain(&self.keys_just_pressed)
+            .chain(&self.keys_just_released)
+            .copied()
+            .collect();
+        self.hidden_keys.extend(keys);
         self.modifiers = egui::Modifiers::NONE;
-        self.presses.clear();
+    }
+
+    /// Withhold a key from the game, its press taken by something else (an
+    /// open dropdown's Esc): it reads as released, and the actions computed
+    /// after don't see it, until the frame after it's released (no press
+    /// shows up when the game gets it back while it's held).
+    pub fn withhold_key(&mut self, key: Key) {
+        self.hidden_keys.insert(key);
+    }
+
+    /// Withhold a gamepad button from the game, as
+    /// [`withhold_key`](Self::withhold_key) does a key.
+    pub fn withhold_gamepad_button(&mut self, button: GamepadButton) {
+        self.hidden_buttons.insert(button);
     }
 
     /// How many times a key was pressed this frame, a held key's repeats
     /// included: what moves a slider or a list's selection while the key is
     /// held.
     pub fn key_presses(&self, key: Key) -> u32 {
+        if self.hidden_keys.contains(&key) {
+            return 0;
+        }
         self.presses.get(&key).copied().unwrap_or(0)
     }
 
     pub fn is_key_pressed(&self, key: Key) -> bool {
-        self.keys_pressed.contains(&key)
+        self.keys_pressed.contains(&key) && !self.hidden_keys.contains(&key)
     }
 
     /// True on the frame the key went down.
     pub fn is_key_just_pressed(&self, key: Key) -> bool {
-        self.keys_just_pressed.contains(&key)
+        self.keys_just_pressed.contains(&key) && !self.hidden_keys.contains(&key)
     }
 
     /// True on the frame the key went up.
     pub fn is_key_just_released(&self, key: Key) -> bool {
-        self.keys_just_released.contains(&key)
+        self.keys_just_released.contains(&key) && !self.hidden_keys.contains(&key)
     }
 
     pub fn is_mouse_button_pressed(&self, button: PointerButton) -> bool {
@@ -381,6 +414,11 @@ impl InputHandler {
     /// just pressed and just released. A pad that sends events before its
     /// `Connected` counts as connected.
     pub fn handle_gamepad_events(&mut self, events: impl IntoIterator<Item = GamepadEvent>) {
+        // Withheld buttons stay hidden while held, and on the frame they're
+        // released
+        let gamepads = &self.gamepads;
+        self.hidden_buttons
+            .retain(|button| gamepads.iter().any(|pad| pad.pressed.contains(button)));
         for gamepad in &mut self.gamepads {
             gamepad.begin_frame();
         }
@@ -436,21 +474,27 @@ impl InputHandler {
     /// Whether a button is held, on the `pad`-th gamepad (from 0, in the
     /// order they connected) or, with `None`, on any.
     pub fn is_gamepad_pressed(&self, button: GamepadButton, pad: Option<usize>) -> bool {
-        self.pads(pad)
-            .any(|gamepad| gamepad.pressed.contains(&button))
+        !self.hidden_buttons.contains(&button)
+            && self
+                .pads(pad)
+                .any(|gamepad| gamepad.pressed.contains(&button))
     }
 
     /// Whether a button went down this frame (see
     /// [`is_gamepad_pressed`](Self::is_gamepad_pressed) for `pad`).
     pub fn is_gamepad_just_pressed(&self, button: GamepadButton, pad: Option<usize>) -> bool {
-        self.pads(pad)
-            .any(|gamepad| gamepad.just_pressed.contains(&button))
+        !self.hidden_buttons.contains(&button)
+            && self
+                .pads(pad)
+                .any(|gamepad| gamepad.just_pressed.contains(&button))
     }
 
     /// Whether a button went up this frame.
     pub fn is_gamepad_just_released(&self, button: GamepadButton, pad: Option<usize>) -> bool {
-        self.pads(pad)
-            .any(|gamepad| gamepad.just_released.contains(&button))
+        !self.hidden_buttons.contains(&button)
+            && self
+                .pads(pad)
+                .any(|gamepad| gamepad.just_released.contains(&button))
     }
 
     /// An axis of the `pad`-th gamepad, past its dead zone (see
@@ -496,7 +540,12 @@ impl InputHandler {
             .iter()
             .filter(|(held, _)| *held)
             .map(|(_, name)| name.to_string())
-            .chain(self.keys_pressed.iter().map(|key| key.name().to_string()))
+            .chain(
+                self.keys_pressed
+                    .iter()
+                    .filter(|key| !self.hidden_keys.contains(key))
+                    .map(|key| key.name().to_string()),
+            )
             .chain(
                 self.mouse_buttons
                     .iter()
