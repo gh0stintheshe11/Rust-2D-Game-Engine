@@ -292,7 +292,8 @@ glass); `screen` lightens it, never past white. An unknown name is reported
 once and drawn as alpha. A particle emitter's particles blend as the
 emitter says, also after the emitter is gone.
 
-**Lights**: the camera's `ambient_light` (`"#rrggbb"`) turns lighting on.
+**Lights**: the camera's `ambient_light` (`"#rrggbb"`) turns lighting on;
+empty, it's off (a scene can have it for scripts to set).
 Everything drawn is then multiplied by a light map: the ambient color plus
 each light, a disc fading out (quadratically) from its middle. A light is
 an entity with `light_radius` above 0 (world units), `light_color` (white

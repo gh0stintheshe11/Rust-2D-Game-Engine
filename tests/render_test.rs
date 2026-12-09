@@ -926,6 +926,21 @@ fn test_the_gpu_renderer_gets_lights_and_post_effects() {
             PostEffect::Vignette { strength: 0.5 },
         ]
     );
+    // An empty ambient light is no lighting, without a complaint
+    let mut unlit = scene.clone();
+    unlit
+        .get_entity_mut(camera)
+        .unwrap()
+        .set_or_create_attribute("ambient_light", AttributeValue::String(" ".into()))
+        .unwrap();
+    assert_eq!(renderer.scene_effects(&unlit, &queue).lighting, None);
+    assert!(
+        !rust_2d_game_engine::logger::LOGGER
+            .get_console_messages()
+            .iter()
+            .any(|message| message.text.contains("ambient_light")),
+        "reported"
+    );
 
     // Painted, the scene goes to egui as a paint callback over its place
     let ctx = egui::Context::default();

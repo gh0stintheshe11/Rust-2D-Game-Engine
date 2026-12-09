@@ -1024,6 +1024,8 @@ impl RenderEngine {
         };
         let post = effects::post_effects(camera, |path| self.asset(path));
         let ambient = match camera.get_string(AMBIENT_LIGHT) {
+            // Empty: lighting is off (scripts turn it on by setting it)
+            Some(text) if text.trim().is_empty() => None,
             Some(text) => match parse_color(text) {
                 Ok(color) => Some(effects::rgb(color)),
                 Err(problem) => {

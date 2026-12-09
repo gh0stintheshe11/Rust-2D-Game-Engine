@@ -190,7 +190,8 @@ versions may contain breaking changes).
   the time), checked before the GPU sees it, errors reported with the
   file's line, and reloaded when the file changes; entities with a
   `light_radius` (`light_color`, `light_intensity`) light the scene once
-  its camera has an `ambient_light`; and the camera's `post_...`
+  its camera has an `ambient_light` (empty, lighting is off, so a scene
+  can have it for scripts to set); and the camera's `post_...`
   attributes post-process the frame: pixelate, bloom, brightness, contrast
   and saturation, a post shader of the game's (`fn post(input:
   PostInput)`), vignette. The inspector's Add Feature menu has presets for
