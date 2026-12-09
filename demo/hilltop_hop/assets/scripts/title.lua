@@ -1,7 +1,8 @@
 -- The title screen: shows the best results, kept between runs of the game
--- (save_data / load_data), plays the title music, starts the level, and
--- has the settings, kept between runs too: the music's and the sounds'
--- volumes, the night, and how many hearts a round starts with.
+-- (save_data / load_data), plays the title music, starts the level or
+-- quits, and has the settings, kept between runs too: the music's and the
+-- sounds' volumes, the night, how many hearts a round starts with, and
+-- whether the window fills the screen.
 
 local CENTER = 480
 local MUSIC = "assets/sounds/title_music.wav"
@@ -21,6 +22,14 @@ end
 function init(scene_id, entity_id)
     settings_open, last_preview = false, -1
     apply_volumes()
+    -- The window as the settings left it, once a run
+    if not script_state.state.window_set then
+        script_state.state.window_set = true
+        local fullscreen = load_data("fullscreen")
+        if fullscreen ~= nil then
+            set_fullscreen(fullscreen)
+        end
+    end
     -- Coming from the level, its music fades out as this one fades in
     play_music(MUSIC, { volume = 0.5, crossfade = 0.8 })
 end
@@ -70,6 +79,12 @@ local function settings()
     if changed then
         save_data("hearts", HEARTS[choice])
     end
+    local fullscreen
+    fullscreen, changed = checkbox("fullscreen", "Fullscreen", is_fullscreen())
+    if changed then
+        set_fullscreen(fullscreen)
+        save_data("fullscreen", fullscreen)
+    end
     ui_space(4)
     if button("Back") or is_action_just_pressed("back") then
         settings_open = false
@@ -78,7 +93,7 @@ local function settings()
 end
 
 local function title()
-    draw_rect(270, 40, 420, 340, { color = "#10182cb0", radius = 18 })
+    draw_rect(270, 40, 420, 390, { color = "#10182cb0", radius = 18 })
     draw_text("Hilltop Hop", CENTER, 58, { size = 60, color = "#ffe27a", align = "center" })
     draw_text("Collect the gems and reach the flag", CENTER, 138, { size = 24, align = "center" })
 
@@ -98,8 +113,12 @@ local function title()
     if button("Settings", CENTER - 90, 276, 180, 42, { size = 22 }) then
         settings_open = true
     end
-    draw_text("Run: arrow keys, A / D, stick or d-pad", CENTER, 332, { size = 18, color = "#dde6f5", align = "center" })
-    draw_text("Jump: Space, W, Up or gamepad A", CENTER, 352, { size = 18, color = "#dde6f5", align = "center" })
+    -- Leaves the game: an exported game's window closes
+    if button("Quit", CENTER - 90, 326, 180, 42, { size = 22 }) then
+        quit()
+    end
+    draw_text("Run: arrow keys, A / D, stick or d-pad", CENTER, 382, { size = 18, color = "#dde6f5", align = "center" })
+    draw_text("Jump: Space, W, Up or gamepad A", CENTER, 402, { size = 18, color = "#dde6f5", align = "center" })
 end
 
 function update(scene_id, entity_id)

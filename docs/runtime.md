@@ -73,6 +73,7 @@ graph TD
 | `run()` | Stopped → Playing | Activates the first scene if none is active, remembers the scenes' initial state, forgets the image sizes read so far (`scene::forget_image_sizes`, so changed images are read again), loads a fresh physics world (default gravity), starts a fresh Lua session, restores the project's input actions. Running from another state resets first |
 | `pause()` / `resume()` | Playing ⇄ Paused | Simulation and audio freeze; the scene keeps rendering |
 | script calls `end_game()` | Playing → Ended | Sounds stop and the last frame stays visible |
+| script calls `quit()` | Playing → Stopped | As `reset()`; a runtime that owns its window then closes it (see [The window](#the-window)) |
 | `reset()` | any → Stopped | Physics, render caches and audio cleared; scenes restored to their initial state |
 | `restart()` | any → Playing | `reset()` then `run()` (the player's "play again") |
 
@@ -212,6 +213,28 @@ frame's scripts start, so a paused or ended game keeps showing it.
 Collider outlines (a debugging aid) are drawn on top only after
 `set_show_colliders(true)`: exported games never show them, and the editor
 shows them while playing unless View → Collider Outlines is unchecked.
+
+## The window
+
+What scripts ask of the window (`quit`, `set_fullscreen`,
+`set_window_size`, `set_cursor`; see
+[scripting.md](scripting.md#the-window)) is applied at the end of `update`
+(`LuaScripting::apply_window`):
+
+- After `set_owns_window(true)` (the player), the game has the window to
+  itself: requests become egui viewport commands (`Fullscreen`,
+  `InnerSize`, and `Close` after `quit()`). `is_fullscreen` and
+  `get_window_size` say what a script asked for until the window changes,
+  then what it became (the player resizing it too); a size asked for while
+  fullscreen is sent once the window isn't.
+- Otherwise (the editor), `quit()` stops the game like `reset()`, the
+  window stays as it is, and scripts are told what they asked for, the
+  size being the game view's until they set one; the console says so once
+  a session.
+
+While the game plays or is paused, the cursor scripts set shows over the
+game surface whenever the game has the pointer (as for its clicks);
+`"default"` leaves the cursor to egui's widgets.
 
 ## Known limitations
 

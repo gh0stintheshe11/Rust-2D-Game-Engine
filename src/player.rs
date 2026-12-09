@@ -21,7 +21,9 @@
 //! The window opens as the project's display settings say (`project.epm`;
 //! see [`DisplaySettings`]): at the first scene's camera frame size unless
 //! they give one. The scene's default camera is scaled to fit the window.
-//! After a script calls `end_game()`, Enter or R restarts the game. Save
+//! Scripts' `quit()` closes the window, and their `set_fullscreen` and
+//! `set_window_size` change it. After a script calls `end_game()`, Enter or
+//! R restarts the game. Save
 //! data goes to the user's data folder, in a folder named after the game
 //! (the `title`).
 
@@ -83,6 +85,8 @@ fn run_in(project_dir: PathBuf, title: &str) -> eframe::Result<()> {
     );
     runtime.set_camera_mode(CameraMode::Game);
     runtime.set_gamepads(true);
+    // Scripts' quit(), set_fullscreen and set_window_size apply to it
+    runtime.set_owns_window(true);
     // Kept in the user's data folder, under the game's name
     runtime.set_save_data(SaveData::for_game(title));
 

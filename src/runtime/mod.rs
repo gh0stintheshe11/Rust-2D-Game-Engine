@@ -115,6 +115,8 @@ pub struct GameRuntime {
     // The project's input actions (see set_input_actions), which every run
     // starts from
     input_actions: InputActions,
+    // The game has the window to itself (see set_owns_window)
+    owns_window: bool,
 }
 
 impl GameRuntime {
@@ -161,6 +163,7 @@ impl GameRuntime {
             pointer_held_by_game: false,
             input_actions: InputActions::new(),
             transition: None,
+            owns_window: false,
         }
     }
 
@@ -390,6 +393,15 @@ impl GameRuntime {
         if self.state != RuntimeState::Stopped {
             self.paint(ui, viewport_rect);
         }
+        // What scripts asked of the window, and the cursor over the game
+        self.lua_scripting
+            .apply_window(ctx, viewport_rect, self.owns_window);
+        if self.state != RuntimeState::Stopped
+            && access.pointer
+            && let Some(cursor) = self.lua_scripting.game_cursor()
+        {
+            ctx.set_cursor_icon(cursor);
+        }
         ctx.request_repaint();
     }
 
@@ -573,9 +585,15 @@ impl GameRuntime {
         self.audio_engine.borrow_mut().update();
     }
 
-    /// Switch to [`Ended`](RuntimeState::Ended) if a script called
-    /// `end_game()`.
+    /// Stop the game if a script called `quit()` (an exported game's window
+    /// then closes, see [`set_owns_window`](Self::set_owns_window)), or
+    /// switch to [`Ended`](RuntimeState::Ended) if one called `end_game()`.
     fn end_if_requested(&mut self) -> bool {
+        if self.lua_scripting.quit_requested() {
+            LOGGER.info("A script called quit(): the game stopped");
+            self.reset();
+            return true;
+        }
         if !self.lua_scripting.take_game_stop_request() {
             return false;
         }
@@ -932,6 +950,16 @@ impl GameRuntime {
 
     pub fn get_scene_manager(&self) -> Ref<'_, SceneManager> {
         self.scene_manager.borrow()
+    }
+
+    /// Whether the game has the window to itself, as exported games do:
+    /// then [`update`](Self::update) applies what scripts ask of it
+    /// (`set_fullscreen`, `set_window_size`), and closes it after `quit()`.
+    /// Otherwise (the editor, by default) `quit()` only stops the game, and
+    /// the requests are only what `is_fullscreen` and `get_window_size`
+    /// say.
+    pub fn set_owns_window(&mut self, owns: bool) {
+        self.owns_window = owns;
     }
 
     /// Read the system's gamepads (off by default, so tests don't touch the

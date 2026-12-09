@@ -38,9 +38,11 @@ mod tilemap_bindings;
 mod timers;
 mod ui_bindings;
 mod widgets;
+mod window_bindings;
 
 pub use module_bindings::{DATA_FILE_FOLDER, MODULE_FOLDER};
 pub use timers::{EASES, Ease, MAX_TIMERS};
+pub use window_bindings::CURSORS;
 
 /// Fastest the game can run: `set_time_scale` takes 0 (paused) to this.
 pub const MAX_TIME_SCALE: f32 = 10.0;
@@ -175,6 +177,9 @@ pub struct LuaScripting {
     frame_dt: f32,
     // How fast game time goes by (set_time_scale): 0 pauses it
     time_scale: Rc<Cell<f32>>,
+    // What scripts ask of the game's window (quit, fullscreen, size,
+    // cursor), applied by the runtime
+    window: Rc<RefCell<window_bindings::GameWindow>>,
 }
 
 /// A scene change a script asked for with `change_scene`.
@@ -364,6 +369,7 @@ impl LuaScripting {
             breakpoints: Rc::default(),
             clock: Rc::new(Cell::new(0.0)),
             scheduler: Rc::new(RefCell::new(timers::Scheduler::default())),
+            window: Rc::default(),
         }
     }
 
@@ -474,6 +480,7 @@ impl LuaScripting {
         self.physics_engine = Some(Rc::clone(&physics_engine));
         self.game_stop_requested.set(false);
         self.scene_change_request.set(None);
+        *self.window.borrow_mut() = window_bindings::GameWindow::default();
 
         let globals = self.lua.globals();
         globals.set("accumulated_time", 0.0)?;
@@ -532,6 +539,7 @@ impl LuaScripting {
         self.register_script_bindings(&scene_manager)?;
         self.register_entity_bindings(&scene_manager, &physics_engine)?;
         self.register_module_bindings()?;
+        self.register_window_bindings()?;
 
         LOGGER.info("Lua scripting session started");
         Ok(())
@@ -637,6 +645,26 @@ impl LuaScripting {
     /// last call. Clears the flag.
     pub fn take_game_stop_request(&self) -> bool {
         self.game_stop_requested.replace(false)
+    }
+
+    /// Whether a script called `quit()` this session.
+    pub fn quit_requested(&self) -> bool {
+        self.window.borrow().quit_requested()
+    }
+
+    /// Apply what scripts asked of the window since the last call
+    /// (fullscreen, its size, closing it after `quit()`): to the window
+    /// through `ctx` if the game has it to itself (`owned`), else only to
+    /// what `is_fullscreen` and `get_window_size` say. `area` is where the
+    /// game is drawn: the window's size, or in the editor its view's.
+    pub fn apply_window(&self, ctx: &egui::Context, area: egui::Rect, owned: bool) {
+        self.window.borrow_mut().apply(ctx, area, owned);
+    }
+
+    /// The mouse cursor scripts want over the game (`set_cursor`), unless
+    /// it's the default one.
+    pub fn game_cursor(&self) -> Option<egui::CursorIcon> {
+        self.window.borrow().cursor()
     }
 
     /// The scene change a script asked for with `change_scene` since the

@@ -433,7 +433,7 @@ function update(scene_id, entity_id)
         change_scene("level 1")
     end
     if button("Quit", 540, 390, 200, 60) then
-        end_game()
+        quit()
     end
 end
 ```
@@ -570,7 +570,7 @@ Attributes:
 | `update_entity_attribute_bool(scene_id, entity_id, name, value)` | Sets a Boolean attribute |
 
 Game flow: `end_game()` ends the game; the runtime freezes on the current frame
-in the `Ended` state.
+in the `Ended` state. `quit()` leaves it (see [The window](#the-window)).
 
 Modules and data files (see [Modules and data files](#modules-and-data-files)):
 
@@ -629,6 +629,39 @@ function update(scene_id, entity_id)
     end
 end
 ```
+
+## The window
+
+A game's menus quit it and change its window:
+
+```lua
+-- A settings screen
+if button(is_fullscreen() and "Windowed" or "Fullscreen", 540, 300, 200, 50) then
+    set_fullscreen(not is_fullscreen())
+end
+if button("Quit", 540, 370, 200, 50) then
+    quit()
+end
+```
+
+| Function | Notes |
+|---|---|
+| `quit()` | Leaves the game once the current pass of hooks finishes (like `end_game`): an exported game's window closes; in the editor, the game stops, as with Reset |
+| `set_fullscreen(on)` | An exported game's window fills the screen, or stops filling it |
+| `is_fullscreen()` | Whether it does, or will as asked |
+| `set_window_size(width, height)` | The window's size when it isn't fullscreen, in the screen's points (its pixels at 100% scaling), rounded: 64 to 8192 a side, else an error. Asked while fullscreen, it applies once the window isn't |
+| `get_window_size()` | `width, height` of the window, or what was asked for |
+| `set_cursor(name)` | The mouse cursor over the game: `"default"`, `"none"` (hidden: draw your own at `get_mouse_screen_position()`), `"pointer"`, `"crosshair"`, `"text"`, `"grab"`, `"grabbing"`, `"move"`, `"not_allowed"`, `"wait"`, `"help"` (`CURSORS`). Back to the default when the game starts again |
+
+The window changes from the next frame, and may take a few more; until it
+has, scripts are told what they asked for. In the editor the game is drawn
+in a view of the editor's window, which stays as it is: `set_fullscreen`
+and `set_window_size` only change what `is_fullscreen` and
+`get_window_size` say (the console says so once), so a settings menu can be
+tried there; `get_window_size()` gives the view's size until a script sets
+one. Window settings aren't kept between runs: save them with `save_data`
+and apply them in the first scene's `init`. The game is scaled to fit the
+window (see [runtime.md](runtime.md#painting-and-cameras)).
 
 ## Timers and tweens
 

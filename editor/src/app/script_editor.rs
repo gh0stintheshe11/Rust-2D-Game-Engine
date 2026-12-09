@@ -790,6 +790,36 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
         )],
     ),
     (
+        "Window",
+        &[
+            (
+                "set_fullscreen",
+                "set_fullscreen(not is_fullscreen())",
+                "An exported game's window fills the screen, or not (a settings menu); the editor's window stays as it is",
+            ),
+            (
+                "is_fullscreen",
+                "is_fullscreen()",
+                "Whether the window fills the screen, or will as asked",
+            ),
+            (
+                "set_window_size",
+                "set_window_size(1280, 720)",
+                "The window's size when it isn't fullscreen, 64 to 8192 a side",
+            ),
+            (
+                "get_window_size",
+                "local width, height = get_window_size()",
+                "The window's size (in the editor, the game view's, or what was asked)",
+            ),
+            (
+                "set_cursor",
+                "set_cursor(\"crosshair\")",
+                "The mouse cursor over the game: default, none (hidden: draw your own), pointer, crosshair, text, grab, grabbing, move, not_allowed, wait, help",
+            ),
+        ],
+    ),
+    (
         "Modules and data",
         &[
             (
@@ -816,6 +846,11 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
                 "end_game",
                 "end_game()",
                 "Game over: freezes on this frame; only Reset exits",
+            ),
+            (
+                "quit",
+                "quit()",
+                "Leave the game (a Quit button): an exported game's window closes; here, the game stops",
             ),
             (
                 "set_time_scale",

@@ -9,7 +9,7 @@ use rust_2d_game_engine::physics::PhysicsEngine;
 use rust_2d_game_engine::project::ProjectManager;
 use rust_2d_game_engine::render::offscreen::Offscreen;
 use rust_2d_game_engine::render::{HudItem, RenderEngine};
-use rust_2d_game_engine::runtime::GameRuntime;
+use rust_2d_game_engine::runtime::{GameRuntime, RuntimeState};
 use rust_2d_game_engine::save::SaveData;
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -919,6 +919,32 @@ fn test_the_settings_are_kept_and_used() {
 }
 
 #[test]
+fn test_the_title_screen_quits_and_the_settings_fill_the_screen() {
+    let mut game = Game::new();
+    // In the settings, under the hearts' list: Fullscreen, kept for the
+    // next runs (here, as in the editor, the window only says it is)
+    game.tap(egui::Key::ArrowDown);
+    game.tap(egui::Key::Enter);
+    for _ in 0..4 {
+        game.tap(egui::Key::ArrowDown);
+    }
+    game.tap(egui::Key::Enter);
+    let (fullscreen, kept): (bool, bool) =
+        game.lua("return is_fullscreen(), load_data('fullscreen')");
+    assert!(fullscreen && kept);
+
+    // On the title screen, Quit is under Settings: the game stops (an
+    // exported game's window closes)
+    game.tap(egui::Key::Escape);
+    assert!(game.labels().contains(&"Quit".to_string()));
+    game.tap(egui::Key::ArrowDown);
+    game.tap(egui::Key::ArrowDown);
+    game.tap(egui::Key::Enter);
+    assert_eq!(game.runtime.get_state(), RuntimeState::Stopped);
+    assert!(script_errors().is_empty(), "{:?}", script_errors());
+}
+
+#[test]
 fn test_the_platform_carries_the_player_over_the_pit() {
     let mut game = Game::new();
     game.start_level();
@@ -1029,15 +1055,17 @@ fn screenshots() {
     let mut game = Game::drawn(offscreen);
     game.frames(30);
     game.save(&dir, "hilltop_title");
-    // The settings, the hearts' list open
+    // The settings, then with the hearts' list open
     game.tap(egui::Key::ArrowDown);
     game.tap(egui::Key::Enter);
+    game.frames(2);
+    game.save(&dir, "hilltop_settings");
     for _ in 0..3 {
         game.tap(egui::Key::ArrowDown);
     }
     game.tap(egui::Key::Enter);
     game.frames(2);
-    game.save(&dir, "hilltop_settings");
+    game.save(&dir, "hilltop_settings_list");
     game.tap(egui::Key::Escape);
     game.tap(egui::Key::Escape);
     game.tap(egui::Key::Enter);
