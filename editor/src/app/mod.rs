@@ -1637,6 +1637,31 @@ mod tests {
         );
         // The viewport shows the hero at the playhead
         assert!(app.timeline.preview(&app.gui_state).is_some());
+
+        // A longer clip's ruler has each whole second (regression: the
+        // ticks' time was added up, and missed 3 and 4)
+        std::fs::write(
+            project.join("assets").join("animations").join("long.anim"),
+            r#"{"length": 4, "tracks": [], "events": []}"#,
+        )
+        .unwrap();
+        scene(&mut app, scene_id)
+            .get_entity_mut(hero)
+            .unwrap()
+            .set_or_create_attribute(
+                "clip",
+                AttributeValue::String("assets/animations/long.anim".into()),
+            )
+            .unwrap();
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        for second in ["0.0", "1.0", "2.0", "3.0", "4.0"] {
+            assert!(
+                label_rect(&output, second).is_some(),
+                "{} on the ruler",
+                second
+            );
+        }
     }
 
     /// The editor drawn offscreen with egui-wgpu (scene view, Animation

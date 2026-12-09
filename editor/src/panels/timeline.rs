@@ -460,9 +460,11 @@ impl Timeline {
         }
         painter.rect_filled(ruler_lane, 2.0, visuals.faint_bg_color);
         let step: f32 = if length > 10.0 { 1.0 } else { 0.1 };
-        let mut tick: f32 = 0.0;
-        while tick <= length + 1e-4 {
-            let whole = (tick / (step * 10.0)).fract().abs() < 1e-3 || step >= 1.0;
+        // Counted, not added up: sums of 0.1 miss the whole seconds
+        let ticks = (length / step + 1e-3).floor() as u32;
+        for count in 0..=ticks {
+            let tick = count as f32 * step;
+            let whole = count % 10 == 0 || step >= 1.0;
             let x = x_of(tick);
             let top = if whole {
                 ruler.top() + 4.0
@@ -488,7 +490,6 @@ impl Timeline {
                     visuals.text_color(),
                 );
             }
-            tick += step;
         }
         painter.text(
             egui::pos2(rect.left() + 4.0, ruler.center().y),
