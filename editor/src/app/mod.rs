@@ -1639,6 +1639,195 @@ mod tests {
         assert!(app.timeline.preview(&app.gui_state).is_some());
     }
 
+    /// The editor drawn offscreen with egui-wgpu (scene view, Animation
+    /// window, the game playing with the Debugger, the script editor),
+    /// saved as PNG files to look at:
+    /// `SCREENSHOT_DIR=... cargo test -p rust-2d-game-editor screenshots -- --ignored`.
+    /// Needs a GPU (a software one does).
+    #[test]
+    #[ignore = "draws screenshots on a GPU, run by hand"]
+    fn screenshots() {
+        use rust_2d_game_engine::render::offscreen::Offscreen;
+
+        let Some(dir) = std::env::var_os("SCREENSHOT_DIR").map(PathBuf::from) else {
+            eprintln!("Set SCREENSHOT_DIR to where the screenshots go");
+            return;
+        };
+        let Some(mut offscreen) = Offscreen::new() else {
+            eprintln!("No GPU adapter");
+            return;
+        };
+        // Every frame is drawn, from the first: each one's textures build
+        // on the last's
+        fn draw(
+            offscreen: &mut Offscreen,
+            ctx: &egui::Context,
+            app: &mut EditorApp,
+            events: Vec<egui::Event>,
+        ) -> (egui::FullOutput, image::RgbaImage) {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 720.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.frame(ui));
+            let image = offscreen.draw(ctx, output.clone(), [1280, 720]);
+            // (Taken in by the drawing, through its copy)
+            output.textures_delta.clear();
+            (output, image)
+        }
+        fn click(
+            offscreen: &mut Offscreen,
+            ctx: &egui::Context,
+            app: &mut EditorApp,
+            output: &egui::FullOutput,
+            text: &str,
+        ) -> egui::FullOutput {
+            let pos = label_rect(output, text)
+                .unwrap_or_else(|| panic!("no label {:?} on screen", text))
+                .center();
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            draw(offscreen, ctx, app, vec![egui::Event::PointerMoved(pos)]);
+            draw(offscreen, ctx, app, vec![press(true)]);
+            draw(offscreen, ctx, app, vec![press(false)]);
+            draw(offscreen, ctx, app, vec![]).0
+        }
+        let ctx = egui::Context::default();
+        let mut app = EditorApp::new(&ctx);
+        app.set_gpu(Some(offscreen.target()));
+        let mut shoot =
+            |app: &mut EditorApp, events: Vec<egui::Event>| draw(&mut offscreen, &ctx, app, events);
+        shoot(&mut app, vec![]);
+        let _guard = tempfile::Builder::new()
+            .prefix("rust2d_screenshots_")
+            .tempdir()
+            .unwrap();
+        let project = _guard.path().join("demo");
+        let loaded = crate::project::create_project(&project).expect("create project");
+        app.gui_state.open_project(loaded);
+        shoot(&mut app, vec![]);
+
+        // A lit scene: boxes, a lamp, a glow, the camera's ambient light
+        let images = project.join("assets").join("images");
+        let paint = |name: &str, color: [u8; 4]| {
+            let path = images.join(format!("{}.png", name));
+            image::RgbaImage::from_fn(32, 32, |x, y| {
+                let edge = x == 0 || y == 0 || x == 31 || y == 31;
+                image::Rgba(if edge { [255, 255, 255, 255] } else { color })
+            })
+            .save(&path)
+            .unwrap();
+            path
+        };
+        let (scene_id, hero) = {
+            let manager = app.gui_state.scene_manager.as_mut().unwrap();
+            let scene_id = manager.active_scene.unwrap();
+            let scene = manager.get_scene_mut(scene_id).unwrap();
+            let camera = scene.default_camera.unwrap();
+            scene
+                .get_entity_mut(camera)
+                .unwrap()
+                .set_or_create_attribute("ambient_light", AttributeValue::String("#303848".into()))
+                .unwrap();
+            let mut place = |name: &str, color: [u8; 4], at: (f32, f32)| {
+                let id = scene.create_entity(name).unwrap();
+                let entity = scene.get_entity_mut(id).unwrap();
+                entity.add_image(paint(name, color)).unwrap();
+                entity.set_position(at.0, at.1, 0.0).unwrap();
+                entity
+                    .set_or_create_attribute("scale", AttributeValue::Vector2(3.0, 3.0))
+                    .unwrap();
+                id
+            };
+            let hero = place("hero", [70, 130, 220, 255], (300.0, 300.0));
+            place("crate", [160, 110, 60, 255], (520.0, 330.0));
+            let lamp = place("lamp", [250, 220, 120, 255], (420.0, 180.0));
+            let glow = place("glow", [255, 140, 40, 255], (640.0, 220.0));
+            for (id, name, value) in [
+                (lamp, "light_radius", AttributeValue::Float(260.0)),
+                (
+                    lamp,
+                    "light_color",
+                    AttributeValue::String("#ffe0a0".into()),
+                ),
+                (glow, "blend", AttributeValue::String("add".into())),
+                (glow, "light_radius", AttributeValue::Float(140.0)),
+                (
+                    glow,
+                    "light_color",
+                    AttributeValue::String("#ff8040".into()),
+                ),
+                (hero, "rotation", AttributeValue::Float(0.0)),
+            ] {
+                scene
+                    .get_entity_mut(id)
+                    .unwrap()
+                    .set_or_create_attribute(name, value)
+                    .unwrap();
+            }
+            (scene_id, hero)
+        };
+        app.gui_state.commit_change();
+        app.gui_state.select_entity(scene_id, hero);
+        for _ in 0..3 {
+            shoot(&mut app, vec![]);
+        }
+        let (_, image) = shoot(&mut app, vec![]);
+        image.save(dir.join("editor_scene.png")).unwrap();
+
+        // The Animation window: a clip for the hero, a key of its turn
+        app.gui_state.show_timeline = true;
+        shoot(&mut app, vec![]);
+        let (output, _) = shoot(&mut app, vec![]);
+        let output = click(&mut offscreen, &ctx, &mut app, &output, "New Clip");
+        click(&mut offscreen, &ctx, &mut app, &output, "Add Track");
+        let mut shoot =
+            |app: &mut EditorApp, events: Vec<egui::Event>| draw(&mut offscreen, &ctx, app, events);
+        app.timeline.time = 0.5;
+        for _ in 0..3 {
+            shoot(&mut app, vec![]);
+        }
+        let (_, image) = shoot(&mut app, vec![]);
+        image.save(dir.join("editor_animation.png")).unwrap();
+        app.gui_state.show_timeline = false;
+
+        // The game playing, with the Debugger's profiler
+        app.gui_state.show_debugger = true;
+        app.sync_scene_manager_to_runtime();
+        app.game_runtime.run().unwrap();
+        for _ in 0..30 {
+            shoot(&mut app, vec![]);
+        }
+        let (_, image) = shoot(&mut app, vec![]);
+        image.save(dir.join("editor_playing.png")).unwrap();
+        app.game_runtime.reset();
+        app.gui_state.show_debugger = false;
+
+        // The script editor, a breakpoint on line 2
+        let script = project.join("assets").join("scripts").join("hero.lua");
+        std::fs::write(
+            &script,
+            "function update(scene_id, entity_id)\n    local x = get_attribute(scene_id, entity_id, \"x\")\n    set_attribute(scene_id, entity_id, \"x\", x + 1)\nend\n",
+        )
+        .unwrap();
+        app.open_script(script.clone());
+        app.gui_state.breakpoints.insert((script, 2));
+        for _ in 0..3 {
+            shoot(&mut app, vec![]);
+        }
+        let (_, image) = shoot(&mut app, vec![]);
+        image.save(dir.join("editor_script.png")).unwrap();
+        eprintln!("Screenshots in {} ({})", dir.display(), offscreen.adapter);
+    }
+
     #[test]
     fn test_presets_context_and_grid_menus() {
         let (_guard, ctx, mut app, _project) = app_with_project();

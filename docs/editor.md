@@ -373,7 +373,11 @@ the window is closed while minimized.
 
 `app/mod.rs` has headless tests that run the whole editor UI through
 `egui::Context::run_ui` with a real project, catching panics in panels without
-a window.
+a window. Its `screenshots` test, run by hand (`SCREENSHOT_DIR=<dir> cargo
+test -p rust-2d-game-editor screenshots -- --ignored`), draws the editor
+through egui-wgpu on whatever GPU wgpu finds (`render::offscreen`; a
+software one does) and saves the scene view, the Animation window, the
+game playing with the Debugger, and the script editor there as PNG files.
 
 ## Known limitations
 

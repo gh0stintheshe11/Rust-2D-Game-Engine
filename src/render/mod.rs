@@ -23,6 +23,7 @@ mod effects;
 mod fonts;
 mod gpu;
 mod hud;
+pub mod offscreen;
 mod particles;
 pub mod shaders;
 mod text;

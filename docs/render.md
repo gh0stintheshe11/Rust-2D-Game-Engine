@@ -16,6 +16,7 @@ editor's viewport and the runtime both paint this way.
 | `Camera` | `position` = world point at the viewport's top-left, `zoom` = screen pixels per world unit; `world_to_screen` and its inverse `screen_to_world` |
 | `RenderEngine` | Owns a `Camera`, the viewport size, and caches of decoded images and GPU textures keyed by file path (`path_to_uuid`); `get_grid_lines` draws the editor grid, whose cell size `set_grid_size` sets (`DEFAULT_GRID_SIZE`, 32) |
 | `RenderQueueEntry` | One sprite: entity, texture, screen position and size (`screen_rect`), texture rectangle, tint, rotation (radians), z, `blend` mode and `shader`; or a tilemap's or emitter's textured `quads` |
+| `offscreen::Offscreen` | Draws egui frames without a window, through egui-wgpu as eframe does, into images (see [Offscreen frames](#offscreen-frames)) |
 | `paint_scene(painter, SceneDraw)` | Paints a render queue where the scene shows (`clip`), with the GPU renderer when `set_gpu` gave one, else with `paint_sprites`; `scene_effects(scene, queue)` gives the lighting and post-processing it draws |
 | `paint_sprites` | Paints queue entries in order as few meshes as possible: consecutive entries with the same texture share one mesh, which egui draws in one call; additive sprites lose their opacity (premultiplied, they only add), the other blend modes draw as alpha |
 | `paint_sprite` | Paints a single textured rect, rotated around its center if needed |
@@ -361,6 +362,22 @@ reported instead of panicking.
 `FRAME_BENCH_GPU=1 cargo bench --bench frame` measures the GPU renderer's
 CPU side (building its frame) instead of the egui painter's: 2000 sprites
 take about 0.19 ms either way, 2000 particles 0.18 ms instead of 0.29.
+
+## Offscreen frames
+
+`offscreen::Offscreen` draws egui frames without a window, the way eframe
+draws them into one: egui-wgpu takes in the frame's textures, tessellates
+its shapes and draws them, the GPU renderer's paint callbacks included,
+into an `Rgba8Unorm` texture that's read back as an image. `Offscreen::new`
+takes the first GPU wgpu finds (a software one, like llvmpipe, does) and is
+`None` without one; render engines drawing into its frames are given
+`target()` (`set_gpu`). Tests see with it what games and the editor look
+like through the real drawing path: `tests/offscreen_test.rs` checks a
+game's pixels (blending, lighting, a script's HUD over the scene), and
+with `SCREENSHOT_DIR` set saves its frames there as PNG files, as the
+editor's `screenshots` test (run by hand: `cargo test -p
+rust-2d-game-editor screenshots -- --ignored`) does with the editor's
+windows.
 
 ## Pixel art
 

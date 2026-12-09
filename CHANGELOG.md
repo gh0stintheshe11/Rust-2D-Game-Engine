@@ -223,6 +223,11 @@ versions may contain breaking changes).
   `set_script_profiling`, `set_breakpoints`, `breakpoint`, `step` and
   `set_entity_attribute` are the engine's side; profiling the frame costs
   nothing measurable.
+- `render::offscreen::Offscreen` draws egui frames without a window,
+  through egui-wgpu the way eframe draws them (the GPU renderer included),
+  into images, on any GPU wgpu finds, software ones too. Tests check a
+  game's pixels through it, and save frames of games and of the editor as
+  PNG files when `SCREENSHOT_DIR` is set.
 
 ### Changed
 

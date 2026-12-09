@@ -502,7 +502,7 @@ impl CallbackTrait for FrameCallback {
 }
 
 /// The value of a future that's ready at once (wgpu's on native backends).
-fn ready<F: std::future::Future>(future: F) -> Option<F::Output> {
+pub(super) fn ready<F: std::future::Future>(future: F) -> Option<F::Output> {
     let mut future = std::pin::pin!(future);
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     match future.as_mut().poll(&mut context) {
