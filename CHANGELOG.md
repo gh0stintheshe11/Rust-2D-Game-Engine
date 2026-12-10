@@ -23,6 +23,11 @@ versions may contain breaking changes).
   `get_window_size` change and read its window, and `set_cursor` picks the
   mouse cursor over the game, or hides it. In the editor, the window
   requests are only what scripts are told, so settings menus can be tried.
+- New scripts, data files and folders from the editor's file browser:
+  ➕ in its header makes them where they usually go (`assets/scripts`,
+  `assets/data`), a folder's right-click menu in that folder. A script
+  starts from a template with `init` and `update`, a data file as an empty
+  JSON object, and either opens in the script editor.
 - Shadows: an entity or tilemap with `casts_shadow` (the inspector's
   Shadow caster preset) blocks the 2D lights. It's lit itself, and its
   shadow falls behind it: a crate's behind its rectangle, the ground's

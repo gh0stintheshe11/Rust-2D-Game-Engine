@@ -1,3 +1,4 @@
+use crate::project::{NewFileKind, create_new};
 use crate::state::{GuiState, SelectedItem};
 use eframe::egui;
 use rust_2d_game_engine::logger::LOGGER;
@@ -32,6 +33,21 @@ pub struct FileSystem {
     last_scan: Option<Instant>,
     // File deletion awaiting confirmation
     pending_delete: Option<PathBuf>,
+    // A new file or folder being named
+    pending_new: Option<NewFileDialog>,
+}
+
+/// A new script, data file or folder being named (see
+/// [`FileSystem::show_new_dialog`]).
+struct NewFileDialog {
+    kind: NewFileKind,
+    /// Where it goes
+    folder: PathBuf,
+    name: String,
+    /// Why the name was refused
+    error: String,
+    /// Whether the name field has had the keyboard
+    focused: bool,
 }
 
 impl Default for FileSystem {
@@ -50,6 +66,35 @@ impl FileSystem {
             cached_root: PathBuf::new(),
             last_scan: None,
             pending_delete: None,
+            pending_new: None,
+        }
+    }
+
+    /// Ask for the name of a new file or folder of `kind` in `folder`.
+    fn start_new(&mut self, kind: NewFileKind, folder: PathBuf) {
+        self.pending_new = Some(NewFileDialog {
+            kind,
+            folder,
+            name: String::new(),
+            error: String::new(),
+            focused: false,
+        });
+    }
+
+    /// The items making a new file or folder in `folder` (each kind's
+    /// default folder with `None`), for a menu.
+    fn new_file_items(&mut self, ui: &mut egui::Ui, folder: Option<&Path>, project: &Path) {
+        for kind in NewFileKind::ALL {
+            let target = folder.map_or_else(|| kind.default_folder(project), Path::to_path_buf);
+            let place = crate::project::relative(&target, project).unwrap_or_default();
+            if ui
+                .button(kind.label())
+                .on_hover_text(format!("In {}/", place))
+                .clicked()
+            {
+                self.start_new(kind, target);
+                ui.close();
+            }
         }
     }
 
@@ -83,6 +128,14 @@ impl FileSystem {
             ui.horizontal(|ui| {
                 ui.heading("Files");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if gui_state.project_open {
+                        let project = gui_state.project_path.clone();
+                        ui.menu_button("➕", |ui| {
+                            self.new_file_items(ui, None, Path::new(&project));
+                        })
+                        .response
+                        .on_hover_text("New script, data file or folder");
+                    }
                     if ui.button("🔍").clicked() {
                         self.show_search = !self.show_search;
                         if !self.show_search {
@@ -146,6 +199,7 @@ impl FileSystem {
 
         // Modal confirmation for deletions
         self.show_delete_confirmation(ctx, gui_state);
+        self.show_new_dialog(ctx, gui_state);
     }
 
     /// (Re)build the cached tree when the project changed, the cache was
@@ -224,11 +278,16 @@ impl FileSystem {
 
         for child in &node.children {
             if child.is_dir {
-                egui::CollapsingHeader::new(child.name.clone())
+                let response = egui::CollapsingHeader::new(child.name.clone())
                     .default_open(true)
                     .show(ui, |ui| {
                         self.render_children(ui, child, depth + 1, gui_state);
                     });
+                // A new file or folder in it
+                let project = gui_state.project_path.clone();
+                response.header_response.context_menu(|ui| {
+                    self.new_file_items(ui, Some(&child.path), Path::new(&project));
+                });
             } else {
                 // Apply search filter to files only
                 if is_filtering && !child.name.to_lowercase().contains(&search_query) {
@@ -274,6 +333,77 @@ impl FileSystem {
                 }
             });
         });
+    }
+
+    /// The window naming a new file or folder: made from its template
+    /// when the name is good, then selected, and a script or data file
+    /// opened in the script editor.
+    fn show_new_dialog(&mut self, ctx: &egui::Context, gui_state: &mut GuiState) {
+        let Some(dialog) = &mut self.pending_new else {
+            return;
+        };
+        let project = PathBuf::from(&gui_state.project_path);
+        let place = crate::project::relative(&dialog.folder, &project).unwrap_or_default();
+        let (mut create, mut close) = (false, false);
+        egui::Window::new(dialog.kind.label().trim_end_matches('…'))
+            .collapsible(false)
+            .resizable(false)
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label(format!("A new {} in {}/:", dialog.kind.noun(), place));
+                let hint = match dialog.kind {
+                    NewFileKind::Script => "enemy",
+                    NewFileKind::DataFile => "levels",
+                    NewFileKind::Folder => "enemies",
+                };
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut dialog.name)
+                        .hint_text(hint)
+                        .desired_width(240.0),
+                );
+                if !dialog.focused {
+                    field.request_focus();
+                    dialog.focused = true;
+                }
+                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    create = true;
+                }
+                if !dialog.error.is_empty() {
+                    ui.colored_label(egui::Color32::RED, &dialog.error);
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Create").clicked() {
+                        create = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            close = true;
+        }
+        if create {
+            match create_new(dialog.kind, &dialog.folder, &dialog.name) {
+                Ok(path) => {
+                    let shown = crate::project::relative(&path, &project).unwrap_or_default();
+                    LOGGER.info(format!("Created {}", shown));
+                    if dialog.kind != NewFileKind::Folder {
+                        self.selected_file = Some(path.clone());
+                        gui_state.selected_item = SelectedItem::File(path.clone());
+                        gui_state.open_script_request = Some(path);
+                    }
+                    self.refresh();
+                    close = true;
+                }
+                Err(error) => dialog.error = error,
+            }
+        }
+        if close {
+            self.pending_new = None;
+        }
     }
 
     /// Modal confirmation for a pending file deletion.

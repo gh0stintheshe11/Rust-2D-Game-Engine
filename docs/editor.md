@@ -15,7 +15,7 @@ tab) or the **script editor** (Editor tab).
 | Console | `app/console.rs` | Log view with level filter, Debug tab (cargo's output when the player is built), Clear |
 | Exit | `app/exit.rs` | Close interception and the unsaved-changes prompt |
 | Scene hierarchy | `panels/hierarchy/` | Scene/entity tree (an entity's images, sounds and scripts beneath it, then the entities under it; a script opens on click; Ctrl+click selects several), dragging entities under others, create/rename/delete popups, asset attach/detach (an entity runs each of its scripts, in order) |
-| File browser | `panels/files.rs` | Project tree (rescanned every 2 s, ⟳ to refresh), file selection/deletion, assets dragged from it (`DraggedAsset`) |
+| File browser | `panels/files.rs` | Project tree (rescanned every 2 s, ⟳ to refresh), new scripts, data files and folders (➕, or a folder's right-click menu; `project/new_file.rs`), file selection/deletion, assets dragged from it (`DraggedAsset`) |
 | Inspector | `panels/inspector.rs` | An entity's Visible and Active switches and tags, attributes (edit/add/delete), file previews, snippet insertion |
 | Input actions | `panels/input_actions.rs` | The project's input actions and their bindings (Project → Input Actions) |
 | Display settings | `panels/display_settings.rs` | The game's window size, resizable, fullscreen, icon and pixel art (Project → Display Settings) |
@@ -394,6 +394,19 @@ machine (its `animator` attribute's file; see
   plays, the window says which state the entity is in, and its box is
   lit.
 
+## New files
+
+The file browser makes new files and folders (`project::create_new`):
+➕ in its header offers New Script…, New Data File… and New Folder…, in
+`assets/scripts`, `assets/data` and `assets`; a folder's right-click menu
+offers them in that folder. A window asks for the name: the extension
+(`.lua`, `.json`) is added unless given, and a name with a path separator
+or a character a system refuses, or one taken already, is refused there
+without writing anything (Enter makes it, Esc cancels). Missing folders
+are made. A script starts from a template with `init` and `update`, a data
+file as an empty JSON object; either is then selected and opened in the
+script editor.
+
 ## Script editor (Editor tab)
 
 - Lua syntax highlighting, line numbers, Ln/Col, live syntax checking.
@@ -477,8 +490,9 @@ game playing with the Debugger, and the script editor there as PNG files.
 - Grid settings (snapping, size) aren't saved: every session starts with
   snapping on and 32 px cells.
 - `rfd` file dialogs block the UI while open.
-- Files can't be made in the editor: scripts, modules and data files are
-  made elsewhere (or imported) and show up in the file browser.
+- The file browser makes scripts, data files and folders, but doesn't
+  rename or move files (scenes' paths to them would break), and only
+  deletes files, not folders.
 - The editor and the runtime each own a `RenderEngine`, so images are decoded
   and uploaded twice.
 - The file tree is rescanned on the UI thread every 2 seconds.

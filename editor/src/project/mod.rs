@@ -4,10 +4,12 @@
 
 pub(crate) mod export;
 mod import;
+mod new_file;
 mod scaffold;
 
 pub use export::{Platform, build_player, export_folder, export_game, find_player};
 pub use import::{AssetType, import_asset};
+pub use new_file::{NewFileKind, create_new};
 pub use scaffold::create_project;
 
 use std::path::Path;

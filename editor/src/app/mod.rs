@@ -759,6 +759,77 @@ mod tests {
     }
 
     #[test]
+    fn test_new_files_are_made_from_the_files_panel() {
+        let (_guard, ctx, mut app, project) = app_with_project();
+        let (left, right) = (egui::PointerButton::Primary, egui::PointerButton::Secondary);
+        let enter = || vec![key_press(egui::Key::Enter, egui::Modifiers::NONE)];
+        // Name a new file or folder in the dialog the menu opened
+        let name = |app: &mut EditorApp, text: &str| {
+            frame_with(app, &ctx, vec![]);
+            frame_with(app, &ctx, vec![egui::Event::Text(text.to_string())]);
+        };
+        // The files panel's ➕, on the row of its heading (others have one)
+        let plus = |app: &mut EditorApp| {
+            let output = frame_with(app, &ctx, vec![]);
+            let files = label_rect(&output, "Files").expect("the files panel");
+            let plus = shape_rects(&output, "➕")
+                .into_iter()
+                .map(|(rect, _)| rect)
+                .find(|rect| (rect.center().y - files.center().y).abs() < 8.0)
+                .expect("its ➕");
+            click_at(app, &ctx, plus.center(), egui::PointerButton::Primary)
+        };
+
+        // A script, where scripts go: made from the template, opened
+        let output = plus(&mut app);
+        let output = click_label(&mut app, &ctx, &output, "New Script…", left);
+        assert!(label_rect(&output, "A new script in assets/scripts/:").is_some());
+        name(&mut app, "enemy");
+        frame_with(&mut app, &ctx, enter());
+        let script = project.join("assets").join("scripts").join("enemy.lua");
+        let source = std::fs::read_to_string(&script).expect("made");
+        assert!(source.contains("function update(scene_id, entity_id)"));
+        frame_with(&mut app, &ctx, vec![]);
+        assert_eq!(app.current_edited_file.as_ref(), Some(&script), "opened");
+        assert!(matches!(
+            &app.gui_state.selected_item,
+            crate::state::SelectedItem::File(selected) if *selected == script
+        ));
+
+        // Again: the name is taken, and nothing's overwritten
+        std::fs::write(&script, "-- edited").unwrap();
+        let output = plus(&mut app);
+        click_label(&mut app, &ctx, &output, "New Script…", left);
+        name(&mut app, "enemy");
+        frame_with(&mut app, &ctx, enter());
+        let output = frame_with(&mut app, &ctx, vec![]);
+        assert!(label_rect(&output, "'enemy.lua' is there already").is_some());
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), "-- edited");
+        let output = click_label(&mut app, &ctx, &output, "Cancel", left);
+        assert!(label_rect(&output, "Cancel").is_none(), "closed");
+
+        // A folder in the folder right-clicked
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let output = click_label(&mut app, &ctx, &output, "assets", right);
+        click_label(&mut app, &ctx, &output, "New Folder…", left);
+        name(&mut app, "levels");
+        let output = frame_with(&mut app, &ctx, vec![]);
+        click_label(&mut app, &ctx, &output, "Create", left);
+        assert!(project.join("assets").join("levels").is_dir());
+
+        // A data file, in assets/data, made for it
+        let output = plus(&mut app);
+        click_label(&mut app, &ctx, &output, "New Data File…", left);
+        name(&mut app, "items");
+        frame_with(&mut app, &ctx, enter());
+        let items = project.join("assets").join("data").join("items.json");
+        assert_eq!(std::fs::read_to_string(&items).unwrap(), "{\n}\n");
+        frame_with(&mut app, &ctx, vec![]);
+        assert_eq!(app.current_edited_file.as_ref(), Some(&items));
+        run_frames(&mut app, &ctx, 1280.0, 2);
+    }
+
+    #[test]
     fn test_data_files_open_in_the_script_editor_checked_as_json() {
         let (_guard, ctx, mut app, project) = app_with_project();
         let left = egui::PointerButton::Primary;
