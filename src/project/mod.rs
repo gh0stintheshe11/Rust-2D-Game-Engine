@@ -36,10 +36,33 @@ pub struct ProjectMetadata {
     /// it's the default.
     #[serde(default, skip_serializing_if = "DisplaySettings::is_default")]
     pub display: DisplaySettings,
+    /// Scripts that run for the whole game, in every scene, rather than for
+    /// an entity (see `docs/scripting.md`), in the order their hooks run:
+    /// project-relative, as `"global_scripts": ["assets/scripts/game.lua"]`;
+    /// left out when there are none. [`global_script_paths`](Self::global_script_paths)
+    /// gives their files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub global_scripts: Vec<String>,
     /// The folder the project was opened from. Never written to the file:
     /// it would tie the project to one machine.
     #[serde(skip_serializing, default)]
     pub project_path: String,
+}
+
+impl ProjectMetadata {
+    /// The global scripts' files, in the project's folder.
+    pub fn global_script_paths(&self) -> Vec<PathBuf> {
+        self.global_scripts
+            .iter()
+            .map(|path| {
+                path.split('/')
+                    .filter(|part| !part.is_empty())
+                    .fold(PathBuf::from(&self.project_path), |file, part| {
+                        file.join(part)
+                    })
+            })
+            .collect()
+    }
 }
 
 fn default_version() -> String {

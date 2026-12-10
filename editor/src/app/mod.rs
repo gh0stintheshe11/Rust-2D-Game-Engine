@@ -697,6 +697,68 @@ mod tests {
     }
 
     #[test]
+    fn test_global_scripts_are_chosen_ordered_and_played() {
+        let (_guard, ctx, mut app, project) = app_with_project();
+        let left = egui::PointerButton::Primary;
+        let scripts = project.join("assets").join("scripts");
+        std::fs::create_dir_all(scripts.join("ui")).unwrap();
+        std::fs::write(
+            scripts.join("game.lua"),
+            "function init(scene_id) script_state.state.game = true end",
+        )
+        .unwrap();
+        std::fs::write(scripts.join("ui").join("hud.lua"), "-- hud").unwrap();
+        let saved = || {
+            rust_2d_game_engine::project::ProjectManager::load_project(&project)
+                .unwrap()
+                .global_scripts
+        };
+
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let output = click_label(&mut app, &ctx, &output, "Project", left);
+        let output = click_label(&mut app, &ctx, &output, "Global Scripts…", left);
+        assert!(label_rect(&output, "None yet").is_some());
+        for script in ["assets/scripts/ui/hud.lua", "assets/scripts/game.lua"] {
+            let output = frame_with(&mut app, &ctx, vec![]);
+            let output = click_label(&mut app, &ctx, &output, "+ Add", left);
+            click_label(&mut app, &ctx, &output, script, left);
+        }
+        assert_eq!(
+            saved(),
+            ["assets/scripts/ui/hud.lua", "assets/scripts/game.lua"],
+            "saved at once"
+        );
+        // The game's first: its hooks run first
+        frame_with(&mut app, &ctx, vec![]);
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let up = shape_rects(&output, "⏶").last().expect("⏶").0.center();
+        click_at(&mut app, &ctx, up, left);
+        assert_eq!(
+            saved(),
+            ["assets/scripts/game.lua", "assets/scripts/ui/hud.lua"]
+        );
+        let output = frame_with(&mut app, &ctx, vec![]);
+        let remove = shape_rects(&output, "🗑").last().expect("🗑").0.center();
+        click_at(&mut app, &ctx, remove, left);
+        assert_eq!(saved(), ["assets/scripts/game.lua"]);
+
+        // Played, it runs
+        app.sync_scene_manager_to_runtime();
+        app.game_runtime.run().unwrap();
+        app.game_runtime.tick(1.0 / 60.0);
+        let ran: bool = app
+            .game_runtime
+            .scripting()
+            .lua()
+            .load("return script_state.state.game == true")
+            .eval()
+            .unwrap();
+        assert!(ran);
+        app.game_runtime.reset();
+        run_frames(&mut app, &ctx, 1280.0, 2);
+    }
+
+    #[test]
     fn test_data_files_open_in_the_script_editor_checked_as_json() {
         let (_guard, ctx, mut app, project) = app_with_project();
         let left = egui::PointerButton::Primary;

@@ -811,7 +811,7 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
         &[(
             "send",
             "send(other_id, \"hit\", 10)",
-            "Call a function another entity's script defines (hit(amount)), as that entity; returns what it returns. Nothing happens if none defines it",
+            "Call a function another entity's script defines (hit(amount)), as that entity; returns what it returns. Nothing happens if none defines it. A global script's name instead of an id calls that global script: send(\"game\", \"add_score\", 10)",
         )],
     ),
     (

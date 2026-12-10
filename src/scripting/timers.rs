@@ -89,6 +89,14 @@ impl Scheduler {
     pub(crate) fn len(&self) -> usize {
         self.timers.len() + self.tweens.len()
     }
+
+    /// A new scene starts: the timers of global scripts go on, the rest
+    /// (the previous scene's entities', and every tween, whose entities are
+    /// gone) stop.
+    pub(crate) fn begin_scene(&mut self) {
+        self.timers.retain(|timer| timer.owner.is_global());
+        self.tweens.clear();
+    }
 }
 
 /// A tween's position, from 0 to 1, `elapsed` seconds into it, and whether
@@ -127,8 +135,9 @@ impl LuaScripting {
                     .is_some_and(|scene| scene.entities.contains_key(id))
             };
             let mut scheduler = self.scheduler.borrow_mut();
-            let alive =
-                |owner: &InstanceKey| exists(&owner.entity) && self.runner.has_instance(*owner);
+            let alive = |owner: &InstanceKey| {
+                (owner.is_global() || exists(&owner.entity)) && self.runner.has_instance(*owner)
+            };
             scheduler.timers.retain(|timer| alive(&timer.owner));
             scheduler
                 .tweens
@@ -182,8 +191,9 @@ impl LuaScripting {
                 Ok(_) => false,
                 Err(e) => {
                     LOGGER.error(format!(
-                        "Timer callback error for entity {} (the timer is stopped): {}",
-                        owner.entity, e
+                        "Timer callback error for {} (the timer is stopped): {}",
+                        owner.whose(),
+                        e
                     ));
                     true
                 }
@@ -320,10 +330,7 @@ impl LuaScripting {
             {
                 let result = self.runner.call_as::<()>(&self.lua, owner, &on_done, ());
                 if let Err(e) = result {
-                    LOGGER.error(format!(
-                        "Tween on_done error for entity {}: {}",
-                        owner.entity, e
-                    ));
+                    LOGGER.error(format!("Tween on_done error for {}: {}", owner.whose(), e));
                 }
             }
         }

@@ -981,6 +981,13 @@ impl GameRuntime {
         self.input_actions = actions;
     }
 
+    /// The project's global scripts: script files that run for the whole
+    /// game, in every scene, rather than for an entity, from the next
+    /// [`run`](Self::run) on (see [`LuaScripting::set_global_scripts`]).
+    pub fn set_global_scripts(&mut self, paths: Vec<std::path::PathBuf>) {
+        self.lua_scripting.set_global_scripts(paths);
+    }
+
     /// The project's input actions, as given to
     /// [`set_input_actions`](Self::set_input_actions).
     pub fn input_actions(&self) -> &InputActions {

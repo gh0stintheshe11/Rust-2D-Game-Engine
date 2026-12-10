@@ -8,6 +8,7 @@ use std::rc::Rc;
 use mlua::MultiValue;
 use uuid::Uuid;
 
+use super::global_scripts::global_script_named;
 use super::instances::{InstanceKey, Runner};
 use super::{LuaScripting, playing_entity};
 use crate::project::ProjectManager;
@@ -41,10 +42,29 @@ impl LuaScripting {
         // the arguments; returns the first one's results. An entity spawned
         // this frame runs its `init` first. Nothing happens when no script
         // has such a function; an entity that isn't there is an error.
+        // Instead of an entity's id, a global script's name (its file's,
+        // without .lua) calls that global script's function
         let manager = Rc::clone(scene_manager);
         let runner = self.runner.clone();
+        let global_scripts = Rc::clone(&self.global_scripts);
         let send = self.lua.create_function(
             move |lua, (entity_id, name, args): (String, String, MultiValue)| {
+                if Uuid::parse_str(&entity_id).is_err() {
+                    let global = global_script_named(&global_scripts.borrow(), &entity_id);
+                    let Some(path) = global else {
+                        return Err(error(
+                            "send",
+                            format!("no entity or global script \"{}\"", entity_id),
+                        ));
+                    };
+                    let scene_id = manager
+                        .borrow()
+                        .active_scene
+                        .ok_or_else(|| error("send", "no scene plays"))?;
+                    let key = InstanceKey::global(runner.ensure_loaded(lua, &path));
+                    let results = runner.call_function(lua, key, scene_id, &name, args)?;
+                    return Ok(results.unwrap_or_default());
+                }
                 let (scene_id, entity, scripts) = {
                     let mut manager = manager.borrow_mut();
                     let (scene_id, entity) = playing_entity(&mut manager, "send", &entity_id)?;

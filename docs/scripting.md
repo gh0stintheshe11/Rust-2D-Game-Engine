@@ -37,6 +37,7 @@ binds `self`, and applies the time limit.
 | `on_click(scene_id, entity_id)` | When the entity, a button UI element (see [render.md](render.md#ui-elements)), is clicked, or pressed with Enter or gamepad A while it has the focus: after the frame's `update`s |
 | `on_animation_event(scene_id, entity_id, event, clip)` | When the clip the entity plays reaches one of its events, or `"finished"`, the end of a clip that doesn't loop (after physics, every frame; see [animation.md](animation.md#playing-clips)); `clip` is the entity's `clip` attribute |
 | `on_destroy(scene_id, entity_id)` | When a script removes the entity with `remove_entity`, **before** it goes, so the hook still reads it (where it was, for an explosion). It runs inside the `remove_entity` call; removing the entity again from it doesn't run it again, and an error in it is logged without stopping the removal. Not called when the scene changes or the game stops |
+| `on_scene_start(scene_id)` | A global script's (see [Global scripts](#global-scripts)): when a scene starts, before its scripts do |
 
 All hooks are optional. An entity with several scripts runs each hook in
 each of them that has it, in the order of its scripts; a collision is
@@ -94,6 +95,10 @@ entity of the playing scene defines, as that script's instance (with its
   first, so `local id = spawn(scene_id, "bullet", x, y)` then
   `send(id, "launch", 300)` works; a script no entity has run yet is loaded
   then.
+- Instead of an entity's id, a global script's name (its file's, without
+  `.lua`) calls that global script's function: `send("game", "add_score",
+  10)` (see [Global scripts](#global-scripts)). A name that's neither is an
+  error.
 
 ## Script files and hot reload
 
@@ -788,6 +793,49 @@ function on_collision(scene_id, entity_id, other_id)
 end
 ```
 
+## Global scripts
+
+**Global scripts** run for the whole game, in every scene, rather than for
+an entity: a game manager keeping the score and the lives, a HUD, a pause
+menu, music that follows the scenes. The project lists them
+(`ProjectMetadata::global_scripts`, edited in Project → Global Scripts…;
+the runtime gets them with `set_global_scripts`), and each runs as one
+instance, with its own `self`, from Play to Stop (`global_scripts.rs`):
+
+| Hook | When |
+|---|---|
+| `init(scene_id)` | Once, before the first scene's scripts start |
+| `on_scene_start(scene_id)` | When a scene starts (the first one, one switched to, one started again), before its scripts start: a manager sets up what they'll read |
+| `update(scene_id)` | Every frame, after the scene's scripts: what it draws is on top of what they draw |
+| `fixed_update(scene_id)` | Before every physics step, after the scene's scripts' |
+
+```lua
+-- assets/scripts/game.lua, a global script
+function init(scene_id)
+    self.score = 0
+end
+
+function add_score(points)
+    self.score = self.score + points
+end
+
+function update(scene_id)
+    draw_text("Score: " .. self.score, 20, 20, {size = 24})
+end
+
+-- In a coin's script: send("game", "add_score", 10)
+```
+
+- Global scripts run in the order the project lists them, and their
+  instances have no `entity_id` or `scene_id` in `self`: their hooks get
+  the playing scene's id.
+- Other scripts call their functions with `send(name, function, ...)`, by
+  the file's name without `.lua` (the first listed, if two share one).
+- Their timers go on across scene changes (other timers stop with their
+  scene), and they reload when their file changes, like any script.
+- An error in a global script's `init` is reported once, and its other
+  hooks wait until the file changes; the other global scripts run on.
+
 ## Example
 
 Designer-defined attributes are the intended way to expose tuning knobs: add
@@ -846,6 +894,9 @@ for live error reporting.
   the game plays.
 - `script_state` is shared by all scripts; key collisions are the script
   author's problem.
+- Global scripts have no entity: no collision, click or animation hooks.
+  What their widgets remember (focus, a list's scroll) starts over with
+  each scene, like the scene scripts'.
 - `require` looks in `assets/scripts` only. Tables a script made from a
   module before it reloaded (kept in `self`, say) keep the old version's
   functions. Data files are read whole at every call, and scripts write no

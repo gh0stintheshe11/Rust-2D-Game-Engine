@@ -37,6 +37,7 @@ pub fn create_project(project_path: &Path) -> Result<LoadedProject, String> {
         version: "1.0.0".to_string(),
         display: Default::default(),
         input_actions: InputActions::defaults(),
+        global_scripts: Vec::new(),
         project_path: project_path.to_string_lossy().into_owned(),
     };
     ProjectManager::save_project(project_path, &metadata)?;

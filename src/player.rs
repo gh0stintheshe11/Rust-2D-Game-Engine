@@ -92,10 +92,11 @@ fn run_in(project_dir: PathBuf, title: &str) -> eframe::Result<()> {
 
     let mut display = DisplaySettings::default();
     let mut camera_size = None;
-    let scenes = load_settings(&project_dir).and_then(|(actions, settings)| {
-        runtime.set_input_actions(actions);
-        runtime.set_pixel_art(settings.pixel_art);
-        display = settings;
+    let scenes = load_settings(&project_dir).and_then(|settings| {
+        runtime.set_input_actions(settings.actions);
+        runtime.set_global_scripts(settings.global_scripts);
+        runtime.set_pixel_art(settings.display.pixel_art);
+        display = settings.display;
         ProjectManager::load_scene_hierarchy(&project_dir)
             .map_err(|e| format!("Failed to load the game's scenes: {}", e))
     });
@@ -155,15 +156,32 @@ fn find_project_dir_in(
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// The game's input actions and display settings, from the `project.epm`
-/// next to its scenes; none and the defaults without one (games built
-/// before builds included it).
-fn load_settings(project_dir: &Path) -> Result<(InputActions, DisplaySettings), String> {
+/// How a game plays, as its `project.epm` says.
+#[derive(Debug)]
+struct GameSettings {
+    actions: InputActions,
+    display: DisplaySettings,
+    /// Its global scripts' files
+    global_scripts: Vec<PathBuf>,
+}
+
+/// The game's input actions, display settings and global scripts, from the
+/// `project.epm` next to its scenes; none and the defaults without one
+/// (games built before builds included it).
+fn load_settings(project_dir: &Path) -> Result<GameSettings, String> {
     if !project_dir.join(PROJECT_FILE_NAME).is_file() {
-        return Ok((InputActions::new(), DisplaySettings::default()));
+        return Ok(GameSettings {
+            actions: InputActions::new(),
+            display: DisplaySettings::default(),
+            global_scripts: Vec::new(),
+        });
     }
     ProjectManager::load_project(project_dir)
-        .map(|metadata| (metadata.input_actions, metadata.display))
+        .map(|metadata| GameSettings {
+            global_scripts: metadata.global_script_paths(),
+            actions: metadata.input_actions,
+            display: metadata.display,
+        })
         .map_err(|e| format!("Failed to load the game's settings: {}", e))
 }
 
@@ -328,17 +346,23 @@ mod tests {
             .unwrap();
         let game = guard.path();
         // Built before builds included project.epm: no actions
-        let (actions, display) = load_settings(game).unwrap();
-        assert!(actions.is_empty() && display.is_default());
+        let settings = load_settings(game).unwrap();
+        assert!(settings.actions.is_empty() && settings.display.is_default());
+        assert!(settings.global_scripts.is_empty());
 
         let file = game.join("project.epm");
         std::fs::write(
             &file,
-            r#"{"project_name": "game", "input_actions": {"jump": ["key:Space", "pad:a"]}}"#,
+            r#"{"project_name": "game", "input_actions": {"jump": ["key:Space", "pad:a"]},
+                "global_scripts": ["assets/scripts/game.lua"]}"#,
         )
         .unwrap();
-        let (actions, _) = load_settings(game).unwrap();
-        assert_eq!(actions.bindings("jump").map(<[_]>::len), Some(2));
+        let settings = load_settings(game).unwrap();
+        assert_eq!(settings.actions.bindings("jump").map(<[_]>::len), Some(2));
+        assert_eq!(
+            settings.global_scripts,
+            vec![game.join("assets").join("scripts").join("game.lua")]
+        );
 
         std::fs::write(
             &file,
@@ -367,7 +391,7 @@ mod tests {
                 "icon": "assets/images/icon.png", "pixel_art": true}}"#,
         )
         .unwrap();
-        let (_, display) = load_settings(game).unwrap();
+        let display = load_settings(game).unwrap().display;
         assert!(display.pixel_art);
         let opened = window(&display, Some([400.0, 300.0]), game);
         assert_eq!(opened.inner_size, Some(egui::vec2(960.0, 540.0)));

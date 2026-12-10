@@ -61,11 +61,41 @@ fn up_to_date(files: &HashMap<PathBuf, Option<SystemTime>>, stamp: &Stamp) -> bo
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ScriptId(usize);
 
-/// One entity's instance of one script file.
+/// One entity's instance of one script file, or a global script's (see
+/// [`InstanceKey::global`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct InstanceKey {
     pub entity: Uuid,
     pub script: ScriptId,
+}
+
+impl InstanceKey {
+    /// The entity a global script's instance stands for: none. Global
+    /// scripts run for the whole game, not for an entity (see
+    /// `global_scripts.rs`); their one instance each lasts the session.
+    const GLOBAL: Uuid = Uuid::nil();
+
+    /// A global script's instance.
+    pub(crate) fn global(script: ScriptId) -> Self {
+        Self {
+            entity: Self::GLOBAL,
+            script,
+        }
+    }
+
+    pub(crate) fn is_global(&self) -> bool {
+        self.entity == Self::GLOBAL
+    }
+
+    /// Whose instance it is, for messages: "entity <id>", or "a global
+    /// script".
+    pub(crate) fn whose(&self) -> String {
+        if self.is_global() {
+            "a global script".to_string()
+        } else {
+            format!("entity {}", self.entity)
+        }
+    }
 }
 
 /// A compiled script file: its environment (holding the file's top-level
@@ -84,6 +114,8 @@ pub(crate) struct CompiledScript {
     pub on_collision_fn: Option<LuaFunction>,
     pub on_collision_end_fn: Option<LuaFunction>,
     pub on_destroy_fn: Option<LuaFunction>,
+    /// A global script's hook for each scene that starts
+    pub on_scene_start_fn: Option<LuaFunction>,
 }
 
 /// A script file's functions that call one of its functions as an
@@ -292,7 +324,10 @@ impl Runner {
     /// Start over in a new scene: every instance is new there (the files
     /// stay loaded).
     pub(crate) fn begin_scene(&self) {
-        self.host.borrow_mut().instances.clear();
+        self.host
+            .borrow_mut()
+            .instances
+            .retain(|key, _| key.is_global());
     }
 
     /// The scene the instances run in (for `self.scene_id`).
@@ -305,7 +340,7 @@ impl Runner {
         self.host
             .borrow_mut()
             .instances
-            .retain(|key, _| exists(key.entity));
+            .retain(|key, _| key.is_global() || exists(key.entity));
     }
 
     /// Forget an entity's instance of a script (it was detached).
@@ -484,6 +519,7 @@ impl Runner {
             on_collision_fn: hook("on_collision"),
             on_collision_end_fn: hook("on_collision_end"),
             on_destroy_fn: hook("on_destroy"),
+            on_scene_start_fn: hook("on_scene_start"),
             env,
         })
     }
@@ -683,9 +719,12 @@ impl Runner {
         }
         // Made with no borrow held: allocating can run finalizers
         let table = lua.create_table()?;
-        table.raw_set("entity_id", key.entity.to_string())?;
-        if let Some(scene) = scene {
-            table.raw_set("scene_id", scene.to_string())?;
+        // A global script's runs in every scene, for no entity
+        if !key.is_global() {
+            table.raw_set("entity_id", key.entity.to_string())?;
+            if let Some(scene) = scene {
+                table.raw_set("scene_id", scene.to_string())?;
+            }
         }
         let mut host = self.host.borrow_mut();
         Ok(host
@@ -764,6 +803,10 @@ impl Runner {
             }
         }
         let result = match &script.init_fn {
+            // A global script's: init(scene_id), the first scene's
+            Some(init) if key.is_global() => {
+                self.hook_in(lua, key, script, init, scene.to_string())
+            }
             Some(init) => self.hook_in(
                 lua,
                 key,
@@ -777,9 +820,9 @@ impl Runner {
             Ok(()) => Init::Done,
             Err(e) => {
                 LOGGER.error(format!(
-                    "Script init() error for entity {} ({}): {}. \
-                     The entity's script is paused until the file changes.",
-                    key.entity,
+                    "Script init() error for {} ({}): {}. \
+                     Its other hooks wait until the file changes.",
+                    key.whose(),
                     self.path(key.script).display(),
                     e
                 ));

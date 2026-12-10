@@ -98,13 +98,18 @@ graph TD
    follows got in the last frame; see
    [render.md](render.md#following-shaking-and-transitions)), and every
    active entity's scripts' `update` runs (once per rendered frame, even
-   while paused), seeing the camera where it will be painted. Then the
-   scene's UI elements are drawn (under what scripts drew), and the
-   buttons among them that were clicked call their scripts' `on_click`
-   (see [render.md](render.md#ui-elements)).
+   while paused), seeing the camera where it will be painted. The project's
+   global scripts (`set_global_scripts`, see
+   [scripting.md](scripting.md#global-scripts)) run around them: their
+   `init` (once a session) and `on_scene_start` (in a scene that just
+   started) before, their `update` after. Then the scene's UI elements are
+   drawn (under what scripts drew), and the buttons among them that were
+   clicked call their scripts' `on_click` (see
+   [render.md](render.md#ui-elements)).
 4. Physics runs as many fixed steps (`1/target_fps`) as the accumulated game
-   time allows. Before each, the scripts' `fixed_update` hooks run
-   (`run_fixed_update`, skipped when no script has one); after **each step**,
+   time allows. Before each, the scripts' `fixed_update` hooks run, the
+   global scripts' after the scene's (`run_fixed_update`, skipped when no
+   script has one); after **each step**,
    `on_collision_end` and `on_collision` fire for the contacts that step
    ended and started, so short contacts aren't missed between frames.
 5. State machines send their entities to the states their attributes

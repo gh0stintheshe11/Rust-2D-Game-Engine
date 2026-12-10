@@ -169,6 +169,7 @@ mod tests {
             version: "1.0.0".to_string(),
             display: Default::default(),
             input_actions: Default::default(),
+            global_scripts: Vec::new(),
             project_path: project.to_string_lossy().into_owned(),
         };
 

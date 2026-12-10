@@ -23,6 +23,13 @@ versions may contain breaking changes).
   `get_window_size` change and read its window, and `set_cursor` picks the
   mouse cursor over the game, or hides it. In the editor, the window
   requests are only what scripts are told, so settings menus can be tried.
+- Global scripts run for the whole game, in every scene, rather than for
+  an entity: a game manager, a HUD, a pause menu. The project lists them
+  (Project → Global Scripts…, `global_scripts` in `project.epm`); each runs
+  as one instance with its own `self` from Play to Stop: `init` once,
+  `on_scene_start` when each scene starts, before its scripts, and `update`
+  every frame after them. Other scripts call them by name,
+  `send("game", "add_score", 10)`, and their timers go on across scenes.
 - Characters: an entity with `is_character` (the inspector's Character
   preset) moves by its velocity and gravity through the world, so a
   platformer's player is a few lines of script. It stands on the ground

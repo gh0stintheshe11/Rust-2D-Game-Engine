@@ -234,6 +234,14 @@ icon (one of the project's images) and pixel art. Changes are saved to
 builds. The editor draws images as the game will: with pixel art,
 unsmoothed, in the viewport and while playing.
 
+Project → Global Scripts… (`panels/global_scripts.rs`) lists the
+project's global scripts, which run for the whole game, in every scene (see
+[scripting.md](scripting.md#global-scripts)): **+ Add** offers the
+project's other Lua scripts (outside `export` and `saves`), ⏶ and ⏷ move
+one before or after the next (their hooks run in this order), and 🗑
+removes one. Changes are saved to `project.epm` at once and reach the game
+the next time it plays.
+
 ## Prefab instances
 
 Any entity can be a **template** (a prefab), often one designed in a scene

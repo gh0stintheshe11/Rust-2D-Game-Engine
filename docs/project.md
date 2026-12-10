@@ -9,7 +9,7 @@ its project files: the engine's player runs them, nothing is compiled.
 
 ```
 my_game/
-├── project.epm              # settings (JSON): project_name, version, input_actions, display
+├── project.epm              # settings (JSON): project_name, version, input_actions, display, global_scripts
 ├── scenes/scene_manager.json
 ├── assets/{images,sounds,scripts}/
 ├── saves/save.json          # save data of games played in the editor
@@ -68,6 +68,15 @@ whole `display` object too:
 The editor edits them in Project → Display Settings…; `player::run` opens
 the window as they say, reporting a size out of range or an icon that
 doesn't load and leaving it out.
+
+`global_scripts` lists the game's **global scripts**, which run for the
+whole game, in every scene (see [scripting.md](scripting.md#global-scripts)),
+in the order their hooks run, stored like scene files' paths; left out when
+there are none. `ProjectMetadata::global_script_paths` gives their files.
+
+```json
+"global_scripts": ["assets/scripts/game.lua", "assets/scripts/ui/hud.lua"]
+```
 
 ## Engine: `ProjectManager`
 
@@ -143,9 +152,9 @@ over it, so a crash mid-save can't leave a truncated project behind.
 - **The player** (`player::run_project`, see [runtime.md](runtime.md))
   runs the game in the `data` folder next to it, or one given on its
   command line (`rust-2d-game-player my_game/`), titled with the project's
-  name, which also names its save data folder. Its input actions and
-  display settings come from that `project.epm`; an invalid one is an error
-  shown in the game's window.
+  name, which also names its save data folder. Its input actions, display
+  settings and global scripts come from that `project.epm`; an invalid one
+  is an error shown in the game's window.
 
 ## Known limitations
 

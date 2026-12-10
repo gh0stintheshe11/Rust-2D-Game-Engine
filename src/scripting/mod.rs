@@ -25,6 +25,7 @@ mod button_focus;
 mod camera_bindings;
 mod clip_bindings;
 mod entity_bindings;
+mod global_scripts;
 mod input_bindings;
 mod instances;
 mod module_bindings;
@@ -180,6 +181,12 @@ pub struct LuaScripting {
     // What scripts ask of the game's window (quit, fullscreen, size,
     // cursor), applied by the runtime
     window: Rc<RefCell<window_bindings::GameWindow>>,
+    // The project's global scripts (see global_scripts.rs), which `send`
+    // reaches by name
+    global_scripts: Rc<RefCell<Vec<PathBuf>>>,
+    // A scene started since the global scripts last ran: their
+    // on_scene_start is due
+    global_scene_started: bool,
 }
 
 /// A scene change a script asked for with `change_scene`.
@@ -370,6 +377,8 @@ impl LuaScripting {
             clock: Rc::new(Cell::new(0.0)),
             scheduler: Rc::new(RefCell::new(timers::Scheduler::default())),
             window: Rc::default(),
+            global_scripts: Rc::default(),
+            global_scene_started: false,
         }
     }
 
@@ -481,6 +490,7 @@ impl LuaScripting {
         self.game_stop_requested.set(false);
         self.scene_change_request.set(None);
         *self.window.borrow_mut() = window_bindings::GameWindow::default();
+        self.global_scene_started = true;
 
         let globals = self.lua.globals();
         globals.set("accumulated_time", 0.0)?;
@@ -689,10 +699,11 @@ impl LuaScripting {
         let style = self.ui.borrow().style.clone();
         self.ui.borrow_mut().reset();
         self.ui.borrow_mut().style = style;
-        // Timers and tweens belong to the previous scene's entities, and
-        // so does what the camera followed
-        *self.scheduler.borrow_mut() = timers::Scheduler::default();
+        // Timers and tweens belong to the previous scene's entities (but
+        // the global scripts' timers), and so does what the camera followed
+        self.scheduler.borrow_mut().begin_scene();
         self.camera_rig.borrow_mut().reset();
+        self.global_scene_started = true;
     }
 
     /// How many timers and tweens scripts made are waiting (`after`,
@@ -827,6 +838,9 @@ impl LuaScripting {
             .collect();
         let scene_arg = self.lua_id(active_scene_id).map_err(|e| e.to_string())?;
 
+        // The global scripts start first: their init, and on_scene_start in
+        // a scene that just started, before the scene's scripts
+        self.start_global_scripts(active_scene_id)?;
         // Timers and tweens come first, then the camera: updates see where
         // tweens and the camera are (to place a background by the camera)
         self.run_timers(active_scene_id);
@@ -869,7 +883,9 @@ impl LuaScripting {
                 }
             }
         }
-        Ok(())
+        // ...and the global scripts' update after the scene's: what they
+        // draw is on top
+        self.update_global_scripts(active_scene_id)
     }
 
     /// Run the `fixed_update(scene_id, entity_id)` hook of every script
@@ -944,9 +960,12 @@ impl LuaScripting {
                 ));
             }
         }
+        // ...and the global scripts' after the scene's
+        let result = self.fixed_update_global_scripts(active_scene_id);
         globals
             .set("delta_time", f64::from(self.frame_dt))
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        result
     }
 
     /// An entity or scene id as a Lua string, cached for the scene.
