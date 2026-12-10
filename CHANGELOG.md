@@ -403,6 +403,8 @@ versions may contain breaking changes).
   an editor built with the feature builds exported games' players with it.
 - Script errors say where as `path:line:` (the end of a long path) instead
   of `[string "path…"]` cut short, which could hide the file's name.
+- Hilltop Hop's gems, checkpoints and bricks sound where they are, panned
+  to their side of the screen.
 - Hilltop Hop's hills are a parallax layer (`parallax` on the `hills`
   entity) instead of being moved by the level's script every frame.
 - Hilltop Hop's settings are applied, and M turns the music on and off,

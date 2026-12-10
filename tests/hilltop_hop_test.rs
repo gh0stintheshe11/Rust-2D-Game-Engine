@@ -524,6 +524,62 @@ fn test_bricks_break_from_below() {
 }
 
 #[test]
+fn test_sounds_play_where_things_happen() {
+    let (audio, _output) = AudioEngine::offline(
+        std::num::NonZero::new(22_050).unwrap(),
+        std::num::NonZero::new(2).unwrap(),
+    );
+    let mut game = Game::with_audio(audio);
+    game.start_level();
+    // Placed sounds playing: where they are, and their left and right gains
+    let placed = |game: &Game| -> Vec<((f32, f32), [f32; 2])> {
+        let audio = game.runtime.audio();
+        audio
+            .list_playing_sounds()
+            .into_iter()
+            .filter_map(|id| Some((audio.sound_position(id)?, audio.sound_gains(id)?)))
+            .collect()
+    };
+    let first_gem = {
+        let manager = game.runtime.get_scene_manager();
+        let scene = manager.get_active_scene().unwrap();
+        let gem = scene
+            .entities
+            .values()
+            .filter(|entity| entity.tags.iter().any(|tag| tag == "gem"))
+            .min_by(|a, b| a.get_x().total_cmp(&b.get_x()))
+            .unwrap();
+        (gem.get_x(), gem.get_y())
+    };
+
+    // The first gem's sound plays where it was: left of the middle of the
+    // camera's frame, which is held at the level's left end
+    game.hold(egui::Key::ArrowRight, 0.8);
+    assert_eq!(game.state("gems"), 1.0);
+    let sounds = placed(&game);
+    // (It bobs: somewhere up or down)
+    let gem = (first_gem.0 + 11.0, first_gem.1 + 13.0);
+    let Some((_, [left, right])) = sounds
+        .iter()
+        .find(|(at, _)| at.0 == gem.0 && (at.1 - gem.1).abs() < 10.0)
+    else {
+        panic!("no sound at {:?}: {:?}", gem, sounds);
+    };
+    assert!(left > right && *right > 0.0, "{} {}", left, right);
+
+    // A brick's, where the brick was
+    game.teleport(28.0 * TILE + 2.0, START.1);
+    game.frames(10);
+    game.hold(egui::Key::Space, 0.4);
+    let brick = (28.0 * TILE + 16.0, 9.0 * TILE + 16.0);
+    assert!(
+        placed(&game).iter().any(|(at, _)| *at == brick),
+        "{:?}",
+        placed(&game)
+    );
+}
+
+#[test]
 fn test_down_drops_through_planks() {
     let mut game = Game::new();
     game.start_level();

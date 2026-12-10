@@ -90,20 +90,21 @@ end
 -- Break the bricks the head is about to hit
 local function break_bricks(scene_id, x, y, vy)
     local head = y - 2 + vy * delta_time
-    local broke = false
+    local broke
     for _, head_x in ipairs({ x + 4, x + WIDTH - 4 }) do
         local column, row = get_tile_cell(scene_id, ground, head_x, head)
         if get_tile(scene_id, ground, column, row) == BRICK then
             set_tile(scene_id, ground, column, row, nil)
-            emit_particles(scene_id, debris, 12, column * 32 + 16, row * 32 + 16)
-            broke = true
+            broke = { x = column * 32 + 16, y = row * 32 + 16 }
+            emit_particles(scene_id, debris, 12, broke.x, broke.y)
         end
     end
     if broke then
-        play_sound("assets/sounds/brick.wav", { volume = 0.8 })
+        -- Heard where the brick was
+        play_sound("assets/sounds/brick.wav", { volume = 0.8, x = broke.x, y = broke.y })
         camera_shake(3, 0.15)
     end
-    return broke
+    return broke ~= nil
 end
 
 function update(scene_id, entity_id)

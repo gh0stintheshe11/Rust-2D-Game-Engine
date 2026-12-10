@@ -19,7 +19,7 @@ function on_collision(scene_id, entity_id, other_id)
     -- remembers it
     send(other_id, "set_checkpoint", x, y + FLAG_HEIGHT - PLAYER_HEIGHT - 2)
     emit_particles(scene_id, find_entity(scene_id, "sparkle"), 20, x + 12, y + 12)
-    play_sound("assets/sounds/checkpoint.wav", { volume = 0.7 })
+    play_sound("assets/sounds/checkpoint.wav", { volume = 0.7, x = x + 12, y = y + 12 })
     -- A hop: up quickly, then a bouncy landing
     tween(entity_id, { y = y - 10 }, 0.12, { ease = "quad_out", on_done = function()
         tween(entity_id, { y = y }, 0.45, { ease = "bounce_out" })
