@@ -434,6 +434,60 @@ const SCENARIOS: &[Scenario] = &[
         },
     },
     Scenario {
+        name: "shadows",
+        description: "a light per 100 entities (4 at least) over a tilemap of 10 tiles per entity and a crate per 10, all casting shadows (lights are drawn by the GPU renderer: run with FRAME_BENCH_GPU=1)",
+        build: |scene, assets, count| {
+            let camera = scene.default_camera.unwrap();
+            scene
+                .get_entity_mut(camera)
+                .unwrap()
+                .set_or_create_attribute("ambient_light", AttributeValue::String("#202030".into()))
+                .unwrap();
+            // The ground: 20 rows of 16 px from y = 400, with a gap every 8
+            // columns, and steps up every 13
+            let rows = 20;
+            let columns = (count * 10 / rows).max(1) as i32;
+            let mut map =
+                rust_2d_game_engine::scene::Tilemap::new(assets.tileset.clone(), (16, 16));
+            for column in 0..columns {
+                if column % 8 == 7 {
+                    continue;
+                }
+                let top = if column % 13 < 4 { -2 } else { 0 };
+                for row in top..rows as i32 {
+                    map.set(column, row, Some(u32::from(row > top))).unwrap();
+                }
+            }
+            let ground = scene.create_entity("ground").unwrap();
+            let entity = scene.get_entity_mut(ground).unwrap();
+            entity.set_position(0.0, 400.0, 0.0).unwrap();
+            entity
+                .set_or_create_attribute("casts_shadow", AttributeValue::Boolean(true))
+                .unwrap();
+            entity.tilemap = Some(Box::new(map));
+            let crates = (count / 10).max(1);
+            for i in 0..crates {
+                let (x, y) = grid(i, crates);
+                let id = sprite(scene, assets, (x, y * 0.5));
+                scene
+                    .get_entity_mut(id)
+                    .unwrap()
+                    .set_or_create_attribute("casts_shadow", AttributeValue::Boolean(true))
+                    .unwrap();
+            }
+            let lights = (count / 100).max(4);
+            for i in 0..lights {
+                let (x, y) = grid(i, lights);
+                let id = scene.create_entity("lantern").unwrap();
+                let entity = scene.get_entity_mut(id).unwrap();
+                entity.set_position(x + 20.0, y * 0.6 + 20.0, 1.0).unwrap();
+                entity
+                    .set_or_create_attribute("light_radius", AttributeValue::Float(200.0))
+                    .unwrap();
+            }
+        },
+    },
+    Scenario {
         name: "particles",
         description: "emitters keeping about five particles per entity alive (10,000 at 2000)",
         build: |scene, _assets, count| {

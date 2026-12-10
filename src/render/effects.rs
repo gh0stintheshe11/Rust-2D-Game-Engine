@@ -94,12 +94,17 @@ pub struct SpriteShader {
 
 /// A light on screen, in points from the viewport's top-left corner like
 /// the render queue.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Light {
     pub center: (f32, f32),
     pub radius: f32,
     /// Its color times its intensity.
     pub color: [f32; 3],
+    /// Where it reaches when occluders block it (see
+    /// [`CASTS_SHADOW`](super::CASTS_SHADOW)): the corners of the outline
+    /// of what it lights, by angle around its center, within the square
+    /// `radius` around it. `None`: its whole disc.
+    pub outline: Option<Vec<(f32, f32)>>,
 }
 
 /// A scene's lighting: what's drawn is multiplied by the ambient light

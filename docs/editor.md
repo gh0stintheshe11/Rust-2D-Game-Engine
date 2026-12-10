@@ -189,7 +189,7 @@ Save failures are reported in the console.
   spring, weld and a joint motor), sprites (scale, rotation, mirror,
   opacity, tint, blend mode, parallax, repeat), animation (sprite sheet, atlas sprite,
   animation), UI (panel, label, button, image, bar), effects
-  (particles, light, shader) and, for the camera, lighting and
+  (particles, light, shadow caster, shader) and, for the camera, lighting and
   post-processing (ambient light, bloom, color grading, pixelate, vignette,
   post shader). Attributes the entity has keep their values; presets it has
   entirely are greyed out (see [scene.md](scene.md)).

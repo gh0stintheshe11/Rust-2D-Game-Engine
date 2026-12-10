@@ -409,6 +409,34 @@ by default) and `light_intensity` (1 by default; above 1 lights past white),
 at the middle of its sprite, or at its position without one. Hidden or
 inactive lights don't shine. Without `ambient_light`, lights do nothing.
 
+**Shadows** (`shadows.rs`): an entity with `casts_shadow` (Boolean)
+blocks the lights. A sprite blocks them with its rectangle (its size as
+`entity_size` says: its collider's, or its sprite's), turned with it; a
+tilemap with its solid tiles and slopes (not one-way or passable ones).
+The occluder itself is lit, and its shadow falls behind it:
+
+- Of a sprite, the edges facing away from a light block it, so a crate is
+  lit on its side toward a lantern and dark behind.
+- Of a tilemap, the solid tiles a light falls on (a side toward it open)
+  block it with their edges facing away from it, except those between two
+  such tiles; the tiles behind them are dark. So the ground's top row is
+  lit, what's under it isn't, and light reaches the bottom of the top row
+  through the tiles beside it. Slopes block with the edges of their
+  shapes facing away from the light.
+- An occluder a light is inside doesn't block it (a lantern's own sprite).
+- Each light's lit area is worked out on the CPU every frame, in viewport
+  points: its visibility polygon among the blocking edges within its
+  square (edges along a row or column of tiles merged into one, edges
+  beyond its radius left out), by a sweep over the edges' ends by angle,
+  sorted by a pseudo-angle rather than trigonometry (`Light::outline`).
+  The GPU renderer draws the light over that polygon, a fan from its
+  middle, instead of its square, with the same falloff. A light with no
+  edge in its way keeps its square.
+- They show in the editor's scene view too, where the lights do. The
+  frame benchmark's `shadows` scenario (with `FRAME_BENCH_GPU=1`) measures
+  them: 20 lights over a wide tilemap and 200 crates take about 0.7 ms a
+  frame.
+
 **Post-processing**, the camera's attributes, applied in this order to the
 whole frame:
 
@@ -524,9 +552,15 @@ disk.
   editor's overlays are drawn by egui over the GPU renderer's frame: they
   aren't lit, blended or post-processed. In the editor's scene view,
   post-processing covers the whole view, not the camera's frame.
-- Lights are discs fading out from their middle: no shadows, normal maps,
-  light shapes or sprites that light themselves (unlit). Lighting needs the
+- Lights are discs fading out from their middle: no normal maps, light
+  shapes or sprites that light themselves (unlit). Lighting needs the
   camera's `ambient_light`.
+- Shadows have hard edges (no penumbra), and occluders are convex: a
+  sprite's rectangle (not its outline), a tile's shape. What a light
+  passes through a tilemap reaches one tile deep from its open side; a
+  light's polygon is worked out on the CPU for every light every frame,
+  and lights farther than the view from an occluder are still checked
+  against it.
 - A game's shader gets four numbers and the render clock, not textures of
   its own; sprites drawn with one shader are batched together only when
   they're next to each other in z order.

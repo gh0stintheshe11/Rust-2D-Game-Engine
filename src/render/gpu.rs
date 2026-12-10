@@ -23,7 +23,7 @@ use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor
 use eframe::wgpu;
 use uuid::Uuid;
 
-use super::effects::{BlendMode, PostEffect};
+use super::effects::{BlendMode, Light, PostEffect};
 use super::shaders;
 use super::{RenderEngine, SceneDraw};
 use crate::fast_hash::{FastMap, FastSet};
@@ -208,19 +208,51 @@ const SPRITE_ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
     6 => Float32x4,
 ];
 
+/// A corner of a triangle a light is drawn over: of its square, or of a
+/// fan over the outline of what it reaches (see [`Light::outline`]).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct LightInstance {
+struct LightVertex {
+    position: [f32; 2],
     center: [f32; 2],
     radius: f32,
     color: [f32; 3],
 }
 
-const LIGHT_ATTRIBUTES: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
+const LIGHT_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
     0 => Float32x2,
-    1 => Float32,
-    2 => Float32x3,
+    1 => Float32x2,
+    2 => Float32,
+    3 => Float32x3,
 ];
+
+/// Append the triangles a light is drawn over, `offset` from its viewport
+/// to the target: its square, or a fan from its center over the outline of
+/// what it reaches.
+fn light_triangles(vertices: &mut Vec<LightVertex>, light: &Light, offset: [f32; 2]) {
+    let at = |point: (f32, f32)| [point.0 + offset[0], point.1 + offset[1]];
+    let center = at(light.center);
+    let vertex = |position| LightVertex {
+        position,
+        center,
+        radius: light.radius,
+        color: light.color,
+    };
+    match &light.outline {
+        None => {
+            let r = light.radius;
+            let corners =
+                [(-r, -r), (r, -r), (r, r), (-r, r)].map(|(x, y)| [center[0] + x, center[1] + y]);
+            vertices.extend([0, 1, 2, 0, 2, 3].map(|index| vertex(corners[index])));
+        }
+        Some(outline) => {
+            for (index, &corner) in outline.iter().enumerate() {
+                let next = outline[(index + 1) % outline.len()];
+                vertices.extend([vertex(center), vertex(at(corner)), vertex(at(next))]);
+            }
+        }
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -292,7 +324,7 @@ pub(crate) struct GpuFrame {
     instances: Vec<SpriteInstance>,
     batches: Vec<Batch>,
     ambient: Option<[f32; 3]>,
-    lights: Vec<LightInstance>,
+    lights: Vec<LightVertex>,
     passes: Vec<Pass>,
     textures: Vec<TextureUpload>,
     shaders: Vec<ShaderUpload>,
@@ -408,18 +440,13 @@ impl RenderEngine {
         }
         if let Some(lighting) = &draw.effects.lighting {
             frame.ambient = Some(lighting.ambient);
-            frame.lights = lighting
-                .lights
-                .iter()
-                .map(|light| LightInstance {
-                    center: [
-                        draw.origin.x + light.center.0 - draw.clip.min.x,
-                        draw.origin.y + light.center.1 - draw.clip.min.y,
-                    ],
-                    radius: light.radius,
-                    color: light.color,
-                })
-                .collect();
+            let offset = [
+                draw.origin.x - draw.clip.min.x,
+                draw.origin.y - draw.clip.min.y,
+            ];
+            for light in &lighting.lights {
+                light_triangles(&mut frame.lights, light, offset);
+            }
         }
         for effect in &draw.effects.post {
             let pass = match effect {
@@ -738,8 +765,8 @@ const SPRITE_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 1] =
 
 const LIGHT_BUFFERS: [Option<wgpu::VertexBufferLayout<'static>>; 1] =
     [Some(wgpu::VertexBufferLayout {
-        array_stride: std::mem::size_of::<LightInstance>() as u64,
-        step_mode: wgpu::VertexStepMode::Instance,
+        array_stride: std::mem::size_of::<LightVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &LIGHT_ATTRIBUTES,
     })];
 
@@ -1313,7 +1340,7 @@ impl GpuRenderer {
                     pass.set_pipeline(&self.light);
                     pass.set_bind_group(0, &view.globals_group, &[]);
                     pass.set_vertex_buffer(0, view.lights.slice(..));
-                    pass.draw(0..6, 0..frame.lights.len() as u32);
+                    pass.draw(0..frame.lights.len() as u32, 0..1);
                 }
             }
             let output = next();
@@ -1783,17 +1810,35 @@ mod tests {
         let mut lit = frame();
         sprite(&mut lit, red, BlendMode::Alpha, None);
         lit.ambient = Some([0.25; 3]);
-        lit.lights.push(LightInstance {
-            center: [SIDE as f32 / 2.0; 2],
+        let mut light = Light {
+            center: (SIDE as f32 / 2.0, SIDE as f32 / 2.0),
             radius: 4.0,
             color: [1.0; 3],
-        });
+            outline: None,
+        };
+        light_triangles(&mut lit.lights, &light, [0.0; 2]);
         let pixels = draw(&device, &queue, &mut renderer, &lit);
         assert!(pixels[0][0] < 80, "the corner, dim: {:?}", pixels[0]);
         assert!(
             pixels[middle][0] > 200,
             "the light's middle: {:?}",
             pixels[middle]
+        );
+        // Blocked: lit only within its outline, the left half here
+        let (c, r) = (SIDE as f32 / 2.0, 4.0);
+        light.outline = Some(vec![(c, c - r), (c - r, c - r), (c - r, c + r), (c, c + r)]);
+        lit.lights.clear();
+        light_triangles(&mut lit.lights, &light, [0.0; 2]);
+        let pixels = draw(&device, &queue, &mut renderer, &lit);
+        let (left, right) = (
+            (SIDE / 2 * SIDE + 3) as usize,
+            (SIDE / 2 * SIDE + 5) as usize,
+        );
+        assert!(
+            pixels[left][0] > 200 && pixels[right][0] < 80,
+            "{:?} {:?}",
+            pixels[left],
+            pixels[right]
         );
 
         // A vignette darkens the corners, not the middle

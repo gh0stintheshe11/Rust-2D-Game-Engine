@@ -1034,11 +1034,13 @@ fn test_the_gpu_renderer_gets_lights_and_post_effects() {
                 center: (102.0, 52.0),
                 radius: 30.0,
                 color: [2.0, 0.0, 0.0],
+                outline: None,
             },
             Light {
                 center: (300.0, 200.0),
                 radius: 10.0,
                 color: [1.0; 3],
+                outline: None,
             },
         ]
     );

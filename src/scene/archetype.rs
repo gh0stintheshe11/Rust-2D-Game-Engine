@@ -421,6 +421,13 @@ pub fn attribute_presets() -> Vec<AttributePreset> {
         ),
         preset(
             "Effects",
+            "Shadow caster",
+            "Blocks lights: it's lit, and its shadow falls behind it (its rectangle; a \
+             tilemap's solid tiles and slopes)",
+            vec![("casts_shadow", Boolean(true))],
+        ),
+        preset(
+            "Effects",
             "Shader",
             "Draws the sprite with a WGSL file of the project that defines \
              fn fragment(input: SpriteInput) -> vec4<f32>, given shader_param1 to 4",

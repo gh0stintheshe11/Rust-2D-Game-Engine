@@ -115,10 +115,13 @@ struct EngineGlobals {
 
 @group(0) @binding(0) var<uniform> engine_globals: EngineGlobals;
 
-struct LightInstance {
-    @location(0) center: vec2<f32>,
-    @location(1) radius: f32,
-    @location(2) color: vec3<f32>,
+// A corner of a triangle the light is drawn over: of its square, or of the
+// outline of what it reaches when occluders block it
+struct LightCorner {
+    @location(0) position: vec2<f32>,
+    @location(1) center: vec2<f32>,
+    @location(2) radius: f32,
+    @location(3) color: vec3<f32>,
 };
 
 struct LightVertex {
@@ -128,22 +131,16 @@ struct LightVertex {
 };
 
 @vertex
-fn light_vertex(@builtin(vertex_index) index: u32, light: LightInstance) -> LightVertex {
-    var corners = array<vec2<f32>, 6>(
-        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
-        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
-    );
-    let corner = corners[index];
-    let point = light.center + corner * light.radius;
+fn light_vertex(corner: LightCorner) -> LightVertex {
     var out: LightVertex;
     out.position = vec4<f32>(
-        point.x / engine_globals.size.x * 2.0 - 1.0,
-        1.0 - point.y / engine_globals.size.y * 2.0,
+        corner.position.x / engine_globals.size.x * 2.0 - 1.0,
+        1.0 - corner.position.y / engine_globals.size.y * 2.0,
         0.0,
         1.0,
     );
-    out.local = corner;
-    out.color = light.color;
+    out.local = (corner.position - corner.center) / max(corner.radius, 0.0001);
+    out.color = corner.color;
     return out;
 }
 

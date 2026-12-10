@@ -28,6 +28,7 @@ pub mod offscreen;
 mod parallax;
 mod particles;
 pub mod shaders;
+mod shadows;
 mod text;
 mod transition;
 pub mod ui_elements;
@@ -52,6 +53,7 @@ pub use particles::{
     EMITTER_MARKER_SIZE, MAX_BURST, MAX_PARTICLES, PARTICLE_TEXTURE_ID, ParticleBurst,
     ParticleSettings, ParticleSystem, is_particle_emitter,
 };
+pub use shadows::CASTS_SHADOW;
 pub use text::{HudText, TextAlign, paint_texts, parse_color, parse_rgba};
 pub use transition::{TRANSITIONS, Transition, TransitionKind};
 pub use ui_elements::{
@@ -1192,8 +1194,10 @@ impl RenderEngine {
                     center,
                     radius: radius * self.camera.zoom,
                     color: color.map(|channel| channel * intensity),
+                    outline: None,
                 });
             }
+            self.cast_shadows(scene, scroll, &mut lights);
             Lighting { ambient, lights }
         });
         SceneEffects { lighting, post }

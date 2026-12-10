@@ -23,6 +23,11 @@ versions may contain breaking changes).
   `get_window_size` change and read its window, and `set_cursor` picks the
   mouse cursor over the game, or hides it. In the editor, the window
   requests are only what scripts are told, so settings menus can be tried.
+- Shadows: an entity or tilemap with `casts_shadow` (the inspector's
+  Shadow caster preset) blocks the 2D lights. It's lit itself, and its
+  shadow falls behind it: a crate's behind its rectangle, the ground's
+  under its top row of tiles. Lights over occluders are drawn over the
+  area they reach, worked out each frame.
 - Sounds in the world: `play_sound(path, { x = 100, y = 200 })` plays a
   sound at a place, `{ follow = entity_id }` where an entity is, following
   it. It's louder the nearer it is to the middle of the camera's frame,

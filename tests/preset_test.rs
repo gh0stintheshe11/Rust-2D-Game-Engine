@@ -235,11 +235,14 @@ fn test_effect_presets_do_what_they_say() {
         .into_temp_path();
     image::RgbaImage::new(4, 4).save(&image).unwrap();
     let lamp = with_presets(&mut scene, (10.0, 10.0), &["Blend mode", "Light", "Shader"]);
-    scene
-        .get_entity_mut(lamp)
-        .unwrap()
-        .add_image(image.to_path_buf())
-        .unwrap();
+    let crate_ = with_presets(&mut scene, (40.0, 10.0), &["Shadow caster"]);
+    for id in [lamp, crate_] {
+        scene
+            .get_entity_mut(id)
+            .unwrap()
+            .add_image(image.to_path_buf())
+            .unwrap();
+    }
     let camera = scene.default_camera.unwrap();
     let camera = scene.get_entity_mut(camera).unwrap();
     for name in [
@@ -265,6 +268,7 @@ fn test_effect_presets_do_what_they_say() {
     let effects = renderer.scene_effects(&scene, &queue);
     let lighting = effects.lighting.unwrap();
     assert_eq!(lighting.lights.len(), 1);
+    assert!(lighting.lights[0].outline.is_some(), "the crate blocks it");
     assert!(lighting.ambient.iter().all(|channel| *channel > 0.0));
     let kinds: Vec<&str> = effects
         .post
