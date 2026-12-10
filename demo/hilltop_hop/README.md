@@ -5,8 +5,8 @@ grassy hillside and over a hill, ride a platform over a pit, collect the 15
 gems, and reach the flag at the end. Pits and spikes cost a heart; with all
 of them gone, the round is over. The title screen shows your best time,
 which is saved between runs, and has the settings: the music's and the
-sounds' volumes, playing at night, where lanterns light the way, and how
-many hearts a round starts with.
+sounds' volumes, playing at night, where lanterns light the way, how many
+hearts a round starts with, and fullscreen; Quit leaves the game.
 
 ![Hilltop Hop](../../docs/images/hilltop_hop.png)
 
@@ -36,15 +36,16 @@ change them with Project → Input Actions in the editor.
 | Animated tiles: grass and flowers sway in the wind | the `ground` tilemaps' tiles 5 and 6 (their animation, below the palette) |
 | A tilemap as a trigger zone: spikes, tagged `hazard`; whatever has that tag hurts (`has_tag`) | `spikes` entity (`is_sensor`, Tags), `player.lua` |
 | Changing tiles from a script: bricks break when hit from below | `break_bricks` in `player.lua` (`get_tile_cell`, `get_tile`, `set_tile`) |
-| Platformer movement on a dynamic body: run speed with `set_velocity` / `get_velocity`, ground checks with `raycast`, coyote time, jump buffering, short hops | `player.lua`, tuned by the `speed` and `jump_speed` attributes |
+| Platformer movement as a character (`is_character`): the script sets the run speed and the jumps (`set_velocity` / `get_velocity`), the engine keeps the player on the ground (`is_on_floor`); coyote time, jump buffering, short hops | the `player` entity's attributes, `player.lua`, tuned by the `speed` and `jump_speed` attributes |
 | A terrain (auto-tiling): the ground's grass and dirt, its slopes joining it; painting with it in the editor puts grass on top and dirt under, and the ground around fits itself to what's painted | the `ground` tilemap's Terrains (Tilemap section of the inspector, in the `level` scene) |
-| Slopes: a hill near the end, a gentle rise (two tiles a step) and 45° ones, which the player walks up and down at full speed and stands on without sliding: on the ground it follows rays to the ground under where it goes (`raycast` and its `normal_y`), with no gravity (`set_gravity_scale`) | the `ground` tilemap's tiles 16 to 21 (Tilemap section of the inspector), `update` and `ground_below` in `player.lua` |
+| Slopes: a hill near the end, a gentle rise (two tiles a step) and 45° ones, which the player, a character, walks up and down at full speed and stands on without sliding | the `ground` tilemap's tiles 16 to 21 (Tilemap section of the inspector) |
 | Sprite sheet animation and mirroring | `player` entity (`frame_size`), `play_animation` and `flip_x` in `player.lua` |
 | Particles: pollen in the air, and bursts of dust, brick debris, sparkles and confetti | the `pollen`, `dust`, `debris`, `sparkle` and `confetti` emitters, `emit_particles` in the scripts |
 | Game UI: hearts and gem count, end screens with buttons, the title menu; buttons chosen with the keyboard or a gamepad, with a default button | `level.lua`, `title.lua` (`draw_rect`, `draw_image`, `draw_text`, `button` and its `default` option) |
-| A settings menu of widgets in a layout: two sliders, a checkbox and a dropdown, used with the mouse, the keyboard or a gamepad; each change kept at once (`save_data`) and used by the level | `settings` in `title.lua` (`ui_layout`, `label`, `slider`, `checkbox`, `dropdown`, `ui_space`, `ui_end`), `init` in `level.lua` |
+| A settings menu of widgets in a layout: two sliders, two checkboxes and a dropdown, used with the mouse, the keyboard or a gamepad; each change kept at once (`save_data`) and used by the level; Fullscreen sets the window (`set_fullscreen`, `is_fullscreen`) | `settings` in `title.lua` (`ui_layout`, `label`, `slider`, `checkbox`, `dropdown`, `ui_space`, `ui_end`), `init` in `level.lua` |
+| Leaving the game: the title screen's Quit button closes it (`quit`; in the editor, the game stops) | `title` in `title.lua` |
 | Lights and post-processing: at night the camera's `ambient_light` darkens the level, and the lanterns, the player, the gems and the flags light it (`light_radius`, `light_color`, `light_intensity`), with bloom and a vignette; by day the lights do nothing | `night` in `level.lua`, the attributes of `main_camera` and of those entities in the `level` scene |
-| Keyframe animation moving a body: a platform goes across a pit and back on a clip; it's kinematic, so it moves at the clip's speed, and the player standing on it goes along (`get_velocity` of the ground under its feet) | the `platform` entity (its `clip` attribute), `assets/animations/platform.anim` (the Animation window, View → Panels), `update` in `player.lua` |
+| Keyframe animation moving a body: a platform goes across a pit and back on a clip; it's kinematic, so it moves at the clip's speed, and the player, a character, rides it | the `platform` entity (its `clip` attribute), `assets/animations/platform.anim` (the Animation window, View → Panels) |
 | Joints: lanterns hang from lamp posts on hinges, their motors holding still with little force so their swinging dies down; the player brushing past (a lantern is a trigger zone) sets one swinging | the `lantern` entities' `joint` attributes, `lantern.lua` (`on_collision`, `apply_impulse`) |
 | Input actions: keyboard and gamepad controls behind names (`left`, `right`, `jump`, `down`, `menu`, `back`, `music`, `start`); the stick runs as far as it's pushed, and has to be pushed well down to drop through a plank | `project.epm` (Project → Input Actions), `read_input` in `player.lua` (`get_action_axis`, `is_action_just_pressed`), `level.lua`, `title.lua` |
 | Tweens and the `on_destroy` hook: gems bob with a looping tween and sparkle as they're removed; a checkpoint's flag hops when reached | `bob.lua` (`tween`), `gem.lua` (`on_destroy`), `checkpoint.lua` (`tween` and its `on_done`) |
