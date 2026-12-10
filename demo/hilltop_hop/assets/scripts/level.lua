@@ -1,13 +1,12 @@
 -- The level: starts the round with the hearts the settings give (on the
 -- title screen), at night if they say so, has the camera follow the player
--- (the sky is under the camera, so it moves along; the hills move at half
--- its speed for depth), keeps time, and draws the heads-up display and the
--- end screens.
+-- (the sky is under the camera, so it moves along; the hills, a parallax
+-- layer, move half as far across the screen for depth), keeps time, and
+-- draws the heads-up display and the end screens.
 
 local TILE = 32
 local LEVEL_WIDTH = 110 * TILE
 local VIEW_WIDTH, VIEW_HEIGHT = 960, 540
-local HILLS_Y = 240
 -- The end screens' buttons take the keyboard and gamepad focus only after
 -- this long, so the jump that reached the flag doesn't press "Play again"
 local END_SCREEN_DELAY = 0.6
@@ -16,7 +15,7 @@ local FADE = { transition = "fade", seconds = 0.5 }
 local MUSIC = "assets/sounds/level_music.wav"
 local MUSIC_VOLUME = 0.45
 
-local camera, player, hills, gems_total, max_lives
+local camera, player, gems_total, max_lives
 
 -- At night, the level is dark blue but for its lights: the lanterns, the
 -- player's glow, the gems and the flags (their light_radius attributes,
@@ -32,7 +31,6 @@ function init(scene_id, entity_id)
     set_gravity(0, 1500)
     camera = get_camera(scene_id)
     player = find_entity(scene_id, "player")
-    hills = find_entity(scene_id, "hills")
     -- However many gems the level has: the entities tagged "gem"
     gems_total = #find_entities(scene_id, { tag = "gem" })
     max_lives = load_data("hearts") or 3
@@ -52,13 +50,6 @@ function init(scene_id, entity_id)
         smoothing = 0.1,
         bounds = { x = 0, y = 0, width = LEVEL_WIDTH, height = VIEW_HEIGHT },
     })
-end
-
--- The hills move at half the camera's speed. The camera has moved for this
--- frame before updates run.
-local function place_hills(scene_id)
-    local left = get_attribute(scene_id, camera, "x") - VIEW_WIDTH / 2
-    set_position(scene_id, hills, left * 0.5, HILLS_Y)
 end
 
 local function heads_up(state)
@@ -96,7 +87,6 @@ end
 
 function update(scene_id, entity_id)
     local state = script_state.state
-    place_hills(scene_id)
     if not (state.won or state.game_over) then
         state.time = state.time + delta_time
     end

@@ -798,6 +798,17 @@
               "value": {
                 "Float": -19.0
               }
+            },
+            "0b76036b-f0ba-47ab-b881-4d407351bd7f": {
+              "id": "0b76036b-f0ba-47ab-b881-4d407351bd7f",
+              "name": "parallax",
+              "data_type": "Vector2",
+              "value": {
+                "Vector2": [
+                  0.5,
+                  1.0
+                ]
+              }
             }
           },
           "images": [

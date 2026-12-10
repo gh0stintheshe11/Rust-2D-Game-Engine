@@ -175,6 +175,23 @@ impl Game {
         (world.x, world.y)
     }
 
+    /// Where an entity of the level is drawn, in the camera's frame: as the
+    /// game draws it, a parallax layer moved from where it's placed (the
+    /// level places the frame's top-left corner at the world's origin).
+    fn drawn_position(&self, id: Uuid) -> (f32, f32) {
+        let manager = self.runtime.get_scene_manager();
+        let scene = manager.get_active_scene().unwrap();
+        let mut renderer = RenderEngine::new();
+        renderer.update_viewport_size(960.0, 540.0);
+        renderer.camera = rust_2d_game_engine::render::game_view(scene, (960.0, 540.0))
+            .unwrap()
+            .camera;
+        renderer.set_parallax_origin(Some((0.0, 0.0)));
+        let queue = renderer.render(scene);
+        let entry = queue.iter().find(|entry| entry.entity_id == id);
+        entry.expect("drawn").screen_pos
+    }
+
     /// The middle of the camera's frame.
     fn camera(&self) -> (f32, f32) {
         let camera = self
@@ -426,6 +443,15 @@ fn test_running_jumping_collecting_and_falling() {
     assert_eq!(camera.1, 270.0, "the level is as high as the view");
     let sky = game.world_position(game.entity("sky"));
     assert_eq!(sky, (camera.0 - 480.0, camera.1 - 270.0));
+    // The hills, a parallax layer, came half as far
+    let hills = game.drawn_position(game.entity("hills"));
+    assert!(
+        (hills.0 + (camera.0 - 480.0) * 0.5).abs() < 0.01 && hills.1 == 240.0,
+        "{:?} for the camera at {:?}",
+        hills,
+        camera
+    );
+    assert_eq!(game.world_position(game.entity("hills")), (0.0, 240.0));
     assert_eq!(game.state("gems"), 1.0);
     assert!(
         game.runtime.render_engine().particle_count() > 0,
