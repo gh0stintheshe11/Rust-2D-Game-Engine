@@ -356,3 +356,62 @@ fn test_music_crossfades_from_one_track_to_the_next() {
     engine.stop_music(0.0).unwrap();
     assert!(engine.stop_music(-1.0).is_err());
 }
+
+/// A stereo 16-bit WAV of `seconds`: a 440 Hz tone on the left, silence on
+/// the right.
+fn left_only_tone(seconds: f32) -> tempfile::TempPath {
+    let rate = common::TONE_RATE;
+    let frames = (seconds * rate as f32) as u32;
+    let data_len = frames * 4;
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&2u16.to_le_bytes()); // stereo
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 4).to_le_bytes());
+    wav.extend_from_slice(&4u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    for i in 0..frames {
+        let t = i as f32 / rate as f32;
+        let left = ((2.0 * std::f32::consts::PI * 440.0 * t).sin() * 8000.0) as i16;
+        wav.extend_from_slice(&left.to_le_bytes());
+        wav.extend_from_slice(&0i16.to_le_bytes());
+    }
+    let path = common::temp_file("rust2d_stereo_", ".wav");
+    std::fs::write(&path, wav).unwrap();
+    path
+}
+
+#[test]
+fn test_stereo_sounds_keep_their_channels_from_the_first_sample() {
+    // The mixer reads a playback's channels when it's added: added before
+    // its sound was queued, it took the first samples for mono, and played
+    // the left channel on the right too
+    let tone = left_only_tone(0.2);
+    let (mut engine, mut output) = AudioEngine::offline(
+        std::num::NonZero::new(common::TONE_RATE).unwrap(),
+        std::num::NonZero::new(2).unwrap(),
+    );
+    for _ in 0..2 {
+        engine.play_sound(&tone).unwrap();
+        let samples: Vec<f32> = output.by_ref().take(4000).collect();
+        let right = samples
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        let left = samples
+            .iter()
+            .step_by(2)
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        assert_eq!(right, 0.0, "the right channel is silent");
+        assert!((left - TONE_PEAK).abs() < 0.01, "{}", left);
+        engine.stop_all();
+        output.by_ref().take(4000).for_each(drop);
+    }
+}

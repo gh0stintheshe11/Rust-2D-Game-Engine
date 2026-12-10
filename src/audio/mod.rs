@@ -17,6 +17,7 @@ use lofty::file::AudioFile;
 use lofty::probe::Probe;
 use rodio::decoder::DecoderError;
 use rodio::mixer::{Mixer, MixerSource};
+use rodio::queue::SourcesQueueOutput;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player};
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
@@ -212,11 +213,22 @@ impl AudioEngine {
         self.mixer.is_some()
     }
 
-    fn new_player(&self) -> Result<Player, String> {
-        self.mixer
-            .as_ref()
-            .map(Player::connect_new)
-            .ok_or_else(|| "No audio output device available".to_string())
+    /// A player, and its output for [`connect`](Self::connect) to mix in
+    /// once its sound is queued.
+    fn new_player(&self) -> Result<(Player, SourcesQueueOutput), String> {
+        if self.mixer.is_none() {
+            return Err("No audio output device available".to_string());
+        }
+        Ok(Player::new())
+    }
+
+    /// Mix a player's output in. Done after its sound is queued: the mixer
+    /// reads how many channels the output has when it's added, and would
+    /// otherwise take a stereo sound's first samples for mono.
+    fn connect(&self, output: SourcesQueueOutput) {
+        if let Some(mixer) = &self.mixer {
+            mixer.add(output);
+        }
     }
 
     /// Deterministic cache key for a sound path.
@@ -267,7 +279,7 @@ impl AudioEngine {
 
     fn start_playback(&mut self, path: &Path, options: &PlayOptions) -> Result<Uuid, String> {
         let data = self.load_sound(path)?;
-        let player = self.new_player()?;
+        let (player, output) = self.new_player()?;
         // Set before the sound is queued, so it applies from the first sample
         player.set_volume(self.group_volume(&options.group) * self.master_volume);
         let gain = if options.fade_in > 0.0 {
@@ -278,6 +290,7 @@ impl AudioEngine {
             Gain::new(options.volume)
         };
         queue_sound(&player, data, options.looping, Arc::clone(&gain))?;
+        self.connect(output);
 
         let play_id = Uuid::new_v4();
         self.active_sounds.insert(
@@ -296,9 +309,10 @@ impl AudioEngine {
     pub fn play_sound_immediate(&mut self, path: &Path) -> Result<(), String> {
         self.stop_immediate();
         let data = self.load_sound(path)?;
-        let player = self.new_player()?;
+        let (player, output) = self.new_player()?;
         player.set_volume(self.master_volume);
         queue_sound(&player, data, false, Gain::new(1.0))?;
+        self.connect(output);
         self.immediate_sink = Some(player);
         Ok(())
     }

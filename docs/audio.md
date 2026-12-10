@@ -3,7 +3,10 @@
 A thin wrapper around [rodio](https://crates.io/crates/rodio). Sound files are
 read into memory once, cached by path, and shared by all their playbacks
 (still encoded); each playback decodes the file while it plays, in its own
-rodio `Player`, identified by a **play id**.
+rodio `Player`, identified by a **play id**. A player's sound is queued
+before its output is added to the mixer: the mixer reads how many channels
+an output has when it's added, and took a stereo sound's first samples for
+mono otherwise.
 
 The engine works without an audio device (headless machines, CI): construction
 never fails, a warning is logged once, `has_output()` returns `false`, and

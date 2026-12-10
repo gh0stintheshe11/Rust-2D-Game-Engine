@@ -409,6 +409,10 @@ versions may contain breaking changes).
 
 ### Fixed
 
+- A stereo sound's first few milliseconds played as mono, its left
+  channel on both sides: each playback's output was added to the mixer
+  before its sound was queued, and the mixer reads how many channels an
+  output has when it's added.
 - The Esc (or gamepad B) that closes a dropdown's open list is the
   dropdown's only: the game's key checks and actions saw it too, so a
   "back" action closed the menu along with the list. Keys pressed while a
