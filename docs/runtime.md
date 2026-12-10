@@ -87,9 +87,14 @@ graph TD
    everything below. A scene transition under way moves on by the real
    time (a paused game still changes scenes), and halfway through changes
    the scene before the frame plays (see [below](#switching-scenes)).
-2. `physics.begin_frame(frame_dt)` — forces scripts apply this frame act for
+2. Placed sounds are heard from the middle of the camera's frame as it is
+   (`AudioEngine::set_listener`), and those following entities move to
+   them (`move_followers`): sounds scripts play this frame start at their
+   gains. This happens again at the end of the frame, after things moved
+   (see [audio.md](audio.md#placed-sounds)).
+3. `physics.begin_frame(frame_dt)` — forces scripts apply this frame act for
    this frame's duration.
-3. Input actions are worked out from the frame's input
+4. Input actions are worked out from the frame's input
    (`InputHandler::update_actions`), then Lua (`update_time`):
    `accumulated_time += frame_dt`, `delta_time` and `real_delta_time` set,
    `keys_pressed` refreshed, timers that came due fire and tweens
@@ -106,13 +111,13 @@ graph TD
    drawn (under what scripts drew), and the buttons among them that were
    clicked call their scripts' `on_click` (see
    [render.md](render.md#ui-elements)).
-4. Physics runs as many fixed steps (`1/target_fps`) as the accumulated game
+5. Physics runs as many fixed steps (`1/target_fps`) as the accumulated game
    time allows. Before each, the scripts' `fixed_update` hooks run, the
    global scripts' after the scene's (`run_fixed_update`, skipped when no
    script has one); after **each step**,
    `on_collision_end` and `on_collision` fire for the contacts that step
    ended and started, so short contacts aren't missed between frames.
-5. State machines send their entities to the states their attributes
+6. State machines send their entities to the states their attributes
    lead to, then keyframe clips play on by the frame time (the clips of
    states just entered blending in), moving the bodies of the entities
    they move, and the events they passed reach the scripts'
@@ -120,10 +125,10 @@ graph TD
    animations advance by the frame time, and so do particles, adding the
    bursts scripts asked for (see [render.md](render.md#particles)), and
    animated tiles.
-6. Finished sounds are reaped.
+7. Finished sounds are reaped.
 
 When a script calls `end_game()` or `change_scene()`, the request takes
-effect as soon as the pass of hooks that made it finishes (step 3, or one
+effect as soon as the pass of hooks that made it finishes (step 4, or one
 physics step's `fixed_update` or collision hooks), and the rest of the tick
 is skipped; a
 `change_scene` with a transition starts the transition instead, and the

@@ -537,7 +537,7 @@ impl LuaScripting {
         self.register_input_bindings(&input_handler)?;
         self.register_scene_bindings(&scene_manager, &physics_engine)?;
         self.register_tilemap_bindings(&scene_manager, &physics_engine)?;
-        self.register_audio_bindings(&audio_engine)?;
+        self.register_audio_bindings(&audio_engine, &scene_manager)?;
         self.register_render_bindings(&scene_manager)?;
         self.register_clip_bindings(&scene_manager)?;
         self.register_ui_bindings()?;

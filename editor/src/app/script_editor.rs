@@ -711,7 +711,12 @@ const API_GROUPS: &[(&str, &[ApiEntry])] = &[
             (
                 "play_sound",
                 "play_sound(\"assets/sounds/effect.ogg\")",
-                "Returns a play id, or nil if playback isn't possible",
+                "Returns a play id, or nil if playback isn't possible. Options: volume, loop, group, fade_in; x and y (or follow = entity_id) play it in the world, louder near the camera's middle and panned to its side, heard as far as max_distance",
+            ),
+            (
+                "set_sound_position",
+                "set_sound_position(play_id, x, y)",
+                "Move a sound played at a position (x and y, or follow) in the world",
             ),
             (
                 "play_sound with options",

@@ -23,6 +23,12 @@ versions may contain breaking changes).
   `get_window_size` change and read its window, and `set_cursor` picks the
   mouse cursor over the game, or hides it. In the editor, the window
   requests are only what scripts are told, so settings menus can be tried.
+- Sounds in the world: `play_sound(path, { x = 100, y = 200 })` plays a
+  sound at a place, `{ follow = entity_id }` where an entity is, following
+  it. It's louder the nearer it is to the middle of the camera's frame,
+  silent `max_distance` away (two frame widths unless given), and panned
+  to its side; `set_sound_position` moves it. A looping sound following
+  an entity stops when the entity is removed.
 - Parallax layers: an entity with a `parallax` attribute (the inspector's
   Parallax preset) moves across the screen that many times as far as the
   scene as the camera moves, 0.5 half as far for hills far away, 0 not at

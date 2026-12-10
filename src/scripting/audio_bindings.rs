@@ -3,12 +3,14 @@ use std::rc::Rc;
 
 use mlua::{Table, Value};
 
-use super::{LuaScripting, parse_uuid};
+use super::{LuaScripting, parse_uuid, playing_scene};
 use crate::audio::{
-    AudioEngine, MusicOptions, PlayOptions, check_group, check_seconds, check_volume,
+    AudioEngine, MusicOptions, PlayOptions, check_distance, check_group, check_seconds,
+    check_volume,
 };
 use crate::logger::LOGGER;
 use crate::project::ProjectManager;
+use crate::scene::SceneManager;
 
 /// Validate a volume argument of `function`.
 fn volume_arg(function: &str, volume: f32) -> mlua::Result<f32> {
@@ -69,15 +71,35 @@ pub(super) fn bool_option(function: &str, key: &str, value: Value) -> mlua::Resu
 }
 
 /// Read `play_sound`'s options table: `volume` (number >= 0), `loop`
-/// (boolean), `group` (a volume group's name) and `fade_in` (seconds).
-fn play_options(table: Option<Table>) -> mlua::Result<PlayOptions> {
+/// (boolean), `group` (a volume group's name), `fade_in` (seconds), and
+/// where it plays: at `x`, `y` in the world, or following the entity
+/// `follow` (whose id is returned, for the caller to find), heard as far
+/// as `max_distance`.
+fn play_options(table: Option<Table>) -> mlua::Result<(PlayOptions, Option<String>)> {
     const F: &str = "play_sound";
     let mut parsed = PlayOptions::default();
+    let (mut x, mut y, mut follow) = (None, None, None);
     for (key, value) in options(F, table)? {
         match key.as_str() {
             "volume" => parsed.volume = volume_arg(F, number_option(F, &key, value)?)?,
             "loop" => parsed.looping = bool_option(F, &key, value)?,
             "fade_in" => parsed.fade_in = seconds_arg(F, number_option(F, &key, value)?)?,
+            "x" => x = Some(number_option(F, &key, value)?),
+            "y" => y = Some(number_option(F, &key, value)?),
+            "max_distance" => {
+                let distance = number_option(F, &key, value)?;
+                parsed.max_distance =
+                    Some(check_distance(distance).map_err(|e| option_error(F, e))?);
+            }
+            "follow" => {
+                let Value::String(entity) = value else {
+                    return Err(option_error(
+                        F,
+                        format!("follow must be an entity id, got a {}", value.type_name()),
+                    ));
+                };
+                follow = Some(entity.to_str()?.to_string());
+            }
             "group" => {
                 let Value::String(group) = value else {
                     return Err(option_error(
@@ -92,14 +114,26 @@ fn play_options(table: Option<Table>) -> mlua::Result<PlayOptions> {
                 return Err(option_error(
                     F,
                     format!(
-                        "unknown option '{}' (expected volume, loop, group, fade_in)",
+                        "unknown option '{}' (expected volume, loop, group, fade_in, x, y, \
+                         follow, max_distance)",
                         unknown
                     ),
                 ));
             }
         }
     }
-    Ok(parsed)
+    match (x, y, &follow) {
+        (Some(x), Some(y), None) => parsed.position = Some((x, y)),
+        (None, None, _) => {}
+        (Some(_), Some(_), Some(_)) => {
+            return Err(option_error(
+                F,
+                "give x and y, or follow, not both".to_string(),
+            ));
+        }
+        _ => return Err(option_error(F, "x and y go together".to_string())),
+    }
+    Ok((parsed, follow))
 }
 
 /// Read `play_music`'s options table: `volume`, `crossfade` (seconds) and
@@ -130,16 +164,28 @@ impl LuaScripting {
     pub(crate) fn register_audio_bindings(
         &mut self,
         audio_engine: &Rc<RefCell<AudioEngine>>,
+        scene_manager: &Rc<RefCell<SceneManager>>,
     ) -> Result<(), mlua::Error> {
         let globals = self.lua.globals();
 
-        // play_sound(path [, {volume = 1.0, loop = false}]) -> play id, or
-        // nil when playback isn't possible (missing file, no audio device)
+        // play_sound(path [, {volume = 1.0, loop = false, x, y | follow,
+        // max_distance}]) -> play id, or nil when playback isn't possible
+        // (missing file, no audio device)
         let audio = Rc::clone(audio_engine);
+        let scenes = Rc::clone(scene_manager);
         let play_sound =
             self.lua
                 .create_function(move |_, (path, options): (String, Option<Table>)| {
-                    let options = play_options(options)?;
+                    let (mut options, follow) = play_options(options)?;
+                    // Following an entity: from its middle, which the runtime
+                    // moves the sound to every frame
+                    if let Some(entity) = follow {
+                        let mut manager = scenes.borrow_mut();
+                        let (scene, id) = playing_scene(&mut manager, "play_sound", &entity)?;
+                        let entity = &scene.entities[&id];
+                        options.position = Some(scene.world_middle(entity));
+                        options.follow = Some(id);
+                    }
                     let full_path = ProjectManager::resolve_asset_path(&path);
                     // Failures (missing file, no audio device) are reported by
                     // the audio engine, once per file
@@ -168,6 +214,29 @@ impl LuaScripting {
                     Ok(())
                 })?;
         globals.set("set_sound_volume", set_sound_volume)?;
+
+        // set_sound_position(play_id, x, y): move a sound played at a
+        // position (or following an entity, which it then stops following).
+        // Accepts the nil play_sound returns when nothing could be played.
+        let audio = Rc::clone(audio_engine);
+        let set_sound_position =
+            self.lua
+                .create_function(move |_, (play_id, x, y): (Option<String>, f32, f32)| {
+                    const F: &str = "set_sound_position";
+                    let Some(play_id) = play_id else {
+                        return Ok(());
+                    };
+                    let uuid = parse_uuid(&play_id, "sound")?;
+                    let mut audio = audio.borrow_mut();
+                    if audio.is_stopped(uuid) {
+                        LOGGER.debug(format!("{}(\"{}\"): the sound ended", F, play_id));
+                        return Ok(());
+                    }
+                    audio
+                        .set_sound_position(uuid, (x, y))
+                        .map_err(|e| option_error(F, e))
+                })?;
+        globals.set("set_sound_position", set_sound_position)?;
 
         // set_master_volume(volume): scale every sound, playing or started
         // later. Reset to 1.0 when the game stops.

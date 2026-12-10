@@ -284,6 +284,15 @@ impl Scene {
         self.world_at_depth(entity, 0)
     }
 
+    /// Where an entity's middle is in the world: its top-left corner, where
+    /// its parents take it, plus half its size ([`entity_size`]); its
+    /// top-left corner when it has no size.
+    pub fn world_middle(&self, entity: &Entity) -> (f32, f32) {
+        let world = self.world_transform_of(entity);
+        let (width, height) = entity_size(entity).unwrap_or((0.0, 0.0));
+        (world.x + width / 2.0, world.y + height / 2.0)
+    }
+
     fn world_at_depth(&self, entity: &Entity, depth: usize) -> WorldTransform {
         let local = WorldTransform::local(entity);
         match self.parent(entity) {

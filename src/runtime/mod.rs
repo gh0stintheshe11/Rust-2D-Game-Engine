@@ -456,6 +456,8 @@ impl GameRuntime {
             self.reset();
             return;
         };
+        // Sounds scripts play this frame are placed for the camera as it is
+        self.place_sounds(scene_id);
         self.physics_engine.borrow_mut().begin_frame(frame_dt);
 
         let scripts_started = Instant::now();
@@ -582,7 +584,32 @@ impl GameRuntime {
             return;
         }
 
+        self.place_sounds(scene_id);
         self.audio_engine.borrow_mut().update();
+    }
+
+    /// Hear placed sounds from the middle of the scene's camera frame, and
+    /// move those following entities to the entities' middles (see
+    /// [`AudioEngine::move_followers`]).
+    fn place_sounds(&self, scene_id: Uuid) {
+        let manager = self.scene_manager.borrow();
+        let scene = manager.get_scene(scene_id);
+        let listener =
+            scene
+                .and_then(crate::render::camera_frame)
+                .map(|frame| crate::audio::Listener {
+                    position: (
+                        frame.world_min.0 + frame.world_size.0 / 2.0,
+                        frame.world_min.1 + frame.world_size.1 / 2.0,
+                    ),
+                    width: frame.world_size.0,
+                });
+        let mut audio = self.audio_engine.borrow_mut();
+        audio.set_listener(listener);
+        audio.move_followers(|entity| {
+            let scene = scene?;
+            Some(scene.world_middle(scene.get_entity(entity).ok()?))
+        });
     }
 
     /// Stop the game if a script called `quit()` (an exported game's window
