@@ -2,7 +2,8 @@
 -- (save_data / load_data), plays the title music, starts the level or
 -- quits, and has the settings, kept between runs too: the music's and the
 -- sounds' volumes, the night, how many hearts a round starts with, and
--- whether the window fills the screen.
+-- whether the window fills the screen. The global script game.lua applies
+-- the volumes and the window, and turns the music on and off.
 
 local CENTER = 480
 local MUSIC = "assets/sounds/title_music.wav"
@@ -11,25 +12,12 @@ local HEART_CHOICES = { "5 hearts (easy)", "3 hearts", "1 heart (hard)" }
 
 local settings_open, last_preview
 
--- Every track plays in the "music" volume group, every sound in "sfx": the
--- settings' volumes, the music silent while it's turned off (M)
 local function apply_volumes()
-    local music = load_data("music_volume") or 1
-    set_group_volume("music", load_data("music_off") and 0 or music)
-    set_group_volume("sfx", load_data("sound_volume") or 1)
+    send("game", "apply_volumes")
 end
 
 function init(scene_id, entity_id)
     settings_open, last_preview = false, -1
-    apply_volumes()
-    -- The window as the settings left it, once a run
-    if not script_state.state.window_set then
-        script_state.state.window_set = true
-        local fullscreen = load_data("fullscreen")
-        if fullscreen ~= nil then
-            set_fullscreen(fullscreen)
-        end
-    end
     -- Coming from the level, its music fades out as this one fades in
     play_music(MUSIC, { volume = 0.5, crossfade = 0.8 })
 end
@@ -128,13 +116,12 @@ function update(scene_id, entity_id)
         title()
     end
 
-    -- Music on or off: a click, or the "music" action (M or gamepad Y). The
-    -- button never takes the keyboard and gamepad focus
+    -- Music on or off: a click here, or the "music" action (M or gamepad
+    -- Y) anywhere, which game.lua sees. The button never takes the keyboard
+    -- and gamepad focus
     local on = get_group_volume("music") > 0
     if button(on and "Music: on (M)" or "Music: off (M)", 790, 482, 150, 38,
-            { size = 18, focusable = false })
-        or is_action_just_pressed("music") then
-        save_data("music_off", on)
-        apply_volumes()
+            { size = 18, focusable = false }) then
+        send("game", "toggle_music")
     end
 end

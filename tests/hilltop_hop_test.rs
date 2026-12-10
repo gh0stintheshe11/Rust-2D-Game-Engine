@@ -63,6 +63,7 @@ impl Game {
             60,
         );
         runtime.set_save_data(SaveData::in_memory());
+        runtime.set_global_scripts(project.metadata.global_script_paths());
         runtime.set_input_actions(project.metadata.input_actions);
         if let Some(offscreen) = &offscreen {
             runtime.set_gpu(Some(offscreen.target()));
@@ -840,6 +841,11 @@ fn test_the_music_crossfades_and_can_be_turned_off() {
     assert!(!game.flag("game_over"));
     assert_eq!(music(&game), level_music);
     assert_eq!(volume(&game, level_music), Some(0.45));
+    // M turns it off and on in the level too (the global script game.lua)
+    game.tap(egui::Key::M);
+    assert_eq!(game.runtime.audio().group_volume("music"), 0.0);
+    game.tap(egui::Key::M);
+    assert_eq!(game.runtime.audio().group_volume("music"), 1.0);
 
     // On the title screen, M turns the music off, for the next runs too
     game.tap(egui::Key::Escape);

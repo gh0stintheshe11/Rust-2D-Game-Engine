@@ -45,5 +45,8 @@
       "key:Space",
       "pad:start"
     ]
-  }
+  },
+  "global_scripts": [
+    "assets/scripts/game.lua"
+  ]
 }
