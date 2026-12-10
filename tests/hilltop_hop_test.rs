@@ -580,6 +580,64 @@ fn test_sounds_play_where_things_happen() {
 }
 
 #[test]
+fn test_lanterns_light_the_grounds_top_at_night() {
+    let mut game = Game::new();
+    game.start_level();
+    // Night, as the settings make it
+    let camera = game
+        .runtime
+        .get_scene_manager()
+        .get_active_scene()
+        .unwrap()
+        .default_camera;
+    game.runtime
+        .set_entity_attribute(
+            camera.unwrap(),
+            "ambient_light",
+            rust_2d_game_engine::scene::AttributeValue::String("#262d52".into()),
+        )
+        .unwrap();
+    // The lights as the GPU renderer draws them
+    let manager = game.runtime.get_scene_manager();
+    let scene = manager.get_active_scene().unwrap();
+    let mut renderer = RenderEngine::new();
+    renderer.update_viewport_size(960.0, 540.0);
+    renderer.camera = rust_2d_game_engine::render::game_view(scene, (960.0, 540.0))
+        .unwrap()
+        .camera;
+    renderer.set_gpu(Some(rust_2d_game_engine::render::GpuTarget::new(
+        eframe::wgpu::TextureFormat::Bgra8Unorm,
+    )));
+    let queue = renderer.render(scene);
+    let lighting = renderer.scene_effects(scene, &queue).lighting.unwrap();
+    // The ground blocks the player's glow, on it: it lights the top row of
+    // tiles, not the earth under it
+    let (x, y) = game.player();
+    let glow = lighting
+        .lights
+        .iter()
+        .find(|light| (light.center.0 - (x + 14.0)).abs() < 2.0)
+        .expect("the player's glow");
+    let outline = glow.outline.as_ref().expect("the ground blocks it");
+    let inside = |point: (f32, f32)| {
+        let mut crossings = 0;
+        for index in 0..outline.len() {
+            let (a, b) = (outline[index], outline[(index + 1) % outline.len()]);
+            if (a.1 > point.1) != (b.1 > point.1)
+                && a.0 + (point.1 - a.1) / (b.1 - a.1) * (b.0 - a.0) > point.0
+            {
+                crossings += 1;
+            }
+        }
+        crossings % 2 == 1
+    };
+    // The ground's top, under the player's feet, and 1.5 tiles down
+    let feet = y + 42.0;
+    assert!(inside((x + 14.0, feet + 8.0)), "the top row, lit");
+    assert!(!inside((x + 14.0, feet + 48.0)), "the earth, dark");
+}
+
+#[test]
 fn test_down_drops_through_planks() {
     let mut game = Game::new();
     game.start_level();

@@ -908,6 +908,14 @@
               "value": {
                 "Boolean": false
               }
+            },
+            "e8ac57e2-a235-4052-8e47-58bff9fa3ac1": {
+              "id": "e8ac57e2-a235-4052-8e47-58bff9fa3ac1",
+              "name": "casts_shadow",
+              "data_type": "Boolean",
+              "value": {
+                "Boolean": true
+              }
             }
           },
           "images": [],
