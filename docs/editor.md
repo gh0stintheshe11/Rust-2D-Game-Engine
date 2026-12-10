@@ -187,7 +187,7 @@ Save failures are reported in the console.
   body, trigger zone, collision layers, collider size, circle and rounded
   colliders, gravity scale, gravity field, and joints: hinge, slider, rope,
   spring, weld and a joint motor), sprites (scale, rotation, mirror,
-  opacity, tint, blend mode), animation (sprite sheet, atlas sprite,
+  opacity, tint, blend mode, parallax, repeat), animation (sprite sheet, atlas sprite,
   animation), UI (panel, label, button, image, bar), effects
   (particles, light, shader) and, for the camera, lighting and
   post-processing (ambient light, bloom, color grading, pixelate, vignette,

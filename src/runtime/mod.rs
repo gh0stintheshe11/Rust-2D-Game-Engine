@@ -820,6 +820,15 @@ impl GameRuntime {
 
         self.render_engine
             .update_viewport_size(viewport_rect.width(), viewport_rect.height());
+        // Parallax layers are where they're placed while the camera is where
+        // the scene placed it
+        let placed = self
+            .initial_state
+            .as_ref()
+            .and_then(|initial| initial.get_scene(scene.id))
+            .and_then(crate::render::camera_frame);
+        self.render_engine
+            .set_parallax_origin(placed.map(|frame| frame.world_min));
         let render_queue = self.render_engine.render(scene);
         let effects = self.render_engine.scene_effects(scene, &render_queue);
         let frame = crate::render::camera_frame(scene);

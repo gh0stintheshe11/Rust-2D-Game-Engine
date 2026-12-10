@@ -23,6 +23,12 @@ versions may contain breaking changes).
   `get_window_size` change and read its window, and `set_cursor` picks the
   mouse cursor over the game, or hides it. In the editor, the window
   requests are only what scripts are told, so settings menus can be tried.
+- Parallax layers: an entity with a `parallax` attribute (the inspector's
+  Parallax preset) moves across the screen that many times as far as the
+  scene as the camera moves, 0.5 half as far for hills far away, 0 not at
+  all for the sky, more for what's in front; its children move with it.
+  `repeat_x` and `repeat_y` (the Repeat preset) repeat a sprite side by
+  side across the whole view: an endless background.
 - Global scripts run for the whole game, in every scene, rather than for
   an entity: a game manager, a HUD, a pause menu. The project lists them
   (Project → Global Scripts…, `global_scripts` in `project.epm`); each runs

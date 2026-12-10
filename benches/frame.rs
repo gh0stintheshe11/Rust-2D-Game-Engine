@@ -49,6 +49,7 @@ struct Assets {
     spawner_script: PathBuf,
     widgets_script: PathBuf,
     walker_script: PathBuf,
+    sway_script: PathBuf,
 }
 
 impl Assets {
@@ -137,6 +138,19 @@ end
 "#,
         )
         .unwrap();
+        // Sways the camera 300 px to either side of where it starts
+        let sway_script = dir.join("sway.lua");
+        std::fs::write(
+            &sway_script,
+            r#"
+local time = 0
+function update(scene_id, entity_id)
+    time = time + delta_time
+    set_attribute(scene_id, get_camera(scene_id), "x", 640 + 300 * math.sin(time))
+end
+"#,
+        )
+        .unwrap();
         let widgets_script = dir.join("widgets.lua");
         std::fs::write(
             &widgets_script,
@@ -184,6 +198,7 @@ end
             spawner_script,
             widgets_script,
             walker_script,
+            sway_script,
         }
     }
 }
@@ -376,6 +391,46 @@ const SCENARIOS: &[Scenario] = &[
                     .unwrap();
                 entity.set_script(assets.walker_script.clone()).unwrap();
             }
+        },
+    },
+    Scenario {
+        name: "parallax",
+        description: "sprites under four parallax layers (0.25 to 1), each with a strip repeated across the view, the camera swaying",
+        build: |scene, assets, count| {
+            let layers: Vec<Uuid> = [0.25, 0.5, 0.75, 1.0]
+                .into_iter()
+                .enumerate()
+                .map(|(i, parallax)| {
+                    let id = scene.create_entity(&format!("layer {}", i)).unwrap();
+                    let entity = scene.get_entity_mut(id).unwrap();
+                    entity.set_position(0.0, 0.0, i as f32).unwrap();
+                    entity
+                        .set_or_create_attribute("parallax", AttributeValue::Float(parallax))
+                        .unwrap();
+                    id
+                })
+                .collect();
+            for (i, layer) in layers.iter().enumerate() {
+                let strip = sprite(scene, assets, (0.0, VIEW.1 - 40.0 * (i + 1) as f32));
+                scene
+                    .get_entity_mut(strip)
+                    .unwrap()
+                    .set_or_create_attribute("repeat_x", AttributeValue::Boolean(true))
+                    .unwrap();
+                scene.set_parent(strip, Some(*layer)).unwrap();
+            }
+            for i in 0..count {
+                let id = sprite(scene, assets, grid(i, count));
+                scene
+                    .set_parent(id, Some(layers[i % layers.len()]))
+                    .unwrap();
+            }
+            let camera_man = scene.create_entity("camera man").unwrap();
+            scene
+                .get_entity_mut(camera_man)
+                .unwrap()
+                .set_script(assets.sway_script.clone())
+                .unwrap();
         },
     },
     Scenario {

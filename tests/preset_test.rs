@@ -192,6 +192,38 @@ fn test_sprite_and_animation_presets_are_read() {
 }
 
 #[test]
+fn test_parallax_and_repeat_presets_are_read() {
+    let image = tempfile::Builder::new()
+        .suffix(".png")
+        .tempfile()
+        .unwrap()
+        .into_temp_path();
+    image::RgbaImage::new(100, 50).save(&image).unwrap();
+    let mut scene = Scene::new("layers").unwrap();
+    let hills = with_presets(&mut scene, (0.0, 300.0), &["Parallax", "Repeat"]);
+    scene
+        .get_entity_mut(hills)
+        .unwrap()
+        .add_image(image.to_path_buf())
+        .unwrap();
+    // The camera's frame from (0, 0) to (800, 600)
+    let camera = scene.default_camera.unwrap();
+    let camera = scene.get_entity_mut(camera).unwrap();
+    camera.set_camera_size(800.0, 600.0).unwrap();
+    camera.set_position(400.0, 300.0, 0.0).unwrap();
+    let mut renderer = RenderEngine::new();
+    renderer.update_viewport_size(800.0, 600.0);
+    renderer.set_parallax_origin(Some((0.0, 0.0)));
+    // The camera 200 to the right: the layer half as far to the left
+    camera.set_x(600.0).unwrap();
+    renderer.camera.position = (200.0, 0.0);
+    let queue = renderer.render(&scene);
+    assert_eq!(queue[0].screen_pos.0, -100.0);
+    let quads = queue[0].quads.as_ref().expect("repeated");
+    assert_eq!(quads.len(), 8, "across the view, 800 wide");
+}
+
+#[test]
 fn test_effect_presets_do_what_they_say() {
     use rust_2d_game_engine::render::{BlendMode, GpuTarget, PostEffect};
 

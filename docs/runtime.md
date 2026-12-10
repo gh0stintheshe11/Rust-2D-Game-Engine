@@ -205,7 +205,11 @@ drew in the world this frame, then what they drew over the game (text,
 shapes, images and widgets, laid out in the camera frame; see
 [render.md](render.md#text-and-game-ui)), then a scene transition under
 way are clipped to the visible area. Shaders' `time` is the render clock
-(`RenderEngine::clock`), the game's time.
+(`RenderEngine::clock`), the game's time. Parallax layers move from where
+the scene placed its camera: each frame, the runtime gives the renderer
+the camera frame of the active scene as the game started
+(`set_parallax_origin`, from the scenes it restores on reset; see
+[render.md](render.md#parallax-and-repeating-sprites)).
 `update` hands the frame's egui context to the scripts first
 (`LuaScripting::set_egui_context`): `measure_text` lays text out with its
 fonts.

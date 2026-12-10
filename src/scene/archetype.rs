@@ -308,6 +308,21 @@ pub fn attribute_presets() -> Vec<AttributePreset> {
             vec![("blend", text("add"))],
         ),
         preset(
+            "Sprite",
+            "Parallax",
+            "A layer of depth: as the camera moves, it moves across the screen parallax times as \
+             far as the scene (x and y), less far away (0.5 half as far, 0 not at all: the sky), \
+             farther in front (1.5); its children move with it",
+            vec![("parallax", Vector2(0.5, 0.5))],
+        ),
+        preset(
+            "Sprite",
+            "Repeat",
+            "Repeats the image side by side across the whole view, horizontally (repeat_x) and \
+             vertically (repeat_y): an endless background",
+            vec![("repeat_x", Boolean(true)), ("repeat_y", Boolean(false))],
+        ),
+        preset(
             "Animation",
             "Sprite sheet",
             "Shows one frame of a grid of frame_size cells",

@@ -25,6 +25,7 @@ mod fonts;
 mod gpu;
 mod hud;
 pub mod offscreen;
+mod parallax;
 mod particles;
 pub mod shaders;
 mod text;
@@ -46,6 +47,7 @@ pub use hud::{
     HudButton, HudCircle, HudClip, HudImage, HudItem, HudLabel, HudLine, HudRect, HudTextField,
     TEXT_FIELD_PADDING, paint_hud,
 };
+pub use parallax::{MAX_REPEATS, PARALLAX, REPEAT_X, REPEAT_Y, parallax_of};
 pub use particles::{
     EMITTER_MARKER_SIZE, MAX_BURST, MAX_PARTICLES, PARTICLE_TEXTURE_ID, ParticleBurst,
     ParticleSettings, ParticleSystem, is_particle_emitter,
@@ -73,9 +75,10 @@ pub struct RenderQueueEntry {
     pub rotation: f32,
     pub z: f32,
     /// What the entry draws instead of a sprite: a tilemap's visible tiles,
-    /// or a particle emitter's particles; `None` for a sprite. The entry's
-    /// `screen_pos` and `screen_size` then cover the whole map, or the
-    /// emitter's marker (see [`EMITTER_MARKER_SIZE`]).
+    /// a particle emitter's particles, or the copies of a repeated sprite
+    /// (see [`REPEAT_X`]); `None` for a sprite. The entry's `screen_pos` and
+    /// `screen_size` then cover the whole map, the emitter's marker (see
+    /// [`EMITTER_MARKER_SIZE`]), or the sprite's own copy.
     pub quads: Option<Vec<Quad>>,
     /// How it blends with what's under it (its `blend` attribute).
     pub blend: BlendMode,
@@ -633,6 +636,8 @@ pub struct RenderEngine {
     particles: ParticleSystem,
     // Seconds into tile animations (see `advance_tile_animations`)
     tile_clock: f32,
+    // Where the scene placed its camera frame (see `set_parallax_origin`)
+    parallax_origin: Option<(f32, f32)>,
     pub camera: Camera,
 }
 
@@ -661,6 +666,7 @@ impl RenderEngine {
             texture_options: egui::TextureOptions::LINEAR,
             particles: ParticleSystem::default(),
             tile_clock: 0.0,
+            parallax_origin: None,
             camera: Camera::new(),
         }
     }
@@ -771,20 +777,31 @@ impl RenderEngine {
 
     /// Build the z-sorted (ascending) draw queue for the scene's entities
     /// that have an image and are inside the viewport, each where it is in
-    /// the world (a child where its parents take it). Hidden and inactive
+    /// the world (a child where its parents take it; a parallax layer where
+    /// the camera's moves take it, see [`PARALLAX`]). Hidden and inactive
     /// entities are left out, or with [`set_show_hidden`](Self::set_show_hidden)
     /// drawn faded.
     pub fn render(&mut self, scene: &Scene) -> Vec<RenderQueueEntry> {
         let mut render_queue = Vec::new();
         // Each parent is worked out once, however many children it has
         let mut parents = ParentCache::default();
+        let scroll = self.parallax_scroll(scene);
+        let camera = self.camera;
 
         for (entity_id, entity) in &scene.entities {
             let shown = scene.is_visible_cached(entity, &mut parents);
             if !shown && !self.show_hidden {
                 continue;
             }
-            let Some(mut entry) = self.entity_entry(*entity_id, entity, scene, &mut parents) else {
+            // A parallax layer is drawn as a camera that moved less (or
+            // more) sees it
+            if let Some(scroll) = scroll {
+                let shift = parallax::parallax_shift(scene, entity, scroll);
+                self.camera.position = (camera.position.0 - shift.0, camera.position.1 - shift.1);
+            }
+            let entry = self.entity_entry(*entity_id, entity, scene, &mut parents);
+            self.camera = camera;
+            let Some(mut entry) = entry else {
                 continue;
             };
             if !shown {
@@ -900,6 +917,33 @@ impl RenderEngine {
         let screen_pos = self.camera.world_to_screen(origin);
         let width = pixel_size.0 * self.camera.zoom * scale.0;
         let height = pixel_size.1 * self.camera.zoom * scale.1;
+
+        // Repeated side by side across the view, unturned
+        let repeat = parallax::repeats(entity);
+        if repeat.0 || repeat.1 {
+            let tint = self.sprite_tint(entity);
+            let rect = egui::Rect::from_min_size(
+                egui::pos2(screen_pos.0, screen_pos.1),
+                egui::vec2(width, height),
+            );
+            let quads = parallax::repeated_quads(rect, uv, tint, repeat, self.viewport_size);
+            if quads.is_empty() {
+                return None;
+            }
+            return Some(RenderQueueEntry {
+                entity_id,
+                texture_id,
+                screen_pos,
+                screen_size: (width, height),
+                uv,
+                tint,
+                rotation: 0.0,
+                z: world.z,
+                quads: Some(quads),
+                blend: self.blend_mode(entity),
+                shader: self.sprite_shader(entity),
+            });
+        }
 
         // Viewport culling
         let on_screen = screen_pos.0 <= self.viewport_size.0
@@ -1106,6 +1150,7 @@ impl RenderEngine {
             },
             None => None,
         };
+        let scroll = self.parallax_scroll(scene);
         let lighting = ambient.map(|ambient| {
             let mut parents = ParentCache::default();
             let mut lights = Vec::new();
@@ -1135,7 +1180,12 @@ impl RenderEngine {
                     ),
                     None => {
                         let world = scene.world_transform_cached(entity, &mut parents);
-                        self.camera.world_to_screen((world.x, world.y))
+                        // Moved as its parallax layer is
+                        let shift = scroll.map_or((0.0, 0.0), |scroll| {
+                            parallax::parallax_shift(scene, entity, scroll)
+                        });
+                        self.camera
+                            .world_to_screen((world.x + shift.0, world.y + shift.1))
                     }
                 };
                 lights.push(Light {

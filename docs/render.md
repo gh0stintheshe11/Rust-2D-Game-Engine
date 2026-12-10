@@ -17,7 +17,8 @@ editor's viewport and the runtime both paint this way.
 | `RenderEngine` | Owns a `Camera`, the viewport size, and caches of decoded images and GPU textures keyed by file path (`path_to_uuid`); `get_grid_lines` draws the editor grid, whose cell size `set_grid_size` sets (`DEFAULT_GRID_SIZE`, 32) |
 | `atlas::Atlas` | A texture atlas read from a packer's JSON: its image, `frames` (`AtlasFrame`: place in the image, whole size, offset, duration) and `tags` (`AtlasTag`); see [Texture atlases](#texture-atlases) |
 | `ui_elements(scene, hidden)` | The scene's UI elements in drawing order (`UiElement`: kind, place in the camera frame, look; `items()` the HUD items drawing it), and what's wrong with their attributes (see [UI elements](#ui-elements)) |
-| `RenderQueueEntry` | One sprite: entity, texture, screen position and size (`screen_rect`), texture rectangle, tint, rotation (radians), z, `blend` mode and `shader`; or a tilemap's or emitter's textured `quads` |
+| `RenderQueueEntry` | One sprite: entity, texture, screen position and size (`screen_rect`), texture rectangle, tint, rotation (radians), z, `blend` mode and `shader`; or a tilemap's, emitter's or repeated sprite's textured `quads` |
+| `parallax_of(scene, entity)` / `set_parallax_origin` | An entity's parallax factors, its own or its nearest parent's, and where the scene placed its camera frame, which parallax layers move from (see [Parallax and repeating sprites](#parallax-and-repeating-sprites)) |
 | `offscreen::Offscreen` | Draws egui frames without a window, through egui-wgpu as eframe does, into images (see [Offscreen frames](#offscreen-frames)) |
 | `paint_scene(painter, SceneDraw)` | Paints a render queue where the scene shows (`clip`), with the GPU renderer when `set_gpu` gave one, else with `paint_sprites`; `scene_effects(scene, queue)` gives the lighting and post-processing it draws |
 | `paint_sprites` | Paints queue entries in order as few meshes as possible: consecutive entries with the same texture share one mesh, which egui draws in one call; additive sprites lose their opacity (premultiplied, they only add), the other blend modes draw as alpha |
@@ -64,6 +65,8 @@ graph TD
   | `tint` | String | `"#rrggbb"` or `"#rrggbbaa"`: multiplies the image's colors (white leaves it unchanged); an invalid value is reported once and ignored |
   | `blend` | String | How it combines with what's under it: `"alpha"` (the default), `"add"`, `"multiply"` or `"screen"` (see [Effects](#effects-and-the-gpu-renderer)); tilemaps and particles take it too |
   | `shader` | String | A WGSL file of the project the GPU renderer draws it with, given `shader_param1` to `shader_param4` (Floats) |
+  | `parallax` | Float or Vector2 | A layer of depth: as the camera moves, it moves across the screen this many times as far as the scene (see [Parallax and repeating sprites](#parallax-and-repeating-sprites)) |
+  | `repeat_x` / `repeat_y` | Boolean | Repeats the sprite side by side across the whole view, horizontally / vertically |
 
   A value of another type is ignored. Scripts change them with
   `set_attribute` once the entity has them (added in the Inspector, or with
@@ -81,6 +84,46 @@ graph TD
   of a handle locks egui's texture manager, and so does dropping it.
 - Images larger than the GPU's maximum texture size are downscaled on upload
   (they still cover their full size on screen).
+
+## Parallax and repeating sprites
+
+An entity's `parallax` attribute makes it a **parallax layer**, for depth
+(`parallax.rs`): as the camera moves, it moves across the screen
+`parallax` times as far as the rest of the scene. A Float counts for both
+axes, a Vector2 for x and y: `1` moves with the scene, `0.5` half as far
+(hills far away), `0` not at all (the sky), `1.5` farther (bushes in front
+of the scene).
+
+- It's drawn where it's placed while the scene's camera frame is where the
+  scene placed it, as the editor shows it. When the frame is `d` away from
+  there (a camera following the player), the layer is drawn
+  `d × (1 − parallax)` from where it's placed: `render` draws it as a
+  camera that moved that much less sees it, so a tilemap's tiles, an
+  emitter's particles and culling follow too.
+- The runtime gives the renderer that place each frame
+  (`set_parallax_origin`: the top-left corner of the camera frame in the
+  scene as the game started, or as the scene changed to); the editor's
+  view of a scene gives none, so it draws layers where they're placed.
+- Its children move with it, unless they have a `parallax` of their own
+  (`parallax_of`: the entity's, else its nearest parent's).
+- Only its drawing moves: physics, scripts (`get_attribute`), the mouse and
+  the editor see it where it's placed. Its lights (`light_radius`, see
+  [Effects](#effects-and-the-gpu-renderer)) move with it.
+- A shake moves the camera, so far layers shake less, and the sky (`0`)
+  not at all.
+
+`repeat_x` and `repeat_y` (Booleans) repeat an entity's sprite side by side
+across the whole view, horizontally and vertically, from the copy where
+it's placed: an endless background, with no copies to place. With a
+`parallax` too, a layer never runs out, however far the camera goes.
+
+- The render queue entry is the sprite's own copy (what the editor selects
+  and outlines; it has no handles), and every copy on screen is in its
+  `quads`, unturned: a repeated sprite's `rotation` is ignored. Neighbours
+  share their edges exactly, so no seam opens between them.
+- At most `MAX_REPEATS` (16 384) copies are drawn: with a tiny image over
+  a big view, those around the middle of the view.
+- Only sprites repeat, not tilemaps, emitters or UI elements.
 
 ## Sprite sheets and animation
 
@@ -491,8 +534,14 @@ disk.
   entity without a body by its `x`/`y` (top-left corner): give the offset
   then. Bounds and dead zones are rectangles.
 - A shake moves the camera, so a background as large as the frame shows
-  its edges unless it moves along with the camera (Hilltop Hop's sky is
-  under the camera).
+  its edges unless it moves along with the camera: under the camera
+  (Hilltop Hop's sky), or with a `parallax` of 0.
+- The editor's scene view draws parallax layers where they're placed, not
+  where a moving camera takes them (no preview of the parallax); and what
+  the mouse, physics and scripts see of a layer is where it's placed.
+- Repeated sprites aren't turned, and only sprites repeat: not tilemaps.
+  A light on a repeated sprite is at the entity's `x`/`y`, not its
+  sprite's middle.
 - Transitions only cover the frame with a color (a fade or a wipe): no
   other shapes, and no blending of one scene's picture into the other.
 - A font file drawn for the first time draws in the default font for that
